@@ -76,13 +76,15 @@ GOLDEN_ANGLE = math.pi * (3.0 - math.sqrt(5.0))
 
 
 def gaussian_points(n):
-    """n points sampling a Gaussian of sigma 1 evenly: radius sqrt(-2 ln(1 - u)) at u = (i + 0.5) / n (its radial
-    distribution), angle i times the golden angle. Equal weights; the furthest sits near 2.9 sigma for 32 points."""
+    """n (even) points sampling a Gaussian of sigma 1 evenly, in opposite pairs so nothing shifts: n / 2 radii
+    sqrt(-2 ln(1 - u)) at u = (i + 0.5) / (n / 2) (its radial distribution), angle i times the golden angle, each with
+    its opposite. Equal weights; the furthest sits near 2.7 sigma for 32 points."""
     out = []
-    for i in range(n):
-        r = math.sqrt(-2.0 * math.log(1.0 - (i + 0.5) / n))
+    half = n // 2
+    for i in range(half):
+        r = math.sqrt(-2.0 * math.log(1.0 - (i + 0.5) / half))
         a = i * GOLDEN_ANGLE
-        out.append((r * math.cos(a), r * math.sin(a)))
+        out += [(r * math.cos(a), r * math.sin(a)), (-r * math.cos(a), -r * math.sin(a))]
     return out
 
 

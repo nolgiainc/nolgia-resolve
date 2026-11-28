@@ -229,6 +229,15 @@ costs no NOLGIA credits.
 | `strength` | 0 to 1, or a percent (60 is 60%); default 1 |
 | `contrast`, `saturation` | Primaries Contrast (pivot at DaVinci Intermediate mid grey, 0.336) and Saturation; 1 is none |
 | `skin` | the skin line node (default true) |
+| `exposure_trim` | stops added on top of the exposure the correction sets (or on top of none with `correct: false`), -3 to 3; default 0. The correction is measured without it |
+| `luma_sat` | saturation against luma: `{shadows, shadow_end, top, top_start, top_end}`; `shadows` is the saturation at black (1 is none), back to 1 by DI luma `shadow_end` (default 0.22); `top` the saturation at the top, fading in from DI luma `top_start` to `top_end` (defaults 0.50, 0.66). Give `shadows`, `top` or both |
+| `hue_bands` | 1 to 4 bands, each `{centre, width, hue, sat, lum, cmin, cmax}`: a band of hues `centre` ± `width` degrees (default 30) on DaVinci Intermediate's B-Y / R-Y plane turns by `hue` degrees, takes `sat` times its saturation and `lum` stops; with `cmin` only colours stronger than that chroma, with `cmax` only weaker ones (each fades over 0.04). Near greys are left alone |
+| `vignette` | stops at the corners, -2 to 1 (negative darkens), fading in from 45% of the half diagonal; default 0 (off) |
+| `sky` | a gradient from the top edge that only the bright, pale part of the frame takes: `{stops, end, l0, l1, cmax, tint}`, `stops` at the top edge (default -0.4), gone by `end` of the height (0.55), only where DI luma rises from `l0` to `l1` (0.48 to 0.56) and chroma is under `cmax` (0.09); `tint` `[r, g, b]` stops on top (default none) |
+| `halation` | 0 to 1 (default 0, off): light over 2 stops above grey bleeds red-orange around itself, in scene light, before the look |
+| `hold_top` | with a film print look on Rec.709 clips, CST IN holds the top of the range (default true); false gives the plain CST IN |
+| `recipe` | `film print`: fills the general settings of a film print grade (see "Film steps" below); needs `lut` with a LUT that takes Cineon log |
+| `grain` | refused, with the reason: the plugin cannot make grain (see "Film steps") |
 | `neutral_hero` | also take the hero's white to neutral |
 | `trust_white` | clip numbers `[3]` whose own white the correction uses even when it is far from the others' (see "Left as shot" below) |
 | `frames` | frames measured per clip, 1 to 5 (default 3) |
@@ -240,18 +249,26 @@ run. `looks` and `inspect` only read.
 
 **`apply`.** Each clip gets a new local color version, `NOLGIA grade` (then
 `NOLGIA grade 2`, ...), so the person's own grade stays in the clip's Versions
-menu. In it, through `Graph.ApplyGradeFromDRX`, eight labelled serial nodes:
+menu. In it, through `Graph.ApplyGradeFromDRX`, fourteen labelled serial nodes
+(the plugin finds them by label). A step that is not asked for is an empty
+node with its label, as SKIN is with `skin: false`:
 
 | Node | Holds |
 |---|---|
-| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate (a DCTL; it gives the same picture as Resolve's own colour management) |
+| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate (a DCTL; it gives the same picture as Resolve's own colour management); for Rec.709 clips under a film print look, the version with the top held (see "Film steps") |
 | 02 BALANCE | white balance on the Offset wheel, per channel (a CDL offset in log) |
-| 03 EXPOSURE | exposure on the Offset wheel (one stop is 0.0733 in DaVinci Intermediate) |
+| 03 EXPOSURE | exposure on the Offset wheel (one stop is 0.0733 in DaVinci Intermediate), with `exposure_trim` on top |
 | 04 CONTRAST | Primaries Contrast and Pivot |
 | 05 SAT | Primaries Saturation |
-| 06 SKIN | the skin line DCTL (skin hues only) |
-| 07 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
-| 08 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4 (a DCTL with a filmic tone curve, exactly invertible) |
+| 06 LUMA SAT | `luma_sat` (a DCTL) |
+| 07 HUE | `hue_bands` (a DCTL) |
+| 08 SKIN | the skin line DCTL (skin hues only) |
+| 09 VIGNETTE | `vignette` (a DCTL) |
+| 10 SKY | `sky` (a DCTL that reads the pixels around) |
+| 11 HALATION | `halation` (a DCTL that reads the pixels around) |
+| 12 GRAIN | always empty: the place for grain added by hand, before the look |
+| 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
+| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4 (a DCTL with a filmic tone curve, exactly invertible) |
 
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
@@ -268,7 +285,7 @@ scene's own colour as a camera's mistake (the ground in late sun, a close-up
 with nothing white or grey in it), no measurement tells the two apart, and a
 move made on the wrong guess paints the shot. Such a clip keeps its colour and
 its exposure (a matched clip still takes the hero's own correction), still gets
-the eight nodes, and is named: `left_as_shot` on the clip (`gap_stops`, `from`,
+the labelled nodes, and is named: `left_as_shot` on the clip (`gap_stops`, `from`,
 `would_have_moved_stops`) and `left_as_shot` on the answer (`clips`, and `say`,
 a sentence for the person). The person balances it by eye on 02 BALANCE and 03
 EXPOSURE; or, when the palest bright thing in the shot really is white or
@@ -319,9 +336,80 @@ seconds, cost, clips: [{clip, name, camera, camera_found_by, version,
 your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
 residual_after_first_pass, second_pass?, left_as_shot?, finished_picture,
 nodes: [{node, label, lut}]}], left_as_shot?, finished_picture: {outside,
-unread, say, table, trimmed?}, note?, warning?}`. When `camera` is `auto` and a
+unread, say, table, trimmed?}, steps?: {on, held_top, exposure_trim_stops},
+recipe?: {name, filled, grain}, note?, warning?}`. `exposure_stops` is what
+the correction set; `exposure_trim` is on top of it. When `camera` is `auto` and a
 clip says nothing about its log, it fails with `result: {needs_camera: [...],
 choices: [...]}`: ask the person.
+
+**Film steps (optional, between SAT and LOOK).** What a colourist adds under
+a film print look, in the order they work, each off unless asked: saturation
+against luma (`luma_sat`), hue bands (`hue_bands`), the vignette
+(`vignette`), the sky (`sky`) and halation (`halation`). Each is a DCTL the
+plugin writes from its settings into `NOLGIA Grade/Steps` (Resolve's scripting
+cannot set a DCTL's values, so other settings make another file; a file stays
+for the clips that use it), working in DaVinci Wide Gamut / Intermediate. SKY
+and HALATION read the pixels around each pixel: one pass of a DCTL cannot run
+a true Gaussian blur that wide for a sane cost, so each reads a fixed set of
+points that sample a Gaussian, in opposite pairs, and averages them. SKY
+softens its qualifier over 24 points (sigma 6 px at 1080 lines, scaled to the
+frame); HALATION reads 32 points at sigma 0.4% of the frame width and 48 at
+three times that: about 75 and 240 texture reads a pixel. In ACES projects the
+steps are left empty, as SKIN is.
+
+The answer's `steps` says which are on (`on`), whether CST IN held the top
+(`held_top`) and `exposure_trim_stops`.
+
+*The top held.* CST IN for Rec.709 footage is otherwise the exact inverse of
+CST OUT, so a clipped channel (display 255, a backlit rim of hair) comes back
+at +6.5 stops while the other two stay near grey, and the gamut step's inverse
+throws the lowest channel below zero; a print look fed Cineon log turns that
+pixel pure yellow. So when the look is a LUT that takes Cineon log (a film
+print look, such as Resolve's own Rec709 Kodak 2383 D65) and the clip is
+Rec.709, CST IN is `CST IN/Rec.709 top held (NOLGIA display).dctl`: each
+channel above 1.8 stops over 18% grey is folded (slope 0.2 far above it, one
+stop of soft knee, so display white lands near +3.5 stops), then the gamut
+step's inverse, and nothing below zero in linear light. Under the fold it is
+the plain CST IN, except that a saturated colour the plain inverse takes below
+zero in linear Rec.709 comes in at zero there. Every other grade (a camera
+log, NOLGIA's own looks, a Rec.709 or working space LUT, no look) keeps the
+plain transforms, so an untouched grade still gives the clip back unchanged.
+`hold_top: false` turns it off.
+
+*Grain* is not made. The plugin can put a DCTL on a node only as its LUT,
+and DaVinci Resolve gives a DCTL used as a LUT no frame number (its
+`TIMELINE_FRAME_INDEX` is 1 on every frame; only the ResolveFX DCTL effect
+gets the real one), so grain from it would stand still on every frame like
+dirt on the lens. `grain` is refused with that sentence; the empty GRAIN node,
+before LOOK, is where to add grain by hand so the print takes it as film
+would.
+
+*The film print recipe.* `recipe: "film print"`, with `lut` a film print
+look, fills the general settings of a film print grade in golden hour
+daylight, each still overridable by giving it: `contrast` 0.90 and
+`saturation` 0.95 (under the look: the print adds its own), `luma_sat`
+`{shadows: 0.75, shadow_end: 0.20, top: 0.85, top_start: 0.52, top_end:
+0.68}`, `vignette` -0.25, `halation` 0.15 and `hold_top` true. Its grain
+(0.003 in the preview it comes from) is not in it; the answer's `recipe`
+says so (`{name, filled, grain}`). A shot's own settings, its exposure trim,
+hue bands and sky, are always given. The grade it comes from, as one call (a
+Rec.709 take, measured correction off, as in the preview it comes from):
+
+```json
+{"action": "apply", "clips": "all", "camera": "rec709", "correct": false,
+ "lut": "Rec709 Kodak 2383 D65", "recipe": "film print", "exposure_trim": 0.3,
+ "hue_bands": [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
+               {"centre": 116, "width": 13, "hue": -3, "sat": 1.25, "lum": 0.18}],
+ "sky": {"stops": -0.6, "end": 0.66, "l0": 0.47, "l1": 0.55, "tint": [-0.24, -0.04, 0.2]}}
+```
+
+The first band keeps a warm ground (sand) apart from skin: it turns it 5
+degrees toward yellow and takes a tenth of its saturation, only where its
+chroma is under 0.13. The second keeps a red prop red under the print, which
+turns red toward oxblood. The sky darkens 0.6 stop at the top edge with a
+cool tint. None of this was run in DaVinci Resolve yet: the maths is checked
+against the preview it was made from (Python twins of every DCTL, in the
+tests), not on Resolve's GPU.
 
 **`look`.** Sets another look or LUT (or strength) on the LOOK node of clips
 NOLGIA graded, found by its label, leaving every other node as it is; `none`

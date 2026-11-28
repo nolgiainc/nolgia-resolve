@@ -394,8 +394,9 @@ def display_to_dwg(rgb):
 # channel (display 1.0) to +6.5 stops while the other two stay near grey, and the gamut step's inverse then throws the
 # lowest channel below zero: a print look turns such a pixel pure yellow (a backlit rim of hair, a bright sleeve). So
 # each channel above HOLD_KNEE stops over 18% grey is folded first (slope HOLD_RATIO far above it, HOLD_SOFT stops of
-# soft knee: display white lands near +3.5 stops), then the gamut step's inverse, then nothing below zero. Below the
-# knee it is display_to_dwg to the digit.
+# soft knee: display white lands near +3.5 stops), then the gamut step's inverse, then nothing below zero (so a
+# saturated colour that the inverse takes below zero in linear Rec.709 also comes in at zero there). Otherwise, below
+# the knee, it is display_to_dwg to the digit.
 HOLD_KNEE, HOLD_RATIO, HOLD_SOFT = 1.8, 0.2, 1.0
 
 def hold_top(x):

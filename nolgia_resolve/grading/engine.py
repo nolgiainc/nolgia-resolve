@@ -774,18 +774,23 @@ class Grader(object):
                               "camera_found_by": cameras[n][1], "version": version, "your_version": previous}
                 camera = cameras[n][0] or "rec709"
                 if args["correct"] and science == "yrgb":
-                    self.apply_nodes(item, self.tree(camera, science, args=args, steps=steps), facts, folder,
-                                     "measure%d" % n)
+                    # Measured as shot: no trim (and every node after EXPOSURE switched off below).
+                    self.apply_nodes(item, self.tree(camera, science, args=dict(args, exposure_trim=0.0), steps=steps),
+                                     facts, folder, "measure%d" % n)
                     g = call(item, "GetNodeGraph")
                     for i in self.nodes_after_exposure(g):
                         call(g, "SetNodeEnabled", i, False)
                     stats[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]),
                                                 folder)
             corrections = self.corrections(clips, stats, args) if stats else {}
+            # The exposure trim goes on last: the check after the first pass measures the correction without it.
+            untrimmed = dict(args, exposure_trim=0.0) if corrections and args.get("exposure_trim") else args
+            final = {}
             for n, item in clips:
                 camera = cameras[n][0] or "rec709"
                 bal, exp, matched_on = corrections.get(n, ((0.0, 0.0, 0.0), 0.0, {}))
-                self.apply_nodes(item, self.tree(camera, science, bal, exp, args, look_path, steps), facts, folder,
+                final[n] = (bal, exp)
+                self.apply_nodes(item, self.tree(camera, science, bal, exp, untrimmed, look_path, steps), facts, folder,
                                  "grade%d" % n)
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
@@ -804,8 +809,13 @@ class Grader(object):
                 elif n in stats:
                     results[n]["measured"] = {"skipped": stats[n].get("why")}
             if corrections:
-                self.verify(clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path,
-                            steps)
+                final.update(self.verify(clips, project, tl, facts, folder, results, untrimmed, corrections, cameras,
+                                         science, look_path, steps))
+            if untrimmed is not args:
+                for n, item in clips:
+                    bal, exp = final[n]
+                    self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path, steps),
+                                     facts, folder, "trim%d" % n)
             order = [n for n, _ in clips]
             try:
                 finished = self.finished_pictures(clips, project, tl, facts, folder, args, science, stats)
@@ -1045,8 +1055,10 @@ class Grader(object):
 
     def verify(self, clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path,
                steps=None):
-        """Measure each clip again through CST IN, BALANCE and EXPOSURE; correct once more what is left."""
+        """Measure each clip again through CST IN, BALANCE and EXPOSURE; correct once more what is left. Returns
+        {clip: (balance, exposure)} for the clips it moved again."""
         after = {}
+        moved = {}
         for n, item in clips:
             if n not in corrections:
                 continue
@@ -1090,6 +1102,8 @@ class Grader(object):
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 results[n]["second_pass"] = True
+                moved[n] = (bal, exp)
+        return moved
 
 
 def fit_result(out):
