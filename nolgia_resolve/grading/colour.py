@@ -390,6 +390,31 @@ def display_to_dwg(rgb):
     lin = gamut_uncompress(lin)
     return [di_encode(c) for c in mat_vec(REC709_TO_DWG, lin)]
 
+# CST IN with the top held, for a film print look on Rec.709 footage. The exact inverse above stretches a clipped
+# channel (display 1.0) to +6.5 stops while the other two stay near grey, and the gamut step's inverse then throws the
+# lowest channel below zero: a print look turns such a pixel pure yellow (a backlit rim of hair, a bright sleeve). So
+# each channel above HOLD_KNEE stops over 18% grey is folded first (slope HOLD_RATIO far above it, HOLD_SOFT stops of
+# soft knee: display white lands near +3.5 stops), then the gamut step's inverse, then nothing below zero. Below the
+# knee it is display_to_dwg to the digit.
+HOLD_KNEE, HOLD_RATIO, HOLD_SOFT = 1.8, 0.2, 1.0
+
+def hold_top(x):
+    """One channel of scene linear light with its top folded (HOLD_KNEE and the rest above)."""
+    if x <= 0.0:
+        return x
+    st = math.log2(x / 0.18)
+    if st <= HOLD_KNEE:
+        return x
+    d = st - HOLD_KNEE
+    return 0.18 * 2.0 ** (HOLD_KNEE + HOLD_RATIO * d + (1.0 - HOLD_RATIO) * HOLD_SOFT * math.tanh(d / HOLD_SOFT))
+
+def display_to_dwg_held(rgb):
+    """CST IN "Rec.709, top held": display_to_dwg with each channel's top folded before the gamut step's inverse,
+    and nothing left below zero after it."""
+    lin = [hold_top(tone_inverse(max(0.0, min(DISPLAY_MAX, c)) ** 2.4)) for c in rgb]
+    lin = [max(0.0, c) for c in gamut_uncompress(lin)]
+    return [di_encode(c) for c in mat_vec(REC709_TO_DWG, lin)]
+
 def acescct_to_dwg(rgb):
     m = gamut_matrix("ap1", "dwg")
     return [di_encode(c) for c in mat_vec(m, [acescct_decode(c) for c in rgb])]

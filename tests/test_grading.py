@@ -55,7 +55,7 @@ class ColourTest(unittest.TestCase):
 class DctlTest(unittest.TestCase):
     def test_every_file(self):
         files = dctl.all_files()
-        self.assertEqual(len(files), len(C.CAMERAS) + 3)
+        self.assertEqual(len(files), len(C.CAMERAS) + 4)
         for name, text in files.items():
             self.assertIn("__DEVICE__ float3 transform(", text, name)
             self.assertEqual(text.count("{"), text.count("}"), name)
@@ -543,6 +543,13 @@ class ArgsTest(unittest.TestCase):
 
 # ------------------------------------------------------------ a stand-in Resolve
 
+def node(item, label):
+    """The node of a graded clip with this label (nodes are found by label, never by number)."""
+    found = [n for n in item.nodes if n["label"] == label]
+    assert len(found) == 1, (label, [n["label"] for n in item.nodes])
+    return found[0]
+
+
 class FakeGraph(object):
     def __init__(self, item):
         self.item = item
@@ -766,7 +773,7 @@ class GraderTest(unittest.TestCase):
             self.assertEqual(item.current, "NOLGIA grade")
             self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
             self.assertTrue(all(n["on"] for n in item.nodes))
-            look = item.nodes[6]["params"][drx.LUT_PATH]
+            look = node(item, "LOOK")["params"][drx.LUT_PATH]
             self.assertEqual(look, "NOLGIA Grade\\Looks\\Print\\Kodak 2383 print warm timing NOLGIA 60%.dctl")
         self.assertTrue(os.path.isfile(os.path.join(self.root, "NOLGIA Grade", "Looks", "Print",
                                                     "Kodak 2383 print warm timing NOLGIA.cube")))
@@ -850,7 +857,7 @@ class GraderTest(unittest.TestCase):
         out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1], "look": "ilford-hp5-plus",
                                                                 "strength": 0.3}))
         self.assertEqual(len(out["changed"]), 1)
-        self.assertEqual(self.items[0].nodes[6]["params"][drx.LUT_PATH],
+        self.assertEqual(node(self.items[0], "LOOK")["params"][drx.LUT_PATH],
                          "NOLGIA Grade\\Looks\\Black and white\\Ilford HP5 Plus NOLGIA 30%.dctl")
 
     def test_unknown_camera_asks(self):
@@ -1140,8 +1147,8 @@ class UserLutsTest(unittest.TestCase):
         ops.lut_folder = lambda: os.path.join(self.root, "NOLGIA")
         out = engine.Grader(ops).run(engine.validate_args({"lut": "Rec709 Kodak 2383 D65", "strength": 0.6}))
         self.assertEqual(out["lut"]["name"], "Rec709 Kodak 2383 D65")
-        self.assertEqual(items[0].nodes[6]["label"], "LOOK")
-        self.assertTrue(items[0].nodes[6]["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 60%.dctl"))
+        self.assertEqual(items[0].nodes[len(engine.LABELS) - 2]["label"], "LOOK")
+        self.assertTrue(node(items[0], "LOOK")["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 60%.dctl"))
         with self.assertRaises(CommandError):
             engine.Grader(ops).run(engine.validate_args({"lut": "Blackmagic 4.6K Film to Video v4"}))
         with self.assertRaises(CommandError):
