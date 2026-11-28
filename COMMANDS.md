@@ -396,20 +396,21 @@ hue bands and sky, are always given. The grade it comes from, as one call (a
 Rec.709 take, measured correction off, as in the preview it comes from):
 
 ```json
-{"action": "apply", "clips": "all", "camera": "rec709", "correct": false,
+{"action": "apply", "clips": "all", "camera": "rec709", "correct": false, "skin": false,
  "lut": "Rec709 Kodak 2383 D65", "recipe": "film print", "exposure_trim": 0.3,
  "hue_bands": [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
                {"centre": 116, "width": 13, "hue": -3, "sat": 1.25, "lum": 0.18}],
  "sky": {"stops": -0.6, "end": 0.66, "l0": 0.47, "l1": 0.55, "tint": [-0.24, -0.04, 0.2]}}
 ```
 
-The first band keeps a warm ground (sand) apart from skin: it turns it 5
-degrees toward yellow and takes a tenth of its saturation, only where its
-chroma is under 0.13. The second keeps a red prop red under the print, which
-turns red toward oxblood. The sky darkens 0.6 stop at the top edge with a
-cool tint. None of this was run in DaVinci Resolve yet: the maths is checked
-against the preview it was made from (Python twins of every DCTL, in the
-tests), not on Resolve's GPU.
+`skin: false` because that grade has no skin line step (the first band does
+the separating); the recipe leaves SKIN as it is. The first band keeps a warm
+ground (sand) apart from skin: it turns it 5 degrees toward yellow and takes a
+tenth of its saturation, only where its chroma is under 0.13. The second keeps
+a red prop red under the print, which turns red toward oxblood. The sky
+darkens 0.6 stop at the top edge with a cool tint. None of this was run in
+DaVinci Resolve yet: the maths is checked against the preview it was made
+from (Python twins of every DCTL, in the tests), not on Resolve's GPU.
 
 **`look`.** Sets another look or LUT (or strength) on the LOOK node of clips
 NOLGIA graded, found by its label, leaving every other node as it is; `none`

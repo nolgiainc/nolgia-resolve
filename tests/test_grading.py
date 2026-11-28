@@ -698,6 +698,7 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual((args["luma_sat"], args["hue_bands"], args["vignette"], args["sky"], args["halation"],
                           args["exposure_trim"], args["recipe"], args["hold_top"]), (None, None, 0.0, None, 0.0, 0.0, None, True))
         self.assertNotIn("Under the look", " ".join(engine.describe(args)[1]))
+        self.assertTrue(engine.validate_args({"hold_top": None})["hold_top"])  # unset is on
 
     def test_the_optional_steps_checked(self):
         args = engine.validate_args({"exposure_trim": 0.3, "vignette": -0.25, "halation": "0.15", "hold_top": False,
@@ -1477,7 +1478,7 @@ class UserLutsTest(unittest.TestCase):
         self.assertIn("Rec709 Kodak 2383 D65", [e["name"] for e in listing["installed_with_resolve"]])
         self.assertIn("Film Emulation 5219", [e["name"] for e in listing["your_luts"]])
 
-    M1 = {"lut": "Rec709 Kodak 2383 D65", "camera": "rec709", "correct": False, "recipe": "film print",
+    M1 = {"lut": "Rec709 Kodak 2383 D65", "camera": "rec709", "correct": False, "skin": False, "recipe": "film print",
           "exposure_trim": 0.3, "hue_bands": [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
                                               {"centre": 116, "width": 13, "sat": 1.25, "lum": 0.18, "hue": -3}],
           "sky": {"stops": -0.6, "end": 0.66, "l0": 0.47, "l1": 0.55, "tint": [-0.24, -0.04, 0.2]}}
@@ -1496,9 +1497,10 @@ class UserLutsTest(unittest.TestCase):
         self.assertAlmostEqual(node(item, "EXPOSURE")["params"][drx.OFFSET[1]] * drx.OFFSET_CODE / C.DI_STOP, 0.3, places=4)
         self.assertAlmostEqual(node(item, "CONTRAST")["params"][drx.CONTRAST], 0.9, places=6)
         self.assertAlmostEqual(node(item, "SAT")["params"][drx.SATURATION], 0.95, places=6)
-        for label in ("LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY", "HALATION"):
+        for label in ("LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"):
             self.assertTrue(node(item, label)["params"][drx.LUT_PATH].endswith(".dctl"), label)
         self.assertEqual(node(item, "GRAIN")["params"], {})
+        self.assertEqual(node(item, "SKIN")["params"], {})  # the grade M1 has no skin line step
         self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 100%.dctl"))
         self.assertEqual(out["steps"], {"on": ["LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"], "held_top": True,
                                         "exposure_trim_stops": 0.3})

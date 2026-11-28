@@ -280,7 +280,7 @@ def validate_args(args):
     out["frames"] = int(frames)
     # The optional steps (steps.py), each off unless asked.
     out["exposure_trim"] = _number(args, "exposure_trim", -3.0, 3.0, 0.0)
-    out["hold_top"] = bool(args.get("hold_top", True))
+    out["hold_top"] = True if args.get("hold_top") in (None, "") else bool(args["hold_top"])
     out["luma_sat"] = _luma_sat(args["luma_sat"]) if args.get("luma_sat") not in (None, "", False) else None
     out["hue_bands"] = _hue_bands(args["hue_bands"]) if args.get("hue_bands") not in (None, "", False, []) else None
     out["vignette"] = _number(args, "vignette", -2.0, 1.0, 0.0)
