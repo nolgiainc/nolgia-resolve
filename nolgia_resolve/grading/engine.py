@@ -9,7 +9,7 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
 
     01 CST IN    camera log to DaVinci Wide Gamut / Intermediate (a DCTL); Rec.709 clips under a film print
                  look get the version with the top held (dctl.cst_in_rec709_held)
-    02 BALANCE   white balance: the Offset wheel, per channel (CDL offset, in log)
+    02 BALANCE   white balance: the Offset wheel, per channel (CDL offset, in log), plus `balance_trim`
     03 EXPOSURE  exposure: the Offset wheel, all channels (one stop = 0.0733 in DI), plus `exposure_trim`
     04 CONTRAST  Primaries Contrast around DI mid grey (pivot 0.336)
     05 SAT       Primaries Saturation
@@ -58,9 +58,9 @@ LABELS = ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE",
           "HALATION", "GRAIN", "LOOK", "CST OUT")
 MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip is measured; the rest are switched off
 # A recipe fills the general settings of a grade that was made and approved, each still overridable; a shot's own
-# settings (its exposure trim, hue bands, sky) are always given. "film print": golden hour daylight under a film print
-# look (a LUT that takes Cineon log, such as DaVinci Resolve's own Rec709 Kodak 2383 D65). Its grain (0.003) is not
-# in it: the plugin cannot make grain (steps.GRAIN_REFUSED).
+# settings (its exposure and balance trims, hue bands, sky; `per_clip` gives them clip by clip) are always given.
+# "film print": golden hour daylight under a film print look (a LUT that takes Cineon log, such as DaVinci Resolve's
+# own Rec709 Kodak 2383 D65). Its grain (0.003) is not in it: the plugin cannot make grain (steps.GRAIN_REFUSED).
 RECIPES = {
     "film print": {"contrast": 0.90, "saturation": 0.95, "hold_top": True, "vignette": -0.25, "halation": 0.15,
                    "luma_sat": {"shadows": 0.75, "shadow_end": 0.20, "top": 0.85, "top_start": 0.52,
@@ -81,6 +81,14 @@ BALANCE_TRUST_STOPS = 0.6
 # A command's result reaches NOLGIA only under 1 MB (core.commands.MAX_RESULT_BYTES). When a long timeline's answer
 # would pass this, each clip's finished picture keeps only the rows outside the table, so the check never fails a grade.
 RESULT_ROOM = 900 * 1000
+# A shot's own settings: what `per_clip` may give one clip in place of the call's own. Everything else (the look, the
+# general settings) stays one per call.
+SHOT_OWN = ("exposure_trim", "balance_trim", "hue_bands", "sky")
+GENERAL = "the look, luma_sat, vignette, halation, contrast and saturation"
+MAX_PER_CLIP = 200
+# The request window shows this many characters of what describe says (panel.MAX_CODE_CHARS) and cuts the rest; the
+# per clip lines are grouped before any would be cut.
+WINDOW_TEXT_ROOM = 200000
 
 
 def call(obj, method, *args, **kw):
@@ -185,6 +193,100 @@ def _sky(value):
     return s
 
 
+def _balance_trim(value):
+    """[r, g, b] stops added on 02 BALANCE, each -1 to 1; None when not given or all zero."""
+    if value in (None, "", False):
+        return None
+    shape = ("`balance_trim` is three numbers [r, g, b], each -1 to 1 stop, added on 02 BALANCE on top of the "
+             "balance the correction sets.")
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise CommandError(shape)
+    trim = []
+    for i, v in enumerate(value, start=1):
+        t = _number({"v": v}, "v", -1.0, 1.0, name="balance_trim[%d]" % i)
+        if t is None:
+            raise CommandError(shape)
+        trim.append(t)
+    return tuple(trim) if any(trim) else None
+
+
+def _shot_own(args, key):
+    """One of a shot's own settings (SHOT_OWN), checked: the call's own, or the same rules on a per_clip entry.
+    An exposure trim of 0, a balance trim of None and a hue_bands or sky of None are none."""
+    if key == "exposure_trim":
+        return _number(args, "exposure_trim", -3.0, 3.0, 0.0)
+    if key == "balance_trim":
+        return _balance_trim(args.get("balance_trim"))
+    if key == "hue_bands":
+        return _hue_bands(args["hue_bands"]) if args.get("hue_bands") not in (None, "", False, []) else None
+    return _sky(args["sky"]) if args.get("sky") not in (None, "", False) else None
+
+
+def _clips_said(numbers):
+    """"clip 2", "clips 2 and 4", "clips 2, 4 and 5"."""
+    return S._clip_list(list(numbers))
+
+
+def _not_graded(missing, graded):
+    """The refusal for per_clip clips the call does not grade (graded: the numbers it does grade, in order)."""
+    what = _clips_said(graded) if len(graded) <= 12 else "%d clips (%s and %d more)" % (
+        len(graded), ", ".join(str(c) for c in graded[:10]), len(graded) - 10)
+    return ("%s %s own settings in `per_clip`, but this call does not grade %s: it grades %s. Give settings only "
+            "for clips the call grades." % (_clips_said(missing).capitalize(), "has its" if len(missing) == 1
+                                            else "have their", "it" if len(missing) == 1 else "them", what))
+
+
+def _per_clip(value, clips, match):
+    """{clip number: {setting: value}}, in clip order, for the shots given settings of their own (SHOT_OWN), each
+    checked by the rules the call's own setting is. clips: the call's clip numbers when it lists them (then a clip it
+    does not grade is refused here), else None (apply checks them against the timeline)."""
+    if value in (None, "", False) or value == {}:
+        return None
+    if not isinstance(value, dict):
+        raise CommandError("`per_clip` is an object keyed by clip number as the Color page numbers them "
+                           "({\"2\": {...}, \"3\": {...}}), each holding a shot's own settings: exposure_trim, "
+                           "balance_trim, hue_bands, sky.")
+    if len(value) > MAX_PER_CLIP:
+        raise CommandError("`per_clip` gives settings for at most %d clips; it has %d. Grade the others in another "
+                           "call." % (MAX_PER_CLIP, len(value)))
+    out = {}
+    for key, entry in value.items():
+        n = key if isinstance(key, int) and not isinstance(key, bool) else None
+        if isinstance(key, str) and key.strip().isdigit() and key.strip().isascii():
+            n = int(key.strip())
+        if n is None or n < 1:
+            raise CommandError("`per_clip` is keyed by clip number (1 is the first clip on the timeline, as the "
+                               "Color page numbers them); %r is not one." % (key,))
+        if n in out:
+            raise CommandError("`per_clip` gives clip %d twice." % n)
+        if not isinstance(entry, dict):
+            raise CommandError("Clip %d's entry in `per_clip` is an object of a shot's own settings: exposure_trim, "
+                               "balance_trim, hue_bands or sky." % n)
+        if not entry:
+            raise CommandError("Clip %d's entry in `per_clip` is empty: give it one or more of a shot's own settings "
+                               "(exposure_trim, balance_trim, hue_bands, sky), or leave the clip out." % n)
+        unknown = sorted(k for k in entry if k not in SHOT_OWN)
+        if unknown:
+            raise CommandError("Clip %d's entry in `per_clip` has %s: a clip's entry takes only a shot's own "
+                               "settings, which are exposure_trim, balance_trim, hue_bands and sky. The general "
+                               "settings, %s, stay one per call." % (n, " and ".join("`%s`" % k for k in unknown),
+                                                                     GENERAL))
+        own = {}
+        for field in SHOT_OWN:
+            if field in entry:
+                try:
+                    own[field] = _shot_own(entry, field)
+                except CommandError as err:
+                    raise CommandError("Clip %d in `per_clip`: %s" % (n, err))
+        out[n] = own
+    if clips is not None:
+        graded = sorted(set(clips) | ({match} if match else set()))
+        missing = sorted(n for n in out if n not in graded)
+        if missing:
+            raise CommandError(_not_graded(missing, graded))
+    return dict(sorted(out.items()))
+
+
 def validate_args(args):
     """The `grade` command's arguments, checked and with defaults filled in."""
     args = args or {}
@@ -279,15 +381,19 @@ def validate_args(args):
     frames = _number(args, "frames", 1, 5, 3)
     out["frames"] = int(frames)
     # The optional steps (steps.py), each off unless asked.
-    out["exposure_trim"] = _number(args, "exposure_trim", -3.0, 3.0, 0.0)
+    out["exposure_trim"] = _shot_own(args, "exposure_trim")
+    out["balance_trim"] = _shot_own(args, "balance_trim")
     out["hold_top"] = True if args.get("hold_top") in (None, "") else bool(args["hold_top"])
     out["luma_sat"] = _luma_sat(args["luma_sat"]) if args.get("luma_sat") not in (None, "", False) else None
-    out["hue_bands"] = _hue_bands(args["hue_bands"]) if args.get("hue_bands") not in (None, "", False, []) else None
+    out["hue_bands"] = _shot_own(args, "hue_bands")
     out["vignette"] = _number(args, "vignette", -2.0, 1.0, 0.0)
-    out["sky"] = _sky(args["sky"]) if args.get("sky") not in (None, "", False) else None
+    out["sky"] = _shot_own(args, "sky")
     out["halation"] = _number(args, "halation", 0.0, 1.0, 0.0)
     if args.get("grain") not in (None, "", False, 0, 0.0):
         raise CommandError(T.GRAIN_REFUSED)
+    # A shot's own settings, clip by clip, each in place of the call's own for that clip.
+    out["per_clip"] = _per_clip(args.get("per_clip"), out["clips"] if isinstance(out["clips"], list) else None,
+                                out["match"])
     out["recipe"] = recipe
     out["recipe_filled"] = filled
     if action == "look" and out["look"] is None and not out["lut"]:
@@ -326,6 +432,8 @@ def describe(args, caller="NOLGIA Agent"):
                 args["recipe_filled"]) if args.get("recipe_filled") else "every setting it fills was given"))
         if args.get("exposure_trim"):
             lines.append("Exposure trim: %+.2f stop on top of the exposure the correction sets." % args["exposure_trim"])
+        if args.get("balance_trim"):
+            lines.append("Balance trim: %s on top of the balance the correction sets." % _balance_said(args["balance_trim"]))
         if args["contrast"] != 1.0 or args["saturation"] != 1.0:
             lines.append("Contrast %.2f, saturation %.2f." % (args["contrast"], args["saturation"]))
         film = []
@@ -342,6 +450,7 @@ def describe(args, caller="NOLGIA Agent"):
             film.append("halation %.2f" % args["halation"])
         if film:
             lines.append("Under the look: %s." % ", ".join(film))
+        own_at = len(lines)  # the shots' own settings go here, once the rest is known (see below)
         if args.get("lut") and args.get("hold_top", True):
             lines.append("If the LUT is a film print look (it takes Cineon log), Rec.709 clips come in with the top "
                          "of the range held, so a clipped highlight cannot turn pure yellow under the print.")
@@ -364,8 +473,49 @@ def describe(args, caller="NOLGIA Agent"):
                      "Agent turn that asked for it is billed as usual.")
     else:
         lines.append("It runs in DaVinci Resolve on this computer and costs no NOLGIA credits.")
+    if args["action"] == "apply" and args.get("per_clip"):
+        lines[own_at:own_at] = _per_clip_lines(args["per_clip"], len("\n".join(lines)))
     title = "%s wants to grade clips in DaVinci Resolve" % caller
     return title, lines
+
+
+def _stops(value):
+    return "0" if value == 0 else "%+.2f" % value
+
+
+def _balance_said(trim):
+    """"R +0.05 G 0 B -0.08 stop"."""
+    return "R %s G %s B %s stop" % tuple(_stops(t) for t in trim)
+
+
+def _own_said(own):
+    """A per_clip entry in words, every setting it gives (none of them summarised away)."""
+    said = []
+    if "exposure_trim" in own:
+        said.append("exposure trim %+.2f stop" % own["exposure_trim"] if own["exposure_trim"] else "no exposure trim")
+    if "balance_trim" in own:
+        said.append("balance trim " + _balance_said(own["balance_trim"]) if own["balance_trim"] else "no balance trim")
+    if "sky" in own:
+        said.append("its own sky gradient (%+.2f stop)" % own["sky"]["stops"] if own["sky"] else "no sky gradient")
+    if "hue_bands" in own:
+        n = len(own["hue_bands"] or ())
+        said.append("%d hue band%s" % (n, "" if n == 1 else "s") if n else "no hue bands")
+    return ", ".join(said)
+
+
+def _per_clip_lines(per_clip, room_used):
+    """What the person reads about the shots' own settings: a line per clip, or, when those lines would pass what
+    the request window shows (WINDOW_TEXT_ROOM, with room_used taken by the other lines), a line per distinct
+    setting naming every clip that has it. No clip is ever left out."""
+    head = "A shot's own settings, in place of the ones above for that clip only:"
+    single = ["Clip %d: %s." % (n, _own_said(own)) for n, own in per_clip.items()]
+    if room_used + len(head) + sum(len(line) + 2 for line in single) <= WINDOW_TEXT_ROOM:
+        return [head] + single
+    groups = {}
+    for n, own in per_clip.items():
+        groups.setdefault(json.dumps(own, sort_keys=True), (own, []))[1].append(n)
+    return [head] + ["%s: %s." % (_clips_said(clips).capitalize(), _own_said(own))
+                     for own, clips in sorted(groups.values(), key=lambda g: g[1][0])]
 
 
 # ------------------------------------------------------------------ camera
@@ -567,10 +717,12 @@ class Grader(object):
             cst_in = library.rel(library.CAMERA_FILES[camera])
         cst_out = None if managed else library.rel(library.CST_OUT_FILE)
         exposure = exposure + (args.get("exposure_trim") or 0.0)
+        if args.get("balance_trim"):
+            balance = [b + t for b, t in zip(balance, args["balance_trim"])]
         nodes = {
             "CST IN": drx.Node("CST IN", lut=cst_in),
-            "BALANCE": drx.Node("BALANCE", offset=[b * unit for b in balance]),
-            "EXPOSURE": drx.Node("EXPOSURE", offset=[exposure * unit] * 3),
+            "BALANCE": drx.Node("BALANCE", offset=[b * unit for b in balance]),  # with balance_trim on top
+            "EXPOSURE": drx.Node("EXPOSURE", offset=[exposure * unit] * 3),  # with exposure_trim on top
             "CONTRAST": drx.Node("CONTRAST", contrast=args.get("contrast", 1.0), pivot=PIVOT_DI),
             "SAT": drx.Node("SAT", saturation=args.get("saturation", 1.0)),
             # The skin DCTL works in DWG/DI: an ACES project's nodes are in ACEScct, so SKIN stays empty there.
@@ -743,6 +895,12 @@ class Grader(object):
             if not hero:
                 raise CommandError("There is no clip %d on the timeline to match to." % args["match"])
             clips = sorted(clips + hero, key=lambda t: t[0])
+        per_clip = args.get("per_clip") or {}
+        missing = sorted(n for n in per_clip if n not in [c for c, _ in clips])
+        if missing:  # before anything is changed
+            raise CommandError(_not_graded(missing, [c for c, _ in clips]))
+        # Each clip's settings: the call's own, with its per_clip entry on top (the call's own dict when it has none).
+        mine = dict((n, dict(args, **per_clip[n]) if n in per_clip else args) for n, _ in clips)
         cameras = {}
         unknown = []
         for n, item in clips:
@@ -762,6 +920,8 @@ class Grader(object):
         library.install_base(root)
         look_path = self.look_path(root, args, science)
         steps = self.film_steps(root, args, science)
+        # A clip with its own hue bands or sky has its own DCTLs (each distinct setting is its own file in Steps).
+        own_steps = dict((n, steps if mine[n] is args else self.film_steps(root, mine[n], science)) for n, _ in clips)
         call(project, "RefreshLUTList")
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
         before_tc = call(tl, "GetCurrentTimecode")
@@ -775,7 +935,7 @@ class Grader(object):
                 camera = cameras[n][0] or "rec709"
                 if args["correct"] and science == "yrgb":
                     # Measured as shot: no trim (and every node after EXPOSURE switched off below).
-                    self.apply_nodes(item, self.tree(camera, science, args=dict(args, exposure_trim=0.0), steps=steps),
+                    self.apply_nodes(item, self.tree(camera, science, args=_untrimmed(mine[n]), steps=own_steps[n]),
                                      facts, folder, "measure%d" % n)
                     g = call(item, "GetNodeGraph")
                     for i in self.nodes_after_exposure(g):
@@ -783,15 +943,17 @@ class Grader(object):
                     stats[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]),
                                                 folder)
             corrections = self.corrections(clips, stats, args) if stats else {}
-            # The exposure trim goes on last: the check after the first pass measures the correction without it.
-            untrimmed = dict(args, exposure_trim=0.0) if corrections and args.get("exposure_trim") else args
+            # The trims (exposure and balance, the call's or a clip's own) go on last: the check after the first pass
+            # measures the correction without them.
+            untrimmed = dict((n, _untrimmed(mine[n]) if corrections and _trimmed(mine[n]) else mine[n])
+                             for n, _ in clips)
             final = {}
             for n, item in clips:
                 camera = cameras[n][0] or "rec709"
                 bal, exp, matched_on = corrections.get(n, ((0.0, 0.0, 0.0), 0.0, {}))
                 final[n] = (bal, exp)
-                self.apply_nodes(item, self.tree(camera, science, bal, exp, untrimmed, look_path, steps), facts, folder,
-                                 "grade%d" % n)
+                self.apply_nodes(item, self.tree(camera, science, bal, exp, untrimmed[n], look_path, own_steps[n]),
+                                 facts, folder, "grade%d" % n)
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 if matched_on:
@@ -809,13 +971,21 @@ class Grader(object):
                 elif n in stats:
                     results[n]["measured"] = {"skipped": stats[n].get("why")}
             if corrections:
-                final.update(self.verify(clips, project, tl, facts, folder, results, untrimmed, corrections, cameras,
-                                         science, look_path, steps))
-            if untrimmed is not args:
-                for n, item in clips:
+                final.update(self.verify(clips, project, tl, facts, folder, results, args, corrections, cameras,
+                                         science, look_path, steps,
+                                         own=dict((n, (untrimmed[n], own_steps[n])) for n, _ in clips)))
+            for n, item in clips:
+                if untrimmed[n] is not mine[n]:
                     bal, exp = final[n]
-                    self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path, steps),
-                                     facts, folder, "trim%d" % n)
+                    self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, mine[n], look_path,
+                                                     own_steps[n]), facts, folder, "trim%d" % n)
+                if args.get("per_clip") or args.get("balance_trim"):
+                    # What this shot got: its trims and its optional nodes that are on.
+                    if mine[n].get("exposure_trim"):
+                        results[n]["exposure_trim_stops"] = mine[n]["exposure_trim"]
+                    if mine[n].get("balance_trim"):
+                        results[n]["balance_trim_stops"] = list(mine[n]["balance_trim"])
+                    results[n]["steps_on"] = [label for label in LABELS if own_steps[n].get(label)]
             order = [n for n, _ in clips]
             try:
                 finished = self.finished_pictures(clips, project, tl, facts, folder, args, science, stats)
@@ -839,10 +1009,14 @@ class Grader(object):
                "lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
                "lut_folder": os.path.join(root, library.SUBFOLDER), "cost": "free: it ran in DaVinci Resolve",
                "finished_picture": finished_summary}
-        on = [label for label in LABELS if steps.get(label)]
-        if on or steps.get("held") or args.get("exposure_trim"):
+        on = [label for label in LABELS if any(own_steps[n].get(label) for n, _ in clips)]  # on for any clip
+        if on or steps.get("held") or args.get("exposure_trim") or args.get("balance_trim") or args.get("per_clip"):
             out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
                             "exposure_trim_stops": args.get("exposure_trim") or 0.0}
+            if args.get("balance_trim"):
+                out["steps"]["balance_trim_stops"] = list(args["balance_trim"])
+            if args.get("per_clip"):
+                out["steps"]["per_clip"] = sorted(args["per_clip"])
         if args.get("recipe"):
             out["recipe"] = {"name": args["recipe"], "filled": args.get("recipe_filled", []),
                              "grain": "not made: " + T.GRAIN_REFUSED.split(": ", 1)[1]}
@@ -871,6 +1045,9 @@ class Grader(object):
                            "correction was not measured; the look matches the project's working space%s." % (
                                mode, " (ACEScct), and SKIN and the optional steps are left empty, as they work in "
                                "DaVinci Wide Gamut" if science == "aces" else ""))
+            if science == "aces" and args.get("per_clip"):
+                out["note"] += (" So are the clips' own hue bands and sky from per_clip; their exposure and balance "
+                                "trims are set as asked.")
         return fit_result(out)
 
     # .......................................................... the finished picture
@@ -1054,9 +1231,10 @@ class Grader(object):
         return white, "white (low confidence)"
 
     def verify(self, clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path,
-               steps=None):
+               steps=None, own=None):
         """Measure each clip again through CST IN, BALANCE and EXPOSURE; correct once more what is left. Returns
-        {clip: (balance, exposure)} for the clips it moved again."""
+        {clip: (balance, exposure)} for the clips it moved again. own: {clip: (its settings without the trims, its
+        steps)} for the tree a clip is set again with; else args and steps."""
         after = {}
         moved = {}
         for n, item in clips:
@@ -1097,7 +1275,8 @@ class Grader(object):
                 bal = [max(-MAX_BALANCE_STOPS, min(MAX_BALANCE_STOPS, b + r)) for b, r in zip(bal, residual_bal)]
                 exp = max(-MAX_EXPOSURE_STOPS, min(MAX_EXPOSURE_STOPS, exp + residual_exp))
                 camera = cameras[n][0] or "rec709"
-                self.apply_nodes(item, self.tree(camera, science, bal, exp, args, look_path, steps), facts, folder,
+                mine, mine_steps = (own or {}).get(n, (args, steps))
+                self.apply_nodes(item, self.tree(camera, science, bal, exp, mine, look_path, mine_steps), facts, folder,
                                  "fix%d" % n)
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
@@ -1106,8 +1285,21 @@ class Grader(object):
         return moved
 
 
+def _untrimmed(args):
+    """args without the trims: what a clip is measured, and checked after the first pass, with."""
+    return dict(args, exposure_trim=0.0, balance_trim=None)
+
+
+def _trimmed(args):
+    return bool(args.get("exposure_trim") or args.get("balance_trim"))
+
+
 def fit_result(out):
-    """The answer, with each clip's finished picture cut to the rows outside the table if it would be too long."""
+    """The answer, with each clip's finished picture cut to the rows outside the table if it would be too long.
+
+    Kept on purpose, whatever the length: each clip's exposure_trim_stops, balance_trim_stops and steps_on, and the
+    answer's steps (with steps.per_clip). They say what each shot got, a few numbers a clip, and a long timeline's
+    answer is too long because of its finished pictures' numbers, which are what is cut."""
     if len(json.dumps(out, separators=(",", ":"), default=str)) <= RESULT_ROOM:
         return out
     for clip in out.get("clips") or []:
