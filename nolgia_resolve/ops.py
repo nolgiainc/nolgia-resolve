@@ -768,6 +768,13 @@ class Ops:
         refuses it instead of grading without the LUT."""
         return grading_engine.Grader(self, self.log).run(args)
 
+    def do_grade_scenes(self, args, prepared, command):
+        """grade with every field, `lut` too: the kind NOLGIA's API sends when `scenes`, `per_clip`, `balance_trim` or
+        `grain` is given (0.3.7). Its own kind, as grade_lut is, so the API sends such a call only to a plugin that has
+        it: a plugin from 0.3.0 to 0.3.6 does not list the kind, and the API refuses the command before it is queued,
+        instead of that plugin grading the call without the fields it does not know."""
+        return grading_engine.Grader(self, self.log).run(args)
+
     # ------------------------------------------------------------ save, open
 
     def do_save(self, args, prepared, command):

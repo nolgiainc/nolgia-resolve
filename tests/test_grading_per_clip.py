@@ -367,8 +367,8 @@ class PerClipGradeTest(unittest.TestCase):
         self.assertStops(stops(self.items[0], "EXPOSURE"), [0.1] * 3)
         self.assertEqual(result["clips"][1]["steps_on"], [])
         self.assertIn("the optional steps are left empty", result["note"])
-        self.assertTrue(result["note"].endswith("So are the clips' own hue bands and sky from per_clip; their exposure "
-                                                "and balance trims are set as asked."))
+        self.assertTrue(result["note"].endswith("So are the clips' own hue bands and sky; their exposure and balance "
+                                                "trims are set as asked."))
 
     def test_a_clip_the_timeline_does_not_have_is_refused_before_anything_changes(self):
         with self.assertRaises(CommandError) as caught:

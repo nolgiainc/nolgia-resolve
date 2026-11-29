@@ -221,7 +221,7 @@ costs no NOLGIA credits.
 | `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero`. Not with `scenes` (each scene has its own) |
-| `scenes` | `apply` only: up to 100 scenes, each `{"clips": [clip numbers], "match": its hero (optional), "correct": false (optional)}`, each corrected on its own in one call (see "Scenes" below). With no `clips`, the call grades the scenes' clips |
+| `scenes` | `apply` only (0.3.7): up to 100 scenes, each `{"clips": [clip numbers], "match": its hero (optional), "correct": false (optional)}`, each corrected on its own in one call (see "Scenes" below). With no `clips`, the call grades the scenes' clips |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep`. With `auto` and `even` a clip whose level sits more than 1 stop from its hero's (or the median) keeps its exposure; `match`, when given, moves it all the same, up to 2 stops (see "Another light" below) |
 | `look` | a look's slug or name from the library, or `none` |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
@@ -231,16 +231,16 @@ costs no NOLGIA credits.
 | `contrast`, `saturation` | Primaries Contrast (pivot at DaVinci Intermediate mid grey, 0.336) and Saturation; 1 is none |
 | `skin` | the skin line node (default true) |
 | `exposure_trim` | stops added on top of the exposure the correction sets (or on top of none with `correct: false`), -3 to 3; default 0. The correction is measured without it |
-| `balance_trim` | `[r, g, b]` stops added on top of the balance the correction sets (or on top of none with `correct: false`), each -1 to 1; default none. The correction is measured without it |
+| `balance_trim` | (0.3.7) `[r, g, b]` stops added on top of the balance the correction sets (or on top of none with `correct: false`), each -1 to 1; default none. The correction is measured without it |
 | `luma_sat` | saturation against luma: `{shadows, shadow_end, top, top_start, top_end}`; `shadows` is the saturation at black (1 is none), back to 1 by DI luma `shadow_end` (default 0.22); `top` the saturation at the top, fading in from DI luma `top_start` to `top_end` (defaults 0.50, 0.66). Give `shadows`, `top` or both |
 | `hue_bands` | 1 to 4 bands, each `{centre, width, hue, sat, lum, cmin, cmax}`: a band of hues `centre` ± `width` degrees (default 30) on DaVinci Intermediate's B-Y / R-Y plane turns by `hue` degrees, takes `sat` times its saturation and `lum` stops; with `cmin` only colours stronger than that chroma, with `cmax` only weaker ones (each fades over 0.04). Near greys are left alone |
 | `vignette` | stops at the corners, -2 to 1 (negative darkens), fading in from 45% of the half diagonal; default 0 (off) |
 | `sky` | a gradient from the top edge that only the bright, pale part of the frame takes: `{stops, end, l0, l1, cmax, tint}`, `stops` at the top edge (default -0.4), gone by `end` of the height (0.55), only where DI luma rises from `l0` to `l1` (0.48 to 0.56) and chroma is under `cmax` (0.09); `tint` `[r, g, b]` stops on top (default none) |
 | `halation` | 0 to 1 (default 0, off): light over 2 stops above grey bleeds red-orange around itself, in scene light, before the look |
-| `per_clip` | a shot's own settings, clip by clip, in one call: an object keyed by clip number as the Color page numbers them (`{"2": {...}, "3": {...}}`), each entry one or more of `exposure_trim`, `balance_trim`, `hue_bands` and `sky`, in place of the call's own for that clip; up to 200 clips (see "A shot's own settings" below) |
+| `per_clip` | (0.3.7) a shot's own settings, clip by clip, in one call: an object keyed by clip number as the Color page numbers them (`{"2": {...}, "3": {...}}`), each entry one or more of `exposure_trim`, `balance_trim`, `hue_bands` and `sky`, in place of the call's own for that clip; up to 200 clips (see "A shot's own settings" below) |
 | `hold_top` | with a film print look on Rec.709 clips, CST IN holds the top of the range (default true); false gives the plain CST IN |
 | `recipe` | `film print`: fills the general settings of a film print grade (see "Film steps" below); needs `lut` with a LUT that takes Cineon log |
-| `grain` | grain made inside Resolve by Fusion's own Film Grain, under the grade, `apply` only: `"light"` (MasterStrength 0.0100, Rec.709 clips only), a number from 0.002 to 0.05 (Fusion's MasterStrength), or `false` (NOLGIA's grain taken off); not given, nothing about grain changes (see "Grain" below) |
+| `grain` | (0.3.7) grain made inside Resolve by Fusion's own Film Grain, under the grade, `apply` only: `"light"` (MasterStrength 0.0100, Rec.709 clips only), a number from 0.002 to 0.05 (Fusion's MasterStrength), or `false` (NOLGIA's grain taken off); not given, nothing about grain changes (see "Grain" below) |
 | `neutral_hero` | also take the hero's white to neutral |
 | `trust_white` | clip numbers `[3]` whose own white the correction uses even when it is far from the others' (see "Left as shot" below) |
 | `frames` | frames measured per clip, 1 to 5 (default 3) |
@@ -249,6 +249,16 @@ costs no NOLGIA credits.
 person's **Grade clips** click (the request window's rules: buttons on after a
 second, only a click made after that counts); with no window open they do not
 run. `looks` and `inspect` only read.
+
+`grade` has two other command kinds, each `grade` with the same arguments, the
+same click and the same answer: `grade_lut` (0.3.1, see "A LUT on this
+computer" below) and `grade_scenes` (0.3.7). NOLGIA's API sends a call that
+has `scenes`, `per_clip`, `balance_trim` or `grain` as `grade_scenes`, because
+a plugin from 0.3.0 to 0.3.6 does not list that kind and the API refuses the
+command before anything is queued, instead of an older plugin grading the call
+without the fields it does not know (`scenes` with no `clips` would grade
+every clip of the timeline as one group). `grade` and `grade_lut` still take
+every field when an agent sends them directly.
 
 **`apply`.** Each clip gets a new local color version, `NOLGIA grade` (then
 `NOLGIA grade 2`, ...), so the person's own grade stays in the clip's Versions
@@ -370,13 +380,13 @@ Result: `{project, timeline, color_science, hero, look, strength, lut_folder,
 seconds, cost, clips: [{clip, name, camera, camera_found_by, version,
 your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
 residual_after_first_pass, second_pass?, left_as_shot?, exposure_kept?,
-scene?, hero?, exposure_trim_stops?, balance_trim_stops?, steps_on?,
+scene?, hero?, exposure_trim_stops?, balance_trim_stops?, steps_on?, grain?,
 finished_picture, nodes: [{node, label, lut}]}], left_as_shot?,
 exposure_kept?: {clips, say}, scenes?: [{scene, clips, hero, correct,
 matched, kept, left_as_shot, not_measured?, in_no_scene?}], finished_picture:
 {outside, unread, say, table, trimmed?}, steps?: {on, held_top,
 exposure_trim_stops, balance_trim_stops?, per_clip?}, recipe?: {name, filled,
-grain}, note?, warning?}`.
+grain}, grain?, note?, warning?}` (`grain`: see "Grain" below).
 `exposure_stops` and `balance_stops` are what the correction set;
 `exposure_trim` and `balance_trim` are on top of them. When `camera` is `auto` and a
 clip says nothing about its log, it fails with `result: {needs_camera: [...],
@@ -429,14 +439,15 @@ dirt on the lens. Node 12 GRAIN stays empty, before LOOK, for grain a person
 adds by hand. `grain` makes it inside Resolve instead, with Fusion's own Film
 Grain:
 
-*Grain (`grain`, after 0.3.6; a plugin of 0.3.6 or older refuses it).* On each
-clip the grade grades, the plugin adds a Fusion composition named `NOLGIA
-grain` holding Fusion's Film Grain as the tool `NolgiaGrain`, wired MediaIn1 >
-NolgiaGrain > MediaOut1, sets it and reads every input back. The Fusion page
-feeds the Color page, so the grain sits under the whole grade, not after the
-look: the grade shapes it, and its strength in the finished picture depends on
-the grade and on the camera. It is on the clip, outside its color versions, so
-the clip's other versions show it too. Node 12 stays empty.
+*Grain (`grain`, 0.3.7, sent by NOLGIA's API as `grade_scenes`; plugin 0.3.6
+refuses it, and older plugins do not know it).* On each clip the grade grades,
+the plugin adds a Fusion composition named `NOLGIA grain` holding Fusion's
+Film Grain as the tool `NolgiaGrain`, wired MediaIn1 > NolgiaGrain >
+MediaOut1, sets it and reads every input back. The Fusion page feeds the Color
+page, so the grain sits under the whole grade, not after the look: the grade
+shapes it, and its strength in the finished picture depends on the grade and
+on the camera. It is on the clip, outside its color versions, so the clip's
+other versions show it too. Node 12 stays empty.
 
 | `grain` | |
 |---|---|
@@ -480,12 +491,13 @@ instead. The person's one Grade clips click covers the grain with the rest of
 the grade.
 
 *When it is made, and when it fails.* The grain goes on after every node is
-set, so the correction is measured as before, and before the finished picture
-is read, so `finished_picture` reads the picture with it. A Fusion call that
-fails on one clip is that clip's and never fails the grade: the composition
-the plugin added is taken off again. A read-back that differs from what was
-set is a failure too, and that clip's grain is taken off rather than left at
-a strength nobody asked for.
+set, the shots' own trims included, on every clip the call grades (every
+scene's clips, with `scenes`), so the correction is measured as before, and
+before the finished picture is read, so `finished_picture` reads the picture
+with it. A Fusion call that fails on one clip is that clip's and never fails
+the grade: the composition the plugin added is taken off again. A read-back
+that differs from what was set is a failure too, and that clip's grain is
+taken off rather than left at a strength nobody asked for.
 
 *The answer.* Each clip's `grain`: `{done, composition?, strength?,
 passed_through?, inputs?, theirs?, why?, differs?, left?}`, where `done` is
@@ -539,18 +551,18 @@ darkens 0.6 stop at the top edge with a cool tint. None of this was run in
 DaVinci Resolve yet: the maths is checked against the preview it was made
 from (Python twins of every DCTL, in the tests), not on Resolve's GPU.
 
-*A shot's own settings (`per_clip`).* A colourist grades a scene under one
-look and then trims it shot by shot. `per_clip` lets one call, and so one
-Grade clips click, do both: for each clip that needs them it holds that
-shot's own `exposure_trim`, `balance_trim`, `hue_bands` and `sky`, keyed by
-the clip's number as the Color page numbers them (`"2"` or `2`). A value
-given for a clip replaces the call's own for that clip only; `hue_bands: []`,
-`sky: false`, `exposure_trim: 0` and `balance_trim: [0, 0, 0]` mean none on
-that clip even when the call has one. Each value is checked as the call's own
-is. The look and the general settings (`luma_sat`, `vignette`, `halation`,
-`contrast`, `saturation`, `strength`) stay one per call. It is refused, with
-a sentence that names the clip, for a clip the call does not grade (the hero
-of `match` is graded too), any other field, an empty entry, and more than 200
+*A shot's own settings (`per_clip`, 0.3.7).* A colourist grades a scene under
+one look and then trims it shot by shot. `per_clip` lets one call, and so one
+Grade clips click, do both: for each clip that needs them it holds that shot's
+own `exposure_trim`, `balance_trim`, `hue_bands` and `sky`, keyed by the
+clip's number as the Color page numbers them (`"2"` or `2`). A value given for
+a clip replaces the call's own for that clip only; `hue_bands: []`, `sky:
+false`, `exposure_trim: 0` and `balance_trim: [0, 0, 0]` mean none on that
+clip even when the call has one. Each value is checked as the call's own is.
+The look and the general settings (`luma_sat`, `vignette`, `halation`,
+`contrast`, `saturation`, `strength`) stay one per call. It is refused, with a
+sentence that names the clip, for a clip the call does not grade (the hero of
+`match` is graded too), any other field, an empty entry, and more than 200
 clips. Each clip is still measured, and checked after the first pass, with no
 trim on; its trims go on last. A clip with its own hue bands or sky gets its
 own DCTL in `NOLGIA Grade/Steps`, and a clip graded earlier keeps pointing at
@@ -558,8 +570,8 @@ its own file. Before the click the NOLGIA window says every clip's own
 settings, a line a clip; clips with the same settings share a line only when
 the lines would not fit what the window shows. An example, a three clip scene
 shot on S-Log3: the wide hero (clip 1) with a sky gradient, a close-up (clip
-2) a third of a stop up with a little blue taken out, and a second wide
-(clip 3) with neither:
+2) a third of a stop up with a little blue taken out, and a second wide (clip
+3) with neither:
 
 ```json
 {"action": "apply", "clips": [1, 2, 3], "match": 1, "camera": "slog3",
@@ -580,11 +592,11 @@ call grades and answers exactly as 0.3.6 does. None of this was run in
 DaVinci Resolve yet: it is checked against the stand-in Resolve of the unit
 tests.
 
-*Scenes (`scenes`).* A colourist matches the shots of one place and one light
-to a hero of that place, never a dark forest to a sunlit snow field. `scenes`
-lets one call, and so one Grade clips click and one answer, do that for every
-place on the timeline: a list of up to 100 scenes, each `{"clips": [clip
-numbers], "match": its hero, "correct": false}`, `match` and `correct`
+*Scenes (`scenes`, 0.3.7).* A colourist matches the shots of one place and one
+light to a hero of that place, never a dark forest to a sunlit snow field.
+`scenes` lets one call, and so one Grade clips click and one answer, do that
+for every place on the timeline: a list of up to 100 scenes, each `{"clips":
+[clip numbers], "match": its hero, "correct": false}`, `match` and `correct`
 optional. Each scene is corrected as its own group: its clips are matched to
 its own hero; with no `match` each clip's white goes to neutral and its level
 is evened among the scene's own clips (the median is the scene's, not the
@@ -593,15 +605,15 @@ measures nothing in it, while the look and the other steps still apply. A
 scene without `correct` takes the call's. The check after the first pass
 settles each clip on its own scene's hero. `exposure`, `trust_white`,
 `neutral_hero`, the look and the general settings stay one per call, and
-`per_clip` and `balance_trim` work as they do without scenes. With no `clips`
-the call grades the scenes' clips; when it gives `clips`, every scene's clips
-must be among them, and the call's clips that no scene names are one more
-scene with no hero. It is refused, with a sentence that names the scene or the
-clip, for a clip in two scenes, a scene's `match` that is not one of its own
-clips, `scenes` with the call's own `match` (give each scene its own), an
-empty scene, any other field in a scene, more than 100 scenes, and a scene
-clip the call does not grade. An example, a timeline with three places: a
-dark forest (clips 1 and 2, hero 1), a sunlit snow field (clips 3 to 6, hero
+`per_clip`, `balance_trim` and `grain` work as they do without scenes. With no
+`clips` the call grades the scenes' clips; when it gives `clips`, every
+scene's clips must be among them, and the call's clips that no scene names are
+one more scene with no hero. It is refused, with a sentence that names the
+scene or the clip, for a clip in two scenes, a scene's `match` that is not one
+of its own clips, `scenes` with the call's own `match` (give each scene its
+own), an empty scene, any other field in a scene, more than 100 scenes, and a
+scene clip the call does not grade. An example, a timeline with three places:
+a dark forest (clips 1 and 2, hero 1), a sunlit snow field (clips 3 to 6, hero
 5) and a low sun shot that is its own light (clip 7), left as shot under the
 same look:
 
@@ -615,7 +627,7 @@ same look:
 Before the click the NOLGIA window says every scene, a line a scene: "Scene 1,
 clips 1 and 2: matched to clip 1, its hero.", "Scene 2, clips 3, 4, 5 and 6:
 matched to clip 5, its hero." and "Scene 3, clip 7: balance and exposure left
-as shot (correct: false); the look and the other steps still apply." Each
+as shot, as asked; the look and the other steps still apply." Each
 clip's result says its `scene` (counted from 1) and, when its scene has one,
 its `hero`; the answer's `scenes` lists each scene with its `clips`, `hero`,
 `correct` and how many of its clips were `matched` (corrected: to the hero, or
@@ -626,6 +638,19 @@ that no scene named. The answer's `hero` is null. These keys are kept when a
 long answer is cut. None of this was run in DaVinci Resolve yet: it is checked
 against the stand-in Resolve of the unit tests and, offline, on the cached
 measurements of a 17 clip film.
+
+*All of it in one apply.* The call above with `"per_clip": {"2":
+{"exposure_trim": 0.3}, "5": {"sky": {}}}` and `"grain": "light"` (NOLGIA's
+API sends it as `grade_scenes`) grades the three places with one Grade clips
+click: clip 2 a third of a stop up, the snow hero (clip 5) with its own sky
+gradient at the defaults (-0.4 stop), and the light grain on all seven clips.
+Before the click the window says the clips, the colour management, every
+scene, what happens to a white too far off and to a level in another light,
+the recipe and its settings, the shots' own settings, the look, the new
+version, the grain and the finished picture's check, in that order
+(`tests/test_grading_whole_call.py` pins every line). The answer has each
+clip's `scene`, `hero`, trims, `steps_on`, `grain` and `finished_picture`, and
+the call's `scenes`, `steps.per_clip`, `grain` and `finished_picture`.
 
 **`look`.** Sets another look or LUT (or strength) on the LOOK node of clips
 NOLGIA graded, found by its label, leaving every other node as it is; `none`

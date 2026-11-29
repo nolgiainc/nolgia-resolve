@@ -50,9 +50,9 @@ DEFAULTS = {
 # Why node 12 GRAIN stays empty, and where the grade's grain is made instead.
 GRAIN_REFUSED = ("Node 12 GRAIN stays empty: the plugin can put a DCTL on a node only as its LUT, and a DCTL used as "
                  "a LUT always reads frame 1 (DaVinci Resolve gives the frame number only to its DCTL effect), so "
-                 "grain from one would stand still on every frame like dirt on the lens. `grain` makes it instead "
-                 "with Fusion's own Film Grain, in a Fusion composition on each clip, under the whole grade; the "
-                 "empty node, before LOOK, is for grain a person adds by hand.")
+                 "grain from one would stand still on every frame like dirt on the lens. The grade makes its grain "
+                 "instead with Fusion's own Film Grain, in a Fusion composition on each clip, under the whole grade; "
+                 "the empty node, before LOOK, is for grain a person adds by hand.")
 
 
 def clamp(x, lo=0.0, hi=1.0):

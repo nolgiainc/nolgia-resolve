@@ -152,8 +152,7 @@ class ScenesArgsTest(unittest.TestCase):
         self.assertEqual(lines[at + 1:at + 4], [
             "Scene 1, clips 1 and 2: matched to clip 1, its hero.",
             "Scene 2, clips 3, 4, 5 and 6: matched to clip 5, its hero.",
-            "Scene 3, clip 7: balance and exposure left as shot (correct: false); the look and the other steps still "
-            "apply."])
+            "Scene 3, clip 7: balance and exposure left as shot, as asked; the look and the other steps still apply."])
         self.assertIn("A clip whose level sits more than a stop from its hero's (with no hero, from the median of its "
                       "scene's clips) is taken as shot in another light: its exposure is kept and named.", lines)
         self.assertEqual(lines[0], "Clips: clips 1, 2, 3, 4, 5, 6, 7.")
@@ -358,7 +357,7 @@ class ScenesCorrectionTest(unittest.TestCase):
                          "-0.68 stops to reach clip 1's level and its key +0.69. Clip 7 kept its exposure: with no "
                          "usable white, only its skin says +0.40 stops to reach clip 1's level, and the frame is too "
                          "dark for its key to confirm it. Skin found by colour alone can be foliage or a warm coat on a "
-                         "frame with no one in it. Set clip 2 by eye on 03 EXPOSURE. If clip 7 is a face, exposure: "
+                         "frame with no one in it. Set clip 2 by eye on 03 EXPOSURE. If clip 7 shows a face, exposure: "
                          "\"match\" takes its skin reading all the same (at most 2 stops); or set it by eye on 03 "
                          "EXPOSURE.")
 

@@ -75,6 +75,8 @@ RECIPES = {
                    "luma_sat": {"shadows": 0.75, "shadow_end": 0.20, "top": 0.85, "top_start": 0.52,
                                 "top_end": 0.68}},
 }
+# The settings a recipe fills, as the person reads them before the click (the answer's recipe.filled keeps the names).
+FILLED_SAID = {"hold_top": "the top of the range held", "luma_sat": "saturation against luma"}
 RECIPE_NEEDS = ("The film print recipe is for a film print look: give it with `lut`, a LUT that takes Cineon log "
                 "(such as DaVinci Resolve's own Rec709 Kodak 2383 D65)")
 VERSION_PREFIX = "NOLGIA grade"
@@ -586,7 +588,8 @@ def describe(args, caller="NOLGIA Agent", fusion=None):
                                 ", ".join(str(c) for c in args["trust_white"])))
         if args.get("recipe"):
             lines.append("Recipe: %s (%s)." % (args["recipe"], "the settings it fills: %s" % ", ".join(
-                args["recipe_filled"]) if args.get("recipe_filled") else "every setting it fills was given"))
+                FILLED_SAID.get(k, k) for k in args["recipe_filled"]) if args.get("recipe_filled")
+                else "every setting it fills was given"))
         if args.get("exposure_trim"):
             lines.append("Exposure trim: %+.2f stop on top of the exposure the correction sets." % args["exposure_trim"])
         if args.get("balance_trim"):
@@ -691,8 +694,8 @@ def _scene_lines(args):
         what = "Scene %d, %s%s" % (g["scene"], _clips_said(g["clips"]), " (the call's clips in no scene)" if g["rest"]
                                    else "")
         if not g["correct"]:
-            lines.append("%s: balance and exposure left as shot (correct: false); the look and the other steps still "
-                         "apply." % what)
+            lines.append("%s: balance and exposure left as shot, as asked; the look and the other steps still apply."
+                         % what)
         elif g["match"] and len(g["clips"]) == 1:
             lines.append("%s: its own hero, nothing else to match to it." % what)
         elif g["match"]:
@@ -1296,8 +1299,8 @@ class Grader(object):
                                mode, " (ACEScct), and SKIN and the optional steps are left empty, as they work in "
                                "DaVinci Wide Gamut" if science == "aces" else ""))
             if science == "aces" and args.get("per_clip"):
-                out["note"] += (" So are the clips' own hue bands and sky from per_clip; their exposure and balance "
-                                "trims are set as asked.")
+                out["note"] += (" So are the clips' own hue bands and sky; their exposure and balance trims are set "
+                                "as asked.")
         return fit_result(out)
 
     # .......................................................... the finished picture
@@ -1657,10 +1660,11 @@ def _exposure_kept_say(rows):
         if disagree:
             said.append("Set %s by eye on 03 EXPOSURE." % _clips_said(disagree))
         if alone:
+            one = len(alone) == 1
             said.append("If %s %s a face, exposure: \"match\" takes %s skin reading all the same (at most %g stops); "
-                        "or set %s by eye on 03 EXPOSURE." % (_clips_said(alone), "is" if len(alone) == 1 else "show",
-                                                              "its" if len(alone) == 1 else "their",
-                                                              MAX_EXPOSURE_STOPS, "it" if len(alone) == 1 else "them"))
+                        "or set %s by eye on 03 EXPOSURE." % (_clips_said(alone), "shows" if one else "show",
+                                                              "its" if one else "their", MAX_EXPOSURE_STOPS,
+                                                              "it" if one else "them"))
     return " ".join(said)
 
 
