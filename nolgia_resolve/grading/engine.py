@@ -321,11 +321,16 @@ def _scenes_outside(missing, graded):
                 "it" if len(missing) == 1 else "them", what))
 
 
+def _no_scenes(value):
+    """Whether `scenes` gives no scene: not given, or an empty list."""
+    return value in (None, "", False) or (isinstance(value, (list, tuple)) and not value)
+
+
 def _scenes(value, action, match, clips):
     """[{scene, clips, match, correct}] in the order given (scene counts from 1, clips in timeline order), each checked;
     None when not given. clips: the call's clip numbers when it lists them (then every scene clip must be one), else
     None (apply checks them against the clips it grades). A scene's correct is None unless it gives one."""
-    if value in (None, "", False) or value == []:
+    if _no_scenes(value):
         return None
     if not isinstance(value, (list, tuple)):
         raise CommandError(SCENE_SHAPE)
@@ -428,7 +433,7 @@ def validate_args(args):
         raise CommandError("`action` must be one of: %s." % ", ".join(ACTIONS))
     out = {"action": action}
     clips = args.get("clips", "all")
-    given_scenes = args.get("scenes") not in (None, "", False, [])
+    given_scenes = not _no_scenes(args.get("scenes"))
     if given_scenes and args.get("clips") in (None, ""):
         # With scenes and no clips, the call grades the scenes' clips.
         clips = None
@@ -561,7 +566,8 @@ def describe(args, caller="NOLGIA Agent"):
                          "balance by eye.")
             if args["exposure"] == "match":
                 lines.append("Exposure \"match\", as asked: a clip's level is moved to its hero's however far apart "
-                             "the two are, up to %g stops." % MAX_EXPOSURE_STOPS)
+                             "the two are, up to %g stops; only a clip whose readings of its level disagree is kept "
+                             "and named." % MAX_EXPOSURE_STOPS)
             elif args["exposure"] != "keep":
                 lines.append("A clip whose level sits more than %s from its hero's (with no hero, from the median of "
                              "%s) is taken as shot in another light: its exposure is kept and named."
@@ -1414,7 +1420,9 @@ class Grader(object):
             if mode == "keep" or (hero and n == hero):
                 exp, lon = 0.0, "kept"
             elif mode == "match" and hero:
-                exp, lon = self.level_match(s, good[hero], (prefer or {}).get(n))
+                # The person's own "match" takes skin alone on a frame too dark for its key (their word, and no
+                # reading says otherwise); readings that disagree stay kept in every mode.
+                exp, lon = self.level_match(s, good[hero], (prefer or {}).get(n), alone=args["exposure"] == "match")
                 if prefer is None and lon in (READINGS_DISAGREE, SKIN_ALONE):
                     kept = {"why": lon[len("exposure kept: "):], "from": "clip %s's" % hero,
                             "skin_stops": round(math.log2(good[hero]["skin_y"] / s["skin_y"]), 2)}
@@ -1444,15 +1452,16 @@ class Grader(object):
         return out
 
     @staticmethod
-    def level_match(s, hero, prefer=None):
+    def level_match(s, hero, prefer=None, alone=False):
         """Stops that take clip s to the hero's level. The white leads (bright neutral things are the steadiest
         across framings); skin is averaged in when it agrees within half a stop; the key only when neither white
         is usable, and never when the frame is mostly near black (night), where it reads noise.
 
         With no usable white, skin alone is not believed: warm foliage or an orange vest passes the skin test on a
         frame with no person in it. It is used only when the key (usable by the rule above) says the same within
-        WITNESS_AGREE_STOPS; otherwise no move, and the reason (READINGS_DISAGREE, or SKIN_ALONE when the frame is
-        too dark for its key)."""
+        WITNESS_AGREE_STOPS; otherwise no move, and the reason: READINGS_DISAGREE, or SKIN_ALONE when the frame is
+        too dark for its key. alone (the person gave `exposure: "match"`): skin with no key to confirm it is taken, as
+        before, since nothing contradicts it; readings that disagree are never taken."""
         white_ok = s["white_saturation"] < 0.25 and hero["white_saturation"] < 0.25
         white = math.log2(max(hero["white_y"], 1e-6) / max(s["white_y"], 1e-6))
         skin = None
@@ -1475,7 +1484,7 @@ class Grader(object):
             return white, "white"
         if skin is not None:
             if not key_ok:
-                return 0.0, SKIN_ALONE
+                return (skin, "skin") if alone else (0.0, SKIN_ALONE)
             if abs(math.log2(hero["key"] / s["key"]) - skin) > WITNESS_AGREE_STOPS:
                 return 0.0, READINGS_DISAGREE
             return skin, "skin"
@@ -1572,9 +1581,10 @@ def _exposure_kept_say(rows):
         apart = ["%s level sits %.2f stops %s %s" % ("its" if len(light) == 1 else "clip %d's" % r["clip"],
                                                         r["exposure_kept"]["gap_stops"], r["exposure_kept"]["side"],
                                                         r["exposure_kept"]["from"]) for r in light]
-        said.append("%s kept %s exposure: %s, so %s taken as shot in another light; its colour is still corrected."
+        said.append("%s kept %s exposure: %s, so %s taken as shot in another light; %s colour is still corrected."
                     % (_clips_said([r["clip"] for r in light]).capitalize(), "its" if len(light) == 1 else "their",
-                       "; ".join(apart), "it is" if len(light) == 1 else "each is"))
+                       "; ".join(apart), "it is" if len(light) == 1 else "each is",
+                       "its" if len(light) == 1 else "their"))
         to_hero = [r for r in light if r["exposure_kept"]["from"].startswith("clip ")]
         if to_hero:
             said.append("Run again with exposure: \"match\" to make the move all the same (at most %g stops), or set "
@@ -1593,8 +1603,16 @@ def _exposure_kept_say(rows):
                         "level, and the frame is too dark for its key to confirm it." % (r["clip"], k["skin_stops"],
                                                                                         k["from"]))
     if other:
-        said.append("Skin found by colour alone can be foliage or a warm coat on a frame with no one in it; set %s by "
-                    "eye on 03 EXPOSURE." % ("it" if len(other) == 1 else "them"))
+        said.append("Skin found by colour alone can be foliage or a warm coat on a frame with no one in it.")
+        disagree = [r["clip"] for r in other if "key_stops" in r["exposure_kept"]]
+        alone = [r["clip"] for r in other if "key_stops" not in r["exposure_kept"]]
+        if disagree:
+            said.append("Set %s by eye on 03 EXPOSURE." % _clips_said(disagree))
+        if alone:
+            said.append("If %s %s a face, exposure: \"match\" takes %s skin reading all the same (at most %g stops); "
+                        "or set %s by eye on 03 EXPOSURE." % (_clips_said(alone), "is" if len(alone) == 1 else "show",
+                                                              "its" if len(alone) == 1 else "their",
+                                                              MAX_EXPOSURE_STOPS, "it" if len(alone) == 1 else "them"))
     return " ".join(said)
 
 

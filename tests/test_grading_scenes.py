@@ -80,7 +80,7 @@ class ScenesArgsTest(unittest.TestCase):
             {"scene": 1, "clips": [1, 2], "match": 2, "correct": True, "rest": False},
             {"scene": 2, "clips": [3, 7, 8], "match": None, "correct": True, "rest": True}])
         # None given: no scenes, and one group of every clip with the call's hero, as before.
-        for none in (None, [], ""):
+        for none in (None, [], "", ()):
             args = engine.validate_args({"scenes": none, "match": 3})
             self.assertNotIn("scenes", args)
             self.assertEqual(args["clips"], "all")
@@ -171,7 +171,7 @@ class ScenesArgsTest(unittest.TestCase):
         # exposure "match" says it moves every level however far.
         lines = engine.describe(engine.validate_args({"match": 3, "exposure": "match"}))[1]
         self.assertIn("Exposure \"match\", as asked: a clip's level is moved to its hero's however far apart the two "
-                      "are, up to 2 stops.", lines)
+                      "are, up to 2 stops; only a clip whose readings of its level disagree is kept and named.", lines)
 
 
 # ------------------------------------------------------------------ the correction, on measurements made up here
@@ -317,6 +317,50 @@ class ScenesCorrectionTest(unittest.TestCase):
         after = {1: hero, 2: st(-2.0, sat=0.33, key=-4.5, skin=-1.0), 3: night}
         residual = GRADER.second_pass(clips_of([1, 2, 3]), after, args, out)
         self.assertEqual((residual[2][1], residual[3][1]), (0.0, 0.0))
+        # The person's own "match": skin alone on the dark frame is taken, as before; readings that disagree are not.
+        self.assertEqual(engine.Grader.level_match(night, hero, alone=True),
+                         (math.log2(hero["skin_y"] / night["skin_y"]), "skin"))
+        self.assertEqual(engine.Grader.level_match(firs, hero, alone=True), (0.0, engine.READINGS_DISAGREE))
+        moved, args = corrections({1: hero, 2: firs, 3: night}, {"match": 1, "exposure": "match"})
+        self.assertAlmostEqual(moved[3][1], -0.7, places=9)
+        self.assertEqual(moved[3][2]["exposure"], "skin")
+        self.assertNotIn("exposure_kept", moved[3][2])
+        self.assertEqual(moved[2][2]["exposure_kept"]["why"], "the readings disagree")
+        self.assertEqual(moved[2][1], 0.0)
+        # ... and the check after the pass settles it on skin: measured again 0.1 stop over the hero's skin.
+        after = {1: hero, 2: firs, 3: st(-3.7, sat=0.33, key=-7.7, skin=-2.6)}
+        residual = GRADER.second_pass(clips_of([1, 2, 3]), after, args, moved)
+        self.assertAlmostEqual(residual[3][1], -0.1, places=9)
+        self.assertEqual(residual[3][2]["exposure"], "skin")
+        self.assertEqual(residual[2][1], 0.0)
+        # A frame too dark for its key and a big skin move: clamped at 2 stops, as before.
+        far, _ = corrections({1: hero, 3: st(-6.0, sat=0.33, key=-7.5, skin=-5.5)}, {"match": 1, "exposure": "match"})
+        self.assertEqual(far[3][1], MAX_EXPOSURE_STOPS)
+
+    def test_the_sentences_for_the_person(self):
+        light = lambda n, gap: {"clip": n, "exposure_kept": {"why": "another light", "gap_stops": gap, "side": "under",
+                                                             "from": "clip 4's", "would_have_moved_stops": gap}}
+        self.assertEqual(engine._exposure_kept_say([light(1, 3.23)]),
+                         "Clip 1 kept its exposure: its level sits 3.23 stops under clip 4's, so it is taken as shot in "
+                         "another light; its colour is still corrected. Run again with exposure: \"match\" to make the "
+                         "move all the same (at most 2 stops), or set it by eye on 03 EXPOSURE.")
+        self.assertEqual(engine._exposure_kept_say([light(1, 3.23), light(3, 1.06)]),
+                         "Clips 1 and 3 kept their exposure: clip 1's level sits 3.23 stops under clip 4's; clip 3's "
+                         "level sits 1.06 stops under clip 4's, so each is taken as shot in another light; their colour "
+                         "is still corrected. Run again with exposure: \"match\" to make the move all the same (at most "
+                         "2 stops), or set them by eye on 03 EXPOSURE.")
+        disagree = {"clip": 2, "exposure_kept": {"why": "the readings disagree", "from": "clip 1's", "skin_stops": -0.68,
+                                                 "key_stops": 0.69}}
+        alone = {"clip": 7, "exposure_kept": {"why": engine.SKIN_ALONE[len("exposure kept: "):], "from": "clip 1's",
+                                              "skin_stops": 0.4}}
+        self.assertEqual(engine._exposure_kept_say([disagree, alone]),
+                         "Clip 2 kept its exposure because its readings disagree: with no usable white, its skin says "
+                         "-0.68 stops to reach clip 1's level and its key +0.69. Clip 7 kept its exposure: with no "
+                         "usable white, only its skin says +0.40 stops to reach clip 1's level, and the frame is too "
+                         "dark for its key to confirm it. Skin found by colour alone can be foliage or a warm coat on a "
+                         "frame with no one in it. Set clip 2 by eye on 03 EXPOSURE. If clip 7 is a face, exposure: "
+                         "\"match\" takes its skin reading all the same (at most 2 stops); or set it by eye on 03 "
+                         "EXPOSURE.")
 
 
 # ------------------------------------------------------------------ a call with no scenes corrects as before
@@ -617,7 +661,8 @@ class ScenesGradeTest(unittest.TestCase):
         self.assertEqual(result["exposure_kept"]["clips"], [1, 2])
         say = result["exposure_kept"]["say"]
         self.assertTrue(say.startswith("Clips 1 and 2 kept their exposure: clip 1's level sits "), say)
-        self.assertIn("stops under clip 3's, so each is taken as shot in another light", say)
+        self.assertIn("stops under clip 3's, so each is taken as shot in another light; their colour is still "
+                      "corrected.", say)
         self.assertIn("Run again with exposure: \"match\" to make the move all the same (at most 2 stops)", say)
         self.assertNotIn("scenes", result)
         self.assertNotIn("scene", rows[1])

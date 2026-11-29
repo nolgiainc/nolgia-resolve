@@ -279,9 +279,12 @@ after the white's cast is taken out; exposure follows the white, averaged with
 skin when the two agree within half a stop. With no usable white, skin counts
 only when the key (the mid tones' level) agrees with it within half a stop:
 on a frame with no person in it, warm foliage or an orange vest passes the
-skin test. When they disagree, or the frame is too dark for its key, the
-clip's exposure is kept and named (see "Another light" below). A second
-measurement after the first pass corrects what is left. In a colour managed or ACES project CST IN
+skin test. When they disagree, the clip's exposure is kept and named in
+every mode (see "Another light" below). When the frame is too dark for its
+key (night), skin is the only reading: it is kept and named too, unless the
+person gave `exposure: "match"`, which takes the skin reading as before,
+clamped at 2 stops (a lamp lit face against a black night is a real shot). A
+second measurement after the first pass corrects what is left. In a colour managed or ACES project CST IN
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
 
@@ -317,8 +320,11 @@ and `say`, a sentence for the person: the clip sits so many stops under or
 over clip H, is taken as shot in another light, and `exposure: "match"`
 forces the move). A clip whose readings of its level disagree (above) is
 named the same way, with `why` `the readings disagree` (and `skin_stops`,
-`key_stops`) or `the skin reading alone, and the frame too dark for its key to
-confirm it`.
+`key_stops`), kept whatever `exposure` says, or `the skin reading alone, and
+the frame too dark for its key to confirm it` (and `skin_stops`), kept with
+`auto` and `even`, its `say` adding that `exposure: "match"` takes the skin
+reading all the same; with `exposure: "match"` that clip is moved on its skin
+reading.
 
 **The finished picture (0.3.6).** Last, the grade reads what it made, as a colourist
 checks a grade on the scopes before calling it done: the same frames it
