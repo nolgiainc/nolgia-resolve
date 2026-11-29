@@ -3,9 +3,10 @@
 """Install the NOLGIA grading files into Resolve's LUT folder, as they are needed.
 
     <LUT folder>/NOLGIA Grade/
-        CST IN/<camera>.dctl              camera log to DWG/DI (and Rec.709)
+        CST IN/<camera>.dctl              camera log to DWG/DI (and Rec.709, plain and top held)
         CST OUT/DWG to Rec.709 (NOLGIA display).dctl
         Corrections/Skin.dctl
+        Steps/<step> <hash>.dctl          the optional steps, one file per setting (steps.py)
         Looks/<family>/<look>.cube        the look at full strength (33 point, DWG/DI in and out)
         Looks/<family>/<look> 60%.dctl    the look at a strength: the cube through DEFINE_LUT, mixed
         Looks ACEScct/...                 the same for ACES projects
@@ -26,6 +27,7 @@ STRENGTH_STEPS = (10, 20, 30, 40, 50, 60, 70, 80, 90)
 
 CAMERA_FILES = {cam: "CST IN/%s.dctl" % C.CAMERAS[cam][0].replace("/", "-") for cam in C.CAMERAS}
 CAMERA_FILES["rec709"] = "CST IN/Rec.709 (NOLGIA display).dctl"
+HELD_FILE = "CST IN/Rec.709 top held (NOLGIA display).dctl"  # Rec.709 clips under a film print look
 CST_OUT_FILE = "CST OUT/DWG to Rec.709 (NOLGIA display).dctl"
 SKIN_FILE = "Corrections/Skin.dctl"
 
@@ -56,6 +58,13 @@ def install_base(lut_root):
     for name, text in dctl.all_files().items():
         changed += _write_if_changed(os.path.join(lut_root, SUBFOLDER, name), text)
     return changed
+
+
+def install_step(lut_root, name, text):
+    """One optional step's DCTL (steps.files: a name under NOLGIA Grade and its text); returns the path its node
+    takes. Files stay: a clip graded earlier still points at its own."""
+    _write_if_changed(os.path.join(lut_root, SUBFOLDER, name), text)
+    return rel(name)
 
 
 def strength_dctl(look, cube_name, strength, space):

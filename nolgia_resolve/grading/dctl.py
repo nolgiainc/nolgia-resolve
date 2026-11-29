@@ -200,6 +200,42 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
 """)
 
 
+HOLD = """__DEVICE__ float hold(float x)
+{{
+    if (x <= 0.0f) return x;
+    float st = _log2f(x / 0.18f);
+    if (st <= {k}) return x;
+    float d = st - {k};
+    return 0.18f * _exp2f({k} + {r} * d + {r1} * {s} * _tanhf(d / {s}));
+}}
+""".format(k=f(C.HOLD_KNEE), r=f(C.HOLD_RATIO), r1=f(1.0 - C.HOLD_RATIO), s=f(C.HOLD_SOFT))
+
+
+def cst_in_rec709_held():
+    """CST IN for a film print look on Rec.709 footage (colour.display_to_dwg_held is its twin)."""
+    what = ("Rec.709 gamma 2.4 to DaVinci Wide Gamut / Intermediate with the top held, for a film print look: each "
+            "channel above %.1f stops over 18%% grey is folded (display white lands near +3.5 stops, not +6.5) before "
+            "the gamut step's inverse, and nothing is left below zero, so a clipped channel cannot turn pure yellow "
+            "under the print. Below the fold it is NOLGIA CST IN Rec.709 exactly." % C.HOLD_KNEE)
+    return (HEADER.format(name="CST IN Rec.709 top held", what=what)
+            + "\n" + DI_ENCODE + "\n" + DISPLAY_FUNCS + "\n" + HOLD + """
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{{
+    float R = hold(tone_inverse(_powf(_clampf(p_R, 0.0f, {mx}), 2.4f)));
+    float G = hold(tone_inverse(_powf(_clampf(p_G, 0.0f, {mx}), 2.4f)));
+    float B = hold(tone_inverse(_powf(_clampf(p_B, 0.0f, {mx}), 2.4f)));
+    float a = _fmaxf(R, _fmaxf(G, B));
+    if (a > 0.0f) {{
+        R = _fmaxf(a - gc_inverse((a - R) / a) * a, 0.0f);
+        G = _fmaxf(a - gc_inverse((a - G) / a) * a, 0.0f);
+        B = _fmaxf(a - gc_inverse((a - B) / a) * a, 0.0f);
+    }}
+""".format(mx=f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("r", "g", "b")) + """
+    return make_float3(di_encode(r), di_encode(g), di_encode(b));
+}
+""")
+
+
 # ---------------------------------------------------------------- SKIN
 
 def dwg_luma_weights():
@@ -280,6 +316,7 @@ def all_files():
     """{relative file name: DCTL text} for the NOLGIA Grade folder in Resolve's LUT folder."""
     out = {"CST IN/%s.dctl" % C.CAMERAS[cam][0].replace("/", "-"): cst_in(cam) for cam in C.CAMERAS}
     out["CST IN/Rec.709 (NOLGIA display).dctl"] = cst_in_rec709()
+    out["CST IN/Rec.709 top held (NOLGIA display).dctl"] = cst_in_rec709_held()
     out["CST OUT/DWG to Rec.709 (NOLGIA display).dctl"] = cst_out()
     out["Corrections/Skin.dctl"] = skin()
     return out

@@ -18,6 +18,7 @@ import support  # noqa: F401  (puts the plugin on sys.path)
 from nolgia_resolve.core.commands import CommandError, validate
 from nolgia_resolve.grading import colour as C
 from nolgia_resolve.grading import dctl, drx, engine, library, looks, measure
+from nolgia_resolve.grading import steps as T
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -55,7 +56,7 @@ class ColourTest(unittest.TestCase):
 class DctlTest(unittest.TestCase):
     def test_every_file(self):
         files = dctl.all_files()
-        self.assertEqual(len(files), len(C.CAMERAS) + 3)
+        self.assertEqual(len(files), len(C.CAMERAS) + 4)
         for name, text in files.items():
             self.assertIn("__DEVICE__ float3 transform(", text, name)
             self.assertEqual(text.count("{"), text.count("}"), name)
@@ -71,6 +72,165 @@ class DctlTest(unittest.TestCase):
         self.assertEqual([round(v, 6) for v in dctl.skin_python(grey)], grey)
         blue = C.display_to_dwg([0.2, 0.3, 0.7])
         self.assertLess(max(abs(a - b) for a, b in zip(dctl.skin_python(blue), blue)), 1e-6)
+
+
+class FilmStepsTest(unittest.TestCase):
+    """The optional steps and CST IN with the top held: each Python twin against numbers from the numpy preview the
+    owner approved (the regrade of 2026-11-28, its variant M1), on small fixed inputs; and each DCTL's text."""
+
+    def close(self, got, want, delta=2e-8, msg=None):
+        self.assertLess(max(abs(a - b) for p, q in zip(got, want) for a, b in zip(p, q)), delta, msg)
+        self.assertEqual(len(got), len(want), msg)
+
+    # The preview's settings (M1), as the grade's arguments.
+    M1_LUMA_SAT = {"shadows": 0.75, "shadow_end": 0.2, "top": 0.85, "top_start": 0.52, "top_end": 0.68}
+    M1_HUE = [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
+              {"centre": 116, "width": 13, "sat": 1.25, "lum": 0.18, "hue": -3}]
+    L1_HUE = [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
+              {"centre": 169, "width": 14, "hue": -9, "sat": 0.85, "cmin": 0.11},
+              {"centre": 116, "width": 13, "sat": 1.25, "lum": 0.18, "hue": -3}]
+    M1_SKY = {"stops": -0.6, "end": 0.66, "l0": 0.47, "l1": 0.55, "tint": [-0.24, -0.04, 0.2]}
+
+    def test_held_cst_in_matches_the_preview(self):
+        display = [[1.0, 0.780392157, 0.529411765], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0], [0.9, 0.2, 0.05], [0.1, 0.3, 0.8],
+                   [0.0, 0.0, 0.0], [0.95, 0.95, 0.4], [0.7, 0.55, 0.3]]
+        want = [[0.561013224, 0.517265289, 0.461100509], [0.390984687, 0.390984687, 0.390984687],
+                [0.591443426, 0.591443426, 0.591443426], [0.491998042, 0.288578928, 0.270426401],
+                [0.314027361, 0.361695236, 0.497934895], [0.0, 0.0, 0.0], [0.553758149, 0.547260106, 0.446731431],
+                [0.457608617, 0.410200141, 0.340769417]]
+        held = [C.display_to_dwg_held(p) for p in display]
+        self.close(held, want)
+        # The plain inverse throws the backlit hair's blue to -6.1 and the red's green to -2.7: nothing below zero now.
+        self.assertLess(min(C.display_to_dwg(display[0])), -6.0)
+        self.assertGreaterEqual(min(min(p) for p in held), 0.0)
+        # Display white lands near +3.5 stops over grey, not +6.5.
+        self.assertAlmostEqual(math.log2(C.di_decode(held[2][1]) / 0.18), 3.5, delta=0.1)
+        # Under the fold it is the plain CST IN to the digit, ...
+        for p in ([0.5, 0.5, 0.5], [0.3, 0.2, 0.1], [0.2, 0.35, 0.5], [0.6, 0.6, 0.55], [0.45, 0.3, 0.25]):
+            self.assertEqual(C.display_to_dwg_held(p), C.display_to_dwg(p), p)
+        # ... but where the gamut step's inverse takes a saturated colour below zero in linear Rec.709, it stops at
+        # zero there, as the preview does: that colour comes in a little less saturated.
+        self.assertNotEqual(C.display_to_dwg_held([0.05, 0.4, 0.6]), C.display_to_dwg([0.05, 0.4, 0.6]))
+        self.assertLess(min(C.gamut_uncompress([C.tone_inverse(v ** 2.4) for v in (0.05, 0.4, 0.6)])), 0.0)
+
+    def test_held_cst_in_dctl(self):
+        text = dctl.cst_in_rec709_held()
+        self.assertIn("_tanhf(d / 1.0f)", text)
+        self.assertIn("if (st <= 1.8f) return x;", text)
+        self.assertEqual(text.count("_fmaxf(a - gc_inverse("), 3)  # the floor comes after the gamut step's inverse
+        self.assertIn("CST IN/Rec.709 top held (NOLGIA display).dctl", dctl.all_files())
+        self.assertEqual(library.HELD_FILE, "CST IN/Rec.709 top held (NOLGIA display).dctl")
+
+    def test_luma_sat_matches_the_preview(self):
+        s = engine.validate_args({"luma_sat": self.M1_LUMA_SAT})["luma_sat"]
+        di = [[0.05, 0.04, 0.03], [0.12, 0.1, 0.06], [0.3, 0.25, 0.2], [0.45, 0.4, 0.33], [0.6, 0.55, 0.5],
+              [0.7, 0.62, 0.52], [0.33, 0.336, 0.34]]
+        want = [[0.048735384, 0.040922805, 0.033110225], [0.119107118, 0.101181751, 0.065331019], [0.3, 0.25, 0.2],
+                [0.45, 0.4, 0.33], [0.598955917, 0.550761879, 0.502567842], [0.693878598, 0.625189529, 0.539328193],
+                [0.33, 0.336, 0.34]]
+        self.close([T.luma_sat_python(p, s) for p in di], want)
+
+    HUE_IN = [[0.472476396, 0.433539173, 0.394368969], [0.475881905, 0.425543129, 0.353407417],
+              [0.489068179, 0.418552658, 0.336537771], [0.579758809, 0.328769633, 0.312325771],
+              [0.542658477, 0.34739897, 0.353647451], [0.410392305, 0.395724486, 0.394],
+              [0.520875965, 0.468328348, 0.35145979], [0.430717968, 0.528503428, 0.54],
+              [0.411284426, 0.439582524, 0.51961947]]  # hues 158, 165, 161, 116, 108, 120, 172, 300, 355 degrees
+
+    def test_hue_bands_match_the_preview(self):
+        m1 = [[0.466777017, 0.435888596, 0.397686898], [0.469994255, 0.428115826, 0.357696247],
+              [0.485669123, 0.419962818, 0.338569691], [0.64331886, 0.324465888, 0.315509864],
+              [0.559625035, 0.347600684, 0.35685257], [0.41788721, 0.401354509, 0.399715817],
+              [0.520875965, 0.468328348, 0.35145979], [0.430717968, 0.528503428, 0.54],
+              [0.411284426, 0.439582524, 0.51961947]]
+        l1 = [m1[0], m1[1], [0.486835257, 0.419969144, 0.340770604], m1[3], m1[4], m1[5],
+              [0.535739152, 0.467619895, 0.374846171], m1[7], m1[8]]
+        for bands, want in ((self.M1_HUE, m1), (self.L1_HUE, l1)):
+            checked = engine.validate_args({"hue_bands": bands})["hue_bands"]
+            self.close([T.hue_python(p, checked) for p in self.HUE_IN], want, msg=len(bands))
+        # No band: the picture back as it was.
+        self.close([T.hue_python(p, []) for p in self.HUE_IN], self.HUE_IN, delta=1e-12)
+
+    def test_vignette_matches_the_preview(self):
+        want = [[0.38167688, 0.383782133, 0.387623889, 0.390645111, 0.391731341, 0.390645111, 0.387623889, 0.383782133],
+                [0.385028604, 0.391609311, 0.397070933, 0.399514307, 0.399918906, 0.399514307, 0.397070933, 0.391609311],
+                [0.389823065, 0.39740028, 0.4, 0.4, 0.4, 0.4, 0.4, 0.39740028],
+                [0.391731341, 0.398941571, 0.4, 0.4, 0.4, 0.4, 0.4, 0.398941571],
+                [0.389823065, 0.39740028, 0.4, 0.4, 0.4, 0.4, 0.4, 0.39740028],
+                [0.385028604, 0.391609311, 0.397070933, 0.399514307, 0.399918906, 0.399514307, 0.397070933, 0.391609311]]
+        got = [[T.vignette_python([0.4, 0.4, 0.4], x, y, 8, 6, -0.25)[0] for x in range(8)] for y in range(6)]
+        self.close(got, want)
+
+    def test_sky_matches_the_preview_on_a_flat_frame(self):
+        s = engine.validate_args({"sky": self.M1_SKY})["sky"]
+        pale = T.sky_python([[0.53, 0.52, 0.535] for _ in range(30)], 6, 5, s)
+        self.close([pale[y * 6] for y in range(5)],
+                   [[0.487348024, 0.487503256, 0.514689535], [0.496724171, 0.494646987, 0.519154367],
+                    [0.515357781, 0.508844023, 0.528027515], [0.529006603, 0.519243126, 0.534526954],
+                    [0.53, 0.52, 0.535]])
+        self.assertEqual(pale[:6], [pale[0]] * 6)  # a row takes it evenly
+        warm = T.sky_python([[0.6, 0.45, 0.3] for _ in range(30)], 6, 5, s)
+        self.assertEqual(warm, [[0.6, 0.45, 0.3]] * 30)  # a coloured ground is not sky
+
+    def test_halation_matches_the_preview_on_a_flat_frame(self):
+        for value, want in (([0.62, 0.58, 0.50], [0.625638055, 0.582340942, 0.501075398]), ([0.3, 0.3, 0.3], [0.3, 0.3, 0.3]),
+                            ([0.3, 0.32, -0.02], [0.3, 0.32, 0.0])):
+            out = T.halation_python([list(value) for _ in range(20)], 5, 4, 0.15)
+            self.close(out, [want] * 20, msg=value)
+
+    def test_halation_bleeds_red_around_bright_light(self):
+        w, h = 600, 40  # its widths are shares of the frame width: 2.4 and 7.2 px here
+        dark, lamp = [0.3, 0.3, 0.3], [C.di_encode(4.0)] * 3
+        pixels = [lamp if 280 <= x < 320 and 10 <= y < 30 else dark for y in range(h) for x in range(w)]
+        out = T.halation_python(pixels, w, h, 0.15)
+        near, further, far = out[20 * w + 322], out[20 * w + 330], out[20 * w + 500]
+        self.assertGreater(near[0] - 0.3, 3 * (near[2] - 0.3))  # red-orange
+        self.assertGreater(near[0], 0.32)
+        self.assertGreater(near[0], further[0])
+        self.assertGreater(further[0], 0.3)
+        self.assertEqual(far, [0.3, 0.3, 0.3])
+        self.assertEqual(out[19 * w + 277], out[20 * w + 322])  # opposite pairs: the same bleed a half turn round
+
+    def test_points_sample_a_gaussian(self):
+        for points in (T.SKY_POINTS, T.HALATION_NARROW, T.HALATION_WIDE):
+            n = float(len(points))
+            self.assertLess(abs(sum(x for x, _ in points) / n), 0.05)
+            self.assertLess(abs(sum(y for _, y in points) / n), 0.05)
+            self.assertAlmostEqual(sum(x * x + y * y for x, y in points) / n / 2.0, 1.0, delta=0.06)
+        # Read on a frame, a softened step edge follows a Gaussian's: half way at the edge, about 84% one sigma in.
+        w, h, sigma = 120, 120, 8.0
+        step = [1.0 if x >= 60 else 0.0 for y in range(h) for x in range(w)]
+        soft = T.points_mean(step, w, h, T.offsets(T.SKY_POINTS, sigma))
+        row = soft[60 * w:61 * w]
+        self.assertAlmostEqual((row[59] + row[60]) / 2.0, 0.5, delta=0.1)
+        self.assertAlmostEqual(row[68], 0.84, delta=0.1)
+        self.assertEqual((row[30], row[90]), (0.0, 1.0))
+        self.assertEqual([T.round_away(v) for v in (0.5, -0.5, 1.49, -2.5)], [1, -1, 1, -3])
+
+    def test_every_step_writes_a_dctl(self):
+        args = engine.validate_args({"luma_sat": self.M1_LUMA_SAT, "hue_bands": self.L1_HUE, "vignette": -0.25,
+                                     "sky": self.M1_SKY, "halation": 0.15})
+        files = T.files(args)
+        self.assertEqual(sorted(files), ["HALATION", "HUE", "LUMA SAT", "SKY", "VIGNETTE"])
+        for label, (name, text) in files.items():
+            self.assertTrue(name.startswith("Steps/") and name.endswith(".dctl"), name)
+            self.assertFalse(set(name) & set("(),;\"'"), name)
+            self.assertIn("__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, ", text)
+            self.assertEqual(text.count("{"), text.count("}"), label)
+            self.assertEqual(text.count("("), text.count(")"), label)
+            self.assertIn("// Settings: ", text)
+        for label in ("SKY", "HALATION"):  # they read the pixels around
+            self.assertIn("__TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)", files[label][1])
+        self.assertIn("for (int i = 0; i < 24; ++i)", files["SKY"][1])
+        self.assertIn("for (int i = 0; i < 32; ++i)", files["HALATION"][1])
+        self.assertIn("for (int i = 0; i < 48; ++i)", files["HALATION"][1])
+        self.assertEqual(files["HUE"][1].count("w = band(h, "), 3)
+        self.assertIn("w = band(h, 169.0f, 14.0f) * cw;\n    w *= _saturatef((c - 0.11f) / 0.04f);", files["HUE"][1])
+        for word in ("TIMELINE_FRAME_INDEX", "RAND("):  # as a LUT a DCTL has no frame number: nothing relies on one
+            self.assertNotIn(word, "".join(t for _, t in files.values()))
+        # The same settings, the same file; other settings, another file.
+        self.assertEqual(T.files(args)["SKY"][0], files["SKY"][0])
+        self.assertNotEqual(T.vignette_dctl(-0.3)[0], files["VIGNETTE"][0])
+        self.assertEqual(T.files(engine.validate_args({})), {})
 
 
 def decode_drx(text):
@@ -533,6 +693,78 @@ class ArgsTest(unittest.TestCase):
         said = " ".join(engine.describe(engine.validate_args({"match": 3, "trust_white": [4]}))[1])
         self.assertIn("Clip 4: balanced on its own white however far off it is", said)
 
+    def test_the_optional_steps_are_off_unless_asked(self):
+        args = engine.validate_args({})
+        self.assertEqual((args["luma_sat"], args["hue_bands"], args["vignette"], args["sky"], args["halation"],
+                          args["exposure_trim"], args["recipe"], args["hold_top"]), (None, None, 0.0, None, 0.0, 0.0, None, True))
+        self.assertNotIn("Under the look", " ".join(engine.describe(args)[1]))
+        self.assertTrue(engine.validate_args({"hold_top": None})["hold_top"])  # unset is on
+
+    def test_the_optional_steps_checked(self):
+        args = engine.validate_args({"exposure_trim": 0.3, "vignette": -0.25, "halation": "0.15", "hold_top": False,
+                                     "luma_sat": {"top": 0.85},
+                                     "hue_bands": [{"centre": 116, "sat": 1.25, "lum": 0.18}],
+                                     "sky": {"stops": -0.6, "tint": [-0.24, -0.04, 0.2]}})
+        self.assertEqual((args["exposure_trim"], args["vignette"], args["halation"], args["hold_top"]),
+                         (0.3, -0.25, 0.15, False))
+        self.assertEqual(args["luma_sat"], {"shadows": None, "shadow_end": 0.22, "top": 0.85, "top_start": 0.5,
+                                            "top_end": 0.66})
+        self.assertEqual(args["hue_bands"], [{"centre": 116.0, "width": 30.0, "hue": 0.0, "sat": 1.25, "lum": 0.18,
+                                              "cmin": None, "cmax": None}])
+        self.assertEqual(args["sky"], {"stops": -0.6, "end": 0.55, "l0": 0.48, "l1": 0.56, "cmax": 0.09,
+                                       "tint": (-0.24, -0.04, 0.2)})
+        said = " ".join(engine.describe(args)[1])
+        self.assertIn("Exposure trim: +0.30 stop on top of the exposure the correction sets.", said)
+        self.assertIn("Under the look: saturation against luma, 1 hue band, a -0.25 stop vignette, a sky gradient of "
+                      "-0.60 stop from the top, halation 0.15.", said)
+        band = {"centre": 161}
+        for bad in ({"exposure_trim": 4}, {"vignette": -3}, {"vignette": True}, {"halation": 2}, {"luma_sat": 0.8},
+                    {"luma_sat": {}}, {"luma_sat": {"shadows": 3}}, {"luma_sat": {"top": 0.8, "top_start": 0.7, "top_end": 0.6}},
+                    {"luma_sat": {"mids": 0.9}}, {"hue_bands": {"centre": 161}}, {"hue_bands": [{"width": 10}]},
+                    {"hue_bands": [band] * (T.MAX_HUE_BANDS + 1)}, {"hue_bands": [{"centre": 400}]},
+                    {"hue_bands": [{"centre": 161, "cmin": 0.2, "cmax": 0.1}]}, {"hue_bands": [{"centre": 161, "gain": 2}]},
+                    {"sky": -0.6}, {"sky": {"l0": 0.6, "l1": 0.5}}, {"sky": {"tint": [0.1, 0.2]}},
+                    {"sky": {"tint": [0, 0, 5]}}, {"sky": {"blur": 3}}):
+            with self.assertRaises(CommandError, msg=bad):
+                engine.validate_args(bad)
+        with self.assertRaises(CommandError) as caught:
+            engine.validate_args({"sky": {"blur": 3}})
+        self.assertIn("tint", str(caught.exception))
+        with self.assertRaises(CommandError) as caught:
+            engine.validate_args({"hue_bands": [band, {"centre": 116, "sat": "a lot"}]})
+        self.assertIn("`hue_bands[2].sat`", str(caught.exception))
+        self.assertEqual(len(engine.validate_args({"hue_bands": [band] * T.MAX_HUE_BANDS})["hue_bands"]), T.MAX_HUE_BANDS)
+
+    def test_grain_is_refused_in_plain_words(self):
+        for value in (0.003, {"amount": 0.003}, True):
+            with self.assertRaises(CommandError) as caught:
+                engine.validate_args({"grain": value})
+            self.assertIn("always reads frame 1", str(caught.exception))
+            self.assertIn("GRAIN node", str(caught.exception))
+        self.assertIsNotNone(engine.validate_args({"grain": 0}))
+
+    def test_the_film_print_recipe(self):
+        args = engine.validate_args({"lut": "Rec709 Kodak 2383 D65", "recipe": "Film print"})
+        self.assertEqual((args["recipe"], args["contrast"], args["saturation"], args["vignette"], args["halation"],
+                          args["hold_top"]), ("film print", 0.9, 0.95, -0.25, 0.15, True))
+        self.assertEqual(args["luma_sat"], {"shadows": 0.75, "shadow_end": 0.2, "top": 0.85, "top_start": 0.52,
+                                            "top_end": 0.68})
+        self.assertIsNone(args["hue_bands"])  # a shot's own settings are never filled
+        self.assertIsNone(args["sky"])
+        self.assertEqual(args["exposure_trim"], 0.0)
+        # Every setting it fills can be given instead.
+        mine = engine.validate_args({"lut": "Rec709 Kodak 2383 D65", "recipe": "film_print", "contrast": 1.0,
+                                     "vignette": -0.1, "hold_top": False, "luma_sat": {"shadows": 0.9}})
+        self.assertEqual((mine["contrast"], mine["vignette"], mine["hold_top"], mine["luma_sat"]["shadows"],
+                          mine["luma_sat"]["top"], mine["saturation"]), (1.0, -0.1, False, 0.9, None, 0.95))
+        self.assertEqual(mine["recipe_filled"], ["halation", "saturation"])
+        self.assertIn("Recipe: film print (the settings it fills: halation, saturation).",
+                      " ".join(engine.describe(mine)[1]))
+        for bad in ({"recipe": "film print"}, {"recipe": "film print", "look": "kodak-2383-print"},
+                    {"recipe": "teal and orange", "lut": "x"}):
+            with self.assertRaises(CommandError, msg=bad):
+                engine.validate_args(bad)
+
     def test_camera_words(self):
         self.assertEqual(engine.camera_from_text("A001_C002_SLOG3.MXF"), "slog3")
         self.assertEqual(engine.camera_from_text("LogC4"), "logc4")
@@ -542,6 +774,13 @@ class ArgsTest(unittest.TestCase):
 
 
 # ------------------------------------------------------------ a stand-in Resolve
+
+def node(item, label):
+    """The node of a graded clip with this label (nodes are found by label, never by number)."""
+    found = [n for n in item.nodes if n["label"] == label]
+    assert len(found) == 1, (label, [n["label"] for n in item.nodes])
+    return found[0]
+
 
 class FakeGraph(object):
     def __init__(self, item):
@@ -766,7 +1005,7 @@ class GraderTest(unittest.TestCase):
             self.assertEqual(item.current, "NOLGIA grade")
             self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
             self.assertTrue(all(n["on"] for n in item.nodes))
-            look = item.nodes[6]["params"][drx.LUT_PATH]
+            look = node(item, "LOOK")["params"][drx.LUT_PATH]
             self.assertEqual(look, "NOLGIA Grade\\Looks\\Print\\Kodak 2383 print warm timing NOLGIA 60%.dctl")
         self.assertTrue(os.path.isfile(os.path.join(self.root, "NOLGIA Grade", "Looks", "Print",
                                                     "Kodak 2383 print warm timing NOLGIA.cube")))
@@ -850,7 +1089,7 @@ class GraderTest(unittest.TestCase):
         out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1], "look": "ilford-hp5-plus",
                                                                 "strength": 0.3}))
         self.assertEqual(len(out["changed"]), 1)
-        self.assertEqual(self.items[0].nodes[6]["params"][drx.LUT_PATH],
+        self.assertEqual(node(self.items[0], "LOOK")["params"][drx.LUT_PATH],
                          "NOLGIA Grade\\Looks\\Black and white\\Ilford HP5 Plus NOLGIA 30%.dctl")
 
     def test_unknown_camera_asks(self):
@@ -997,6 +1236,93 @@ class GraderTest(unittest.TestCase):
         self.assertNotIn("finished picture", " ".join(
             engine.describe(engine.validate_args({"action": "look", "look": "none"}))[1]))
 
+    # .............................................................. the node tree and the optional steps
+
+    def test_the_tree_in_order_with_every_step_a_labelled_node(self):
+        self.assertEqual(engine.LABELS, ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN",
+                                         "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK", "CST OUT"))
+        args = engine.validate_args({"match": 3, "look": "kodak-2383-print-warm", "exposure_trim": 0.3, "vignette": -0.25,
+                                     "luma_sat": {"shadows": 0.75, "shadow_end": 0.2}, "halation": 0.15,
+                                     "hue_bands": [{"centre": 116, "sat": 1.25}], "sky": {"stops": -0.6}})
+        result = engine.Grader(self.ops).run(args)
+        for item, clip in zip(self.items, result["clips"]):
+            self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
+            self.assertEqual([n["label"] for n in clip["nodes"]], list(engine.LABELS))
+            self.assertTrue(all(n["on"] for n in item.nodes))
+            for label, title in (("LUMA SAT", "Luma sat"), ("HUE", "Hue bands"), ("VIGNETTE", "Vignette"),
+                                 ("SKY", "Sky"), ("HALATION", "Halation")):
+                path = node(item, label)["params"][drx.LUT_PATH]
+                self.assertTrue(path.startswith("NOLGIA Grade\\Steps\\%s " % title), path)
+                self.assertTrue(os.path.isfile(os.path.join(self.root, path.replace("\\", os.sep))), path)
+            self.assertEqual(node(item, "GRAIN")["params"], {})  # always empty: the place for grain added by hand
+            # SKIN keeps its place, between the hue bands and the vignette.
+            self.assertEqual(node(item, "SKIN")["params"][drx.LUT_PATH], "NOLGIA Grade\\Corrections\\Skin.dctl")
+            self.assertTrue(node(item, "CST IN")["params"][drx.LUT_PATH].endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+            self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Kodak 2383 print warm timing NOLGIA.cube"))
+        # The trim sits on EXPOSURE on top of what the correction set, for the hero too.
+        for item, clip in zip(self.items, result["clips"]):
+            stops = node(item, "EXPOSURE")["params"].get(drx.OFFSET[1], 0.0) * drx.OFFSET_CODE / C.DI_STOP
+            self.assertAlmostEqual(stops, clip["exposure_stops"] + 0.3, delta=0.001)
+        self.assertEqual(result["steps"], {"on": ["LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"], "held_top": False,
+                                           "exposure_trim_stops": 0.3})
+        # ... and the correction is the one made without the steps: they are off while a clip is measured.
+        plain = engine.Grader(FakeOps(self.root, self.items)).run(engine.validate_args({"match": 3}))
+        for a, b in zip(result["clips"], plain["clips"]):
+            self.assertEqual((a["balance_stops"], a["exposure_stops"]), (b["balance_stops"], b["exposure_stops"]))
+
+    def test_a_measurement_switches_off_every_node_after_exposure_by_label(self):
+        engine.Grader(self.ops).run(engine.validate_args({"match": 3, "vignette": -0.25}))
+        item = self.items[0]
+        off = [e[1] for e in item.events if e[0] == "SetNodeEnabled" and e[2] is False]
+        after = list(range(4, len(engine.LABELS) + 1))
+        self.assertEqual(off, after * 2)  # the first measurement and the check after it
+        self.assertEqual([e[1] for e in item.events if e[0] == "SetNodeEnabled" and e[2] is True], after)
+        measured = [e for e in item.events if e[0] == "export" and not e[1]]
+        self.assertEqual(len(measured), 6)
+
+        class Unlabelled(object):  # a graph whose labels do not read back: LABELS' own order is used
+            def GetNumNodes(self):
+                return len(engine.LABELS)
+
+            def GetNodeLabel(self, i):
+                return ""
+        self.assertEqual(engine.Grader(self.ops).nodes_after_exposure(Unlabelled()), after)
+
+    def test_an_untouched_grade_gives_the_clip_back(self):
+        """No look, no steps, Rec.709: CST IN is the exact inverse of CST OUT and every other node is empty or at
+        rest, so the picture is the clip's own (as before the optional steps)."""
+        result = engine.Grader(self.ops).run(engine.validate_args({"clips": [3], "correct": False, "camera": "rec709",
+                                                                   "skin": False}))
+        item = self.items[2]
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
+        self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH],
+                         "NOLGIA Grade\\CST OUT\\DWG to Rec.709 (NOLGIA display).dctl")
+        for n in item.nodes:
+            if n["label"] not in ("CST IN", "CST OUT"):
+                self.assertEqual(n["params"], {}, n["label"])
+        self.assertNotIn("steps", result)
+        worst = 0.0
+        for r in (0.0, 0.02, 0.35, 0.8, 1.0):
+            for g in (0.0, 0.5, 1.0):
+                for b in (0.1, 0.99):
+                    back = C.dwg_to_display(C.display_to_dwg([r, g, b]))
+                    worst = max(worst, max(abs(x - y) for x, y in zip(back, [r, g, b])))
+        self.assertLess(worst, 2e-4)
+        # Without a film print look, the held CST IN is never used, whatever hold_top says.
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [3], "correct": False, "camera": "rec709",
+                                                          "look": "kodak-2383-print", "hold_top": True}))
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
+
+    def test_the_steps_stay_empty_in_aces(self):
+        self.ops.science = "acescct"
+        result = engine.Grader(self.ops).run(engine.validate_args({"look": "kodak-2383-print", "vignette": -0.25,
+                                                                   "halation": 0.15}))
+        for item in self.items:
+            self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
+            self.assertEqual(node(item, "VIGNETTE")["params"], {})
+            self.assertEqual(node(item, "HALATION")["params"], {})
+        self.assertIn("the optional steps are left empty", result["note"])
+
 
 class GradeWindowTest(unittest.TestCase):
     def test_builds_and_reads_the_form(self):
@@ -1140,8 +1466,8 @@ class UserLutsTest(unittest.TestCase):
         ops.lut_folder = lambda: os.path.join(self.root, "NOLGIA")
         out = engine.Grader(ops).run(engine.validate_args({"lut": "Rec709 Kodak 2383 D65", "strength": 0.6}))
         self.assertEqual(out["lut"]["name"], "Rec709 Kodak 2383 D65")
-        self.assertEqual(items[0].nodes[6]["label"], "LOOK")
-        self.assertTrue(items[0].nodes[6]["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 60%.dctl"))
+        self.assertEqual(items[0].nodes[len(engine.LABELS) - 2]["label"], "LOOK")
+        self.assertTrue(node(items[0], "LOOK")["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 60%.dctl"))
         with self.assertRaises(CommandError):
             engine.Grader(ops).run(engine.validate_args({"lut": "Blackmagic 4.6K Film to Video v4"}))
         with self.assertRaises(CommandError):
@@ -1151,6 +1477,53 @@ class UserLutsTest(unittest.TestCase):
         listing = engine.Grader(ops).run(engine.validate_args({"action": "looks"}))
         self.assertIn("Rec709 Kodak 2383 D65", [e["name"] for e in listing["installed_with_resolve"]])
         self.assertIn("Film Emulation 5219", [e["name"] for e in listing["your_luts"]])
+
+    M1 = {"lut": "Rec709 Kodak 2383 D65", "camera": "rec709", "correct": False, "skin": False, "recipe": "film print",
+          "exposure_trim": 0.3, "hue_bands": [{"centre": 161, "width": 12, "hue": 5, "sat": 0.9, "cmax": 0.13},
+                                              {"centre": 116, "width": 13, "sat": 1.25, "lum": 0.18, "hue": -3}],
+          "sky": {"stops": -0.6, "end": 0.66, "l0": 0.47, "l1": 0.55, "tint": [-0.24, -0.04, 0.2]}}
+
+    def grade(self, args, name="C_take.mov"):
+        items = [FakeItem(name, 0, 48, (1.0, 1.0, 1.0), 0.0)]
+        ops = FakeOps(self.root, items)
+        ops.lut_folder = lambda: os.path.join(self.root, "NOLGIA")
+        return engine.Grader(ops).run(engine.validate_args(args)), items[0]
+
+    def test_a_film_print_look_on_rec709_holds_the_top(self):
+        out, item = self.grade(self.M1)
+        self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH],
+                         "NOLGIA Grade\\CST IN\\Rec.709 top held (NOLGIA display).dctl")
+        self.assertAlmostEqual(node(item, "EXPOSURE")["params"][drx.OFFSET[1]] * drx.OFFSET_CODE / C.DI_STOP, 0.3, places=4)
+        self.assertAlmostEqual(node(item, "CONTRAST")["params"][drx.CONTRAST], 0.9, places=6)
+        self.assertAlmostEqual(node(item, "SAT")["params"][drx.SATURATION], 0.95, places=6)
+        for label in ("LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"):
+            self.assertTrue(node(item, label)["params"][drx.LUT_PATH].endswith(".dctl"), label)
+        self.assertEqual(node(item, "GRAIN")["params"], {})
+        self.assertEqual(node(item, "SKIN")["params"], {})  # the grade M1 has no skin line step
+        self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Rec709 Kodak 2383 D65 100%.dctl"))
+        self.assertEqual(out["steps"], {"on": ["LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"], "held_top": True,
+                                        "exposure_trim_stops": 0.3})
+        self.assertEqual(out["recipe"]["name"], "film print")
+        self.assertIn("GRAIN node", out["recipe"]["grain"])
+        with open(os.path.join(self.root, node(item, "HUE")["params"][drx.LUT_PATH].replace("\\", os.sep)),
+                  encoding="utf-8") as handle:
+            self.assertIn("centre 161 width 12: hue +5, sat x0.9, +0 stop, chroma under 0.13", handle.read())
+        # hold_top off: the plain CST IN, the rest as asked.
+        out, item = self.grade(dict(self.M1, hold_top=False))
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
+        self.assertFalse(out["steps"]["held_top"])
+        # A camera log clip is not a display picture: its own CST IN.
+        out, item = self.grade(dict(self.M1, camera="slog3"))
+        self.assertTrue(node(item, "CST IN")["params"][drx.LUT_PATH].endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+
+    def test_only_a_film_print_look_holds_the_top(self):
+        out, item = self.grade({"lut": "Film Emulation 5219", "camera": "rec709", "correct": False})  # a Rec.709 look
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
+        self.assertNotIn("steps", out)
+        with self.assertRaises(CommandError) as caught:
+            self.grade({"lut": "Film Emulation 5219", "camera": "rec709", "recipe": "film print"})
+        self.assertIn("takes rec709", str(caught.exception))
 
     def test_window_add_folder_lists_once(self):
         import fake_ui

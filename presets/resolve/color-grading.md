@@ -15,11 +15,13 @@ camera's log converted first, white balance and exposure corrected on every
 clip from its own frames, the clips of a scene matched to one hero shot, and
 only then a film look at a strength. One tool does all of it,
 `nolgia_app_grade` (NOLGIA for DaVinci Resolve 0.3.0 and newer). It lands as
-eight labelled nodes in a new color version of each clip, named
-`NOLGIA grade` (01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT,
-06 SKIN, 07 LOOK, 08 CST OUT), so the person keeps working on it by hand and
-their own grade stays in the clip's Versions menu. The look can be swapped,
-turned down or switched off at any time. The grading costs no NOLGIA credits.
+labelled nodes in a new color version of each clip, named `NOLGIA grade`
+(01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT, then SKIN, LOOK and
+CST OUT; a plugin with the film steps also has LUMA SAT, HUE, VIGNETTE, SKY,
+HALATION and an empty GRAIN between SAT and LOOK), so the person keeps
+working on it by hand and their own grade stays in the clip's Versions menu.
+The look can be swapped, turned down or switched off at any time. The grading
+costs no NOLGIA credits.
 
 Do not do this job by hand with `nolgia_app_run` (a film stock LUT set on an
 empty node with `SetLUT`). One LUT that converts the log and adds the look in
@@ -117,7 +119,7 @@ them.
 ## Change it
 
 - Another look, or the same look weaker or stronger: `nolgia_app_grade` with
-  `action: "look"`, `look` and `strength`. Only the 07 LOOK node changes;
+  `action: "look"`, `look` and `strength`. Only the LOOK node changes;
   what the person changed on the other nodes stays. `look: "none"` switches
   it off. It asks for the Grade clips click again.
 - A LUT on their computer works the same way with `lut`. When the picture
@@ -128,7 +130,7 @@ them.
   `saturation` or `contrast` (1 is none, 0.85 is a little less), which makes
   a new version next to the first.
 - By hand: 02 BALANCE and 03 EXPOSURE are the Offset wheel; the look's
-  strength steps are in the 07 LOOK node's LUT menu (NOLGIA Grade > Looks >
+  strength steps are in the LOOK node's LUT menu (NOLGIA Grade > Looks >
   the look's family).
 
 ## Check
@@ -175,8 +177,8 @@ as `0-119`) so they can see it in motion. Tell the person: the hero, the look
 and its strength, the table of corrections per clip, which clips were left
 as shot and why, which clips' finished picture sits outside the scopes' table
 and on which rows, the version name on each clip (`NOLGIA grade`) and that
-their own grade is in the clip's Versions menu, the eight nodes they can
-adjust, how to change the look or switch it off (the 07 LOOK node, or ask
+their own grade is in the clip's Versions menu, the labelled nodes they can
+adjust, how to change the look or switch it off (the LOOK node, or ask
 for another), that NOLGIA's look files are in NOLGIA Grade in Resolve's LUT
 folder, and the path of the safety copy.
 

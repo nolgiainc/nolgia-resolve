@@ -7,19 +7,26 @@ Every graded clip gets a new local color version (NOLGIA grade, NOLGIA grade 2,
 ...), so the person's own grade stays in the clip's Versions menu, and in it
 this node tree, applied with Graph.ApplyGradeFromDRX:
 
-    01 CST IN    camera log to DaVinci Wide Gamut / Intermediate (a DCTL)
+    01 CST IN    camera log to DaVinci Wide Gamut / Intermediate (a DCTL); Rec.709 clips under a film print
+                 look get the version with the top held (dctl.cst_in_rec709_held)
     02 BALANCE   white balance: the Offset wheel, per channel (CDL offset, in log)
-    03 EXPOSURE  exposure: the Offset wheel, all channels (one stop = 0.0733 in DI)
+    03 EXPOSURE  exposure: the Offset wheel, all channels (one stop = 0.0733 in DI), plus `exposure_trim`
     04 CONTRAST  Primaries Contrast around DI mid grey (pivot 0.336)
     05 SAT       Primaries Saturation
-    06 SKIN      the skin line DCTL
-    07 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
-    08 CST OUT   DWG/DI to Rec.709 gamma 2.4 (a DCTL)
+    06 LUMA SAT  saturation against luma (steps.py; empty unless asked)
+    07 HUE       hue bands (steps.py; empty unless asked)
+    08 SKIN      the skin line DCTL
+    09 VIGNETTE  (steps.py; empty unless asked)
+    10 SKY       a gradient from the top that only the sky takes (steps.py; empty unless asked)
+    11 HALATION  (steps.py; empty unless asked)
+    12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
+    13 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
+    14 CST OUT   DWG/DI to Rec.709 gamma 2.4 (a DCTL)
 
 Balance and exposure are measured from the clip's own frames, in scene light,
 after CST IN: the white of the least saturated bright pixels, and the key
 (the mid-tones' geometric mean brightness). Matching moves each clip's white
-and level to the hero clip's.
+and level to the hero clip's. Nodes are found by their labels.
 
 Last, the finished picture: the same frames exported with every node on, as
 the viewer shows them, read against the colour standard's table for the final
@@ -40,13 +47,27 @@ from . import library
 from . import looks as L
 from . import measure as M
 from . import scopes as S
+from . import steps as T
 from . import userluts
 
 ACTIONS = ("looks", "inspect", "apply", "look")
 CLIP_SCOPES = ("all", "selected", "current")
 CAMERA_CHOICES = tuple(C.CAMERAS) + ("rec709",)
 EXPOSURE_MODES = ("auto", "match", "even", "keep")
-LABELS = ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "SKIN", "LOOK", "CST OUT")
+LABELS = ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY",
+          "HALATION", "GRAIN", "LOOK", "CST OUT")
+MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip is measured; the rest are switched off
+# A recipe fills the general settings of a grade that was made and approved, each still overridable; a shot's own
+# settings (its exposure trim, hue bands, sky) are always given. "film print": golden hour daylight under a film print
+# look (a LUT that takes Cineon log, such as DaVinci Resolve's own Rec709 Kodak 2383 D65). Its grain (0.003) is not
+# in it: the plugin cannot make grain (steps.GRAIN_REFUSED).
+RECIPES = {
+    "film print": {"contrast": 0.90, "saturation": 0.95, "hold_top": True, "vignette": -0.25, "halation": 0.15,
+                   "luma_sat": {"shadows": 0.75, "shadow_end": 0.20, "top": 0.85, "top_start": 0.52,
+                                "top_end": 0.68}},
+}
+RECIPE_NEEDS = ("The film print recipe is for a film print look: give it with `lut`, a LUT that takes Cineon log "
+                "(such as DaVinci Resolve's own Rec709 Kodak 2383 D65)")
 VERSION_PREFIX = "NOLGIA grade"
 PIVOT_DI = 0.336
 MAX_BALANCE_STOPS = 1.5
@@ -78,22 +99,107 @@ def call(obj, method, *args, **kw):
 
 # ------------------------------------------------------------------ arguments
 
-def _number(args, key, lo, hi, default=None):
+def _number(args, key, lo, hi, default=None, name=None):
     value = args.get(key)
+    name = name or key
     if value is None or value == "":
         return default
     try:
+        if isinstance(value, bool):
+            raise TypeError(value)
         value = float(value)
     except (TypeError, ValueError):
-        raise CommandError("`%s` must be a number from %s to %s." % (key, lo, hi))
+        raise CommandError("`%s` must be a number from %s to %s." % (name, lo, hi))
     if not lo <= value <= hi:
-        raise CommandError("`%s` must be from %s to %s." % (key, lo, hi))
+        raise CommandError("`%s` must be from %s to %s." % (name, lo, hi))
     return value
+
+
+def _fields(value, key, fields, what, also=()):
+    """A step's settings: an object whose keys are all in fields {name: (lo, hi, default)} (or in also, checked by
+    the caller), checked; a default of None leaves that part off."""
+    if not isinstance(value, dict):
+        raise CommandError("`%s` is an object: %s." % (key, what))
+    unknown = sorted(k for k in value if k not in fields)
+    if unknown:
+        raise CommandError("`%s` takes %s, not %s." % (key, ", ".join(list(fields) + list(also)), ", ".join(unknown)))
+    return dict((name, _number(value, name, lo, hi, default, "%s.%s" % (key, name)))
+                for name, (lo, hi, default) in fields.items())
+
+
+def _luma_sat(value):
+    d = T.DEFAULTS["luma_sat"]
+    s = _fields(value, "luma_sat", {"shadows": (0.0, 2.0, None), "shadow_end": (0.02, 1.0, d["shadow_end"]),
+                                    "top": (0.0, 2.0, None), "top_start": (0.0, 1.0, d["top_start"]),
+                                    "top_end": (0.01, 1.5, d["top_end"])},
+                "shadows (the saturation at black, 1 is none) and shadow_end (the DI luma where it is back to 1), "
+                "top (the saturation at the top) with top_start and top_end (DI luma)")
+    if s["shadows"] is None and s["top"] is None:
+        raise CommandError("`luma_sat` needs `shadows`, `top` or both.")
+    if s["top_end"] <= s["top_start"]:
+        raise CommandError("`luma_sat.top_end` must be above `luma_sat.top_start`.")
+    return s
+
+
+def _hue_bands(value):
+    if not isinstance(value, (list, tuple)) or not value or len(value) > T.MAX_HUE_BANDS:
+        raise CommandError("`hue_bands` is a list of 1 to %d bands, each {centre, width, hue, sat, lum, cmin, cmax}."
+                           % T.MAX_HUE_BANDS)
+    d = T.DEFAULTS["hue_band"]
+    out = []
+    for i, band in enumerate(value, start=1):
+        key = "hue_bands[%d]" % i
+        if not isinstance(band, dict) or band.get("centre") in (None, ""):
+            raise CommandError("`%s` needs `centre`: the band's hue angle in degrees, 0 to 360." % key)
+        b = _fields(band, key, {"centre": (0.0, 360.0, None), "width": (1.0, 90.0, d["width"]),
+                                "hue": (-60.0, 60.0, d["hue"]), "sat": (0.0, 3.0, d["sat"]),
+                                "lum": (-2.0, 2.0, d["lum"]), "cmin": (0.0, 0.5, None), "cmax": (0.0, 0.5, None)},
+                    "centre and width (degrees), hue (degrees to turn), sat (a factor), lum (stops), cmin and cmax "
+                    "(chroma)")
+        if b["cmin"] is not None and b["cmax"] is not None and b["cmin"] >= b["cmax"]:
+            raise CommandError("`%s.cmin` must be under `%s.cmax`." % (key, key))
+        out.append(b)
+    return out
+
+
+def _sky(value):
+    d = T.DEFAULTS["sky"]
+    what = ("stops (at the top edge), end (share of the height where it is gone), l0 and l1 (DI luma where the sky "
+            "starts), cmax (chroma above which it is not sky), tint ([r, g, b] stops)")
+    if not isinstance(value, dict):
+        raise CommandError("`sky` is an object: %s." % what)
+    plain = dict(value)
+    tint = plain.pop("tint", None)
+    s = _fields(plain, "sky", {"stops": (-2.0, 1.0, d["stops"]), "end": (0.05, 1.0, d["end"]),
+                               "l0": (0.0, 1.0, d["l0"]), "l1": (0.0, 1.2, d["l1"]), "cmax": (0.005, 0.5, d["cmax"])},
+                what, also=("tint",))
+    if s["l1"] <= s["l0"]:
+        raise CommandError("`sky.l1` must be above `sky.l0`.")
+    if tint in (None, ""):
+        s["tint"] = tuple(d["tint"])
+    else:
+        if (not isinstance(tint, (list, tuple)) or len(tint) != 3
+                or not all(isinstance(t, (int, float)) and not isinstance(t, bool) and -1.0 <= t <= 1.0 for t in tint)):
+            raise CommandError("`sky.tint` is three numbers [r, g, b], each -1 to 1 stop.")
+        s["tint"] = tuple(float(t) for t in tint)
+    return s
 
 
 def validate_args(args):
     """The `grade` command's arguments, checked and with defaults filled in."""
     args = args or {}
+    recipe = args.get("recipe")
+    filled = []
+    if recipe not in (None, "", False):
+        recipe = " ".join(str(recipe).strip().lower().replace("-", " ").replace("_", " ").split())
+        if recipe not in RECIPES:
+            raise CommandError("`recipe` is one of: %s." % ", ".join("\"%s\"" % r for r in RECIPES))
+        if args.get("lut") in (None, ""):
+            raise CommandError(RECIPE_NEEDS + ".")
+        filled = sorted(k for k in RECIPES[recipe] if args.get(k) in (None, ""))
+        args = dict(args, **dict((k, RECIPES[recipe][k]) for k in filled))
+    else:
+        recipe = None
     action = str(args.get("action") or "apply").strip().lower()
     if action not in ACTIONS:
         raise CommandError("`action` must be one of: %s." % ", ".join(ACTIONS))
@@ -172,6 +278,18 @@ def validate_args(args):
     out["trust_white"] = list(trust)
     frames = _number(args, "frames", 1, 5, 3)
     out["frames"] = int(frames)
+    # The optional steps (steps.py), each off unless asked.
+    out["exposure_trim"] = _number(args, "exposure_trim", -3.0, 3.0, 0.0)
+    out["hold_top"] = True if args.get("hold_top") in (None, "") else bool(args["hold_top"])
+    out["luma_sat"] = _luma_sat(args["luma_sat"]) if args.get("luma_sat") not in (None, "", False) else None
+    out["hue_bands"] = _hue_bands(args["hue_bands"]) if args.get("hue_bands") not in (None, "", False, []) else None
+    out["vignette"] = _number(args, "vignette", -2.0, 1.0, 0.0)
+    out["sky"] = _sky(args["sky"]) if args.get("sky") not in (None, "", False) else None
+    out["halation"] = _number(args, "halation", 0.0, 1.0, 0.0)
+    if args.get("grain") not in (None, "", False, 0, 0.0):
+        raise CommandError(T.GRAIN_REFUSED)
+    out["recipe"] = recipe
+    out["recipe_filled"] = filled
     if action == "look" and out["look"] is None and not out["lut"]:
         raise CommandError("action \"look\" needs `look` (a look from the library, or \"none\") or `lut`.")
     return out
@@ -203,8 +321,30 @@ def describe(args, caller="NOLGIA Agent"):
                 lines.append("Clip%s %s: balanced on its own white however far off it is, as asked."
                              % ("" if len(args["trust_white"]) == 1 else "s",
                                 ", ".join(str(c) for c in args["trust_white"])))
+        if args.get("recipe"):
+            lines.append("Recipe: %s (%s)." % (args["recipe"], "the settings it fills: %s" % ", ".join(
+                args["recipe_filled"]) if args.get("recipe_filled") else "every setting it fills was given"))
+        if args.get("exposure_trim"):
+            lines.append("Exposure trim: %+.2f stop on top of the exposure the correction sets." % args["exposure_trim"])
         if args["contrast"] != 1.0 or args["saturation"] != 1.0:
             lines.append("Contrast %.2f, saturation %.2f." % (args["contrast"], args["saturation"]))
+        film = []
+        if args.get("luma_sat"):
+            film.append("saturation against luma")
+        if args.get("hue_bands"):
+            n = len(args["hue_bands"])
+            film.append("%d hue band%s" % (n, "" if n == 1 else "s"))
+        if args.get("vignette"):
+            film.append("a %+.2f stop vignette" % args["vignette"])
+        if args.get("sky"):
+            film.append("a sky gradient of %+.2f stop from the top" % args["sky"]["stops"])
+        if args.get("halation"):
+            film.append("halation %.2f" % args["halation"])
+        if film:
+            lines.append("Under the look: %s." % ", ".join(film))
+        if args.get("lut") and args.get("hold_top", True):
+            lines.append("If the LUT is a film print look (it takes Cineon log), Rec.709 clips come in with the top "
+                         "of the range held, so a clipped highlight cannot turn pure yellow under the print.")
     if args["look"] and args["look"] != "none":
         look = L.BY_SLUG[args["look"]]
         lines.append("Look: %s at %d%% (NOLGIA's own film look library)." % (look.name, round(args["strength"] * 100)))
@@ -413,23 +553,58 @@ class Grader(object):
             out["skin_at"] = skin_at  # {frame's place in offsets: grid points taken as skin}, for finished_picture
         return out
 
-    def tree(self, camera, science, balance=(0, 0, 0), exposure=0.0, args=None, look_path=None):
+    def tree(self, camera, science, balance=(0, 0, 0), exposure=0.0, args=None, look_path=None, steps=None):
+        """The node tree, in LABELS order. steps (film_steps): the optional steps' DCTLs by label, and "held"."""
         args = args or {}
+        steps = steps or {}
         managed = science != "yrgb"
         unit = C.DI_STOP / drx.OFFSET_CODE
-        cst_in = None if managed else library.rel(library.CAMERA_FILES[camera])
+        if managed:
+            cst_in = None
+        elif camera == "rec709" and steps.get("held"):
+            cst_in = library.rel(library.HELD_FILE)
+        else:
+            cst_in = library.rel(library.CAMERA_FILES[camera])
         cst_out = None if managed else library.rel(library.CST_OUT_FILE)
-        return [
-            drx.Node(LABELS[0], lut=cst_in),
-            drx.Node(LABELS[1], offset=[b * unit for b in balance]),
-            drx.Node(LABELS[2], offset=[exposure * unit] * 3),
-            drx.Node(LABELS[3], contrast=args.get("contrast", 1.0), pivot=PIVOT_DI),
-            drx.Node(LABELS[4], saturation=args.get("saturation", 1.0)),
+        exposure = exposure + (args.get("exposure_trim") or 0.0)
+        nodes = {
+            "CST IN": drx.Node("CST IN", lut=cst_in),
+            "BALANCE": drx.Node("BALANCE", offset=[b * unit for b in balance]),
+            "EXPOSURE": drx.Node("EXPOSURE", offset=[exposure * unit] * 3),
+            "CONTRAST": drx.Node("CONTRAST", contrast=args.get("contrast", 1.0), pivot=PIVOT_DI),
+            "SAT": drx.Node("SAT", saturation=args.get("saturation", 1.0)),
             # The skin DCTL works in DWG/DI: an ACES project's nodes are in ACEScct, so SKIN stays empty there.
-            drx.Node(LABELS[5], lut=library.rel(library.SKIN_FILE) if args.get("skin", True) and science != "aces" else None),
-            drx.Node(LABELS[6], lut=look_path),
-            drx.Node(LABELS[7], lut=cst_out),
-        ]
+            "SKIN": drx.Node("SKIN", lut=library.rel(library.SKIN_FILE) if args.get("skin", True) and science != "aces" else None),
+            "LOOK": drx.Node("LOOK", lut=look_path),
+            "CST OUT": drx.Node("CST OUT", lut=cst_out),
+        }
+        # The optional steps the same way: a node with its DCTL when asked for, else empty (and empty in ACES).
+        return [nodes.get(label) or drx.Node(label, lut=steps.get(label)) for label in LABELS]
+
+    def film_steps(self, root, args, science):
+        """{label: the path of its DCTL} for the optional steps args ask for (written into NOLGIA Grade/Steps), and
+        "held": whether Rec.709 clips get CST IN with the top held, which is for a film print look (a LUT that takes
+        Cineon log) in a project that is not colour managed, unless hold_top is off. Call after look_path."""
+        lut = getattr(self, "lut_used", None) or {}
+        print_look = lut.get("input") == "cineon"
+        if args.get("recipe") and not print_look:
+            raise CommandError("%s; %s takes %s." % (RECIPE_NEEDS, lut.get("name") or args.get("lut"),
+                                                     lut.get("input") or "something else"))
+        out = {"held": print_look and science == "yrgb" and args.get("hold_top", True)}
+        if science == "aces":
+            return out  # the steps work in DWG/DI, as SKIN does: in ACEScct they stay empty
+        for label, (name, text) in T.files(args).items():
+            out[label] = library.install_step(root, name, text)
+        return out
+
+    def nodes_after_exposure(self, g):
+        """The numbers of the nodes a measurement switches off: every node but CST IN, BALANCE and EXPOSURE, found by
+        label (by LABELS' order if the labels cannot be read)."""
+        count = int(call(g, "GetNumNodes", default=0) or 0)
+        labels = [call(g, "GetNodeLabel", i, default="") for i in range(1, count + 1)]
+        if not any(label in LABELS for label in labels):
+            labels = list(LABELS[:count])
+        return [i for i, label in enumerate(labels, start=1) if label not in MEASURED]
 
     # .......................................................... actions
 
@@ -586,6 +761,7 @@ class Grader(object):
         root = self.lut_root()
         library.install_base(root)
         look_path = self.look_path(root, args, science)
+        steps = self.film_steps(root, args, science)
         call(project, "RefreshLUTList")
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
         before_tc = call(tl, "GetCurrentTimecode")
@@ -598,17 +774,24 @@ class Grader(object):
                               "camera_found_by": cameras[n][1], "version": version, "your_version": previous}
                 camera = cameras[n][0] or "rec709"
                 if args["correct"] and science == "yrgb":
-                    self.apply_nodes(item, self.tree(camera, science, args=args), facts, folder, "measure%d" % n)
+                    # Measured as shot: no trim (and every node after EXPOSURE switched off below).
+                    self.apply_nodes(item, self.tree(camera, science, args=dict(args, exposure_trim=0.0), steps=steps),
+                                     facts, folder, "measure%d" % n)
                     g = call(item, "GetNodeGraph")
-                    for i in range(4, 9):
+                    for i in self.nodes_after_exposure(g):
                         call(g, "SetNodeEnabled", i, False)
                     stats[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]),
                                                 folder)
             corrections = self.corrections(clips, stats, args) if stats else {}
+            # The exposure trim goes on last: the check after the first pass measures the correction without it.
+            untrimmed = dict(args, exposure_trim=0.0) if corrections and args.get("exposure_trim") else args
+            final = {}
             for n, item in clips:
                 camera = cameras[n][0] or "rec709"
                 bal, exp, matched_on = corrections.get(n, ((0.0, 0.0, 0.0), 0.0, {}))
-                self.apply_nodes(item, self.tree(camera, science, bal, exp, args, look_path), facts, folder, "grade%d" % n)
+                final[n] = (bal, exp)
+                self.apply_nodes(item, self.tree(camera, science, bal, exp, untrimmed, look_path, steps), facts, folder,
+                                 "grade%d" % n)
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 if matched_on:
@@ -626,7 +809,13 @@ class Grader(object):
                 elif n in stats:
                     results[n]["measured"] = {"skipped": stats[n].get("why")}
             if corrections:
-                self.verify(clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path)
+                final.update(self.verify(clips, project, tl, facts, folder, results, untrimmed, corrections, cameras,
+                                         science, look_path, steps))
+            if untrimmed is not args:
+                for n, item in clips:
+                    bal, exp = final[n]
+                    self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path, steps),
+                                     facts, folder, "trim%d" % n)
             order = [n for n, _ in clips]
             try:
                 finished = self.finished_pictures(clips, project, tl, facts, folder, args, science, stats)
@@ -650,6 +839,13 @@ class Grader(object):
                "lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
                "lut_folder": os.path.join(root, library.SUBFOLDER), "cost": "free: it ran in DaVinci Resolve",
                "finished_picture": finished_summary}
+        on = [label for label in LABELS if steps.get(label)]
+        if on or steps.get("held") or args.get("exposure_trim"):
+            out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
+                            "exposure_trim_stops": args.get("exposure_trim") or 0.0}
+        if args.get("recipe"):
+            out["recipe"] = {"name": args["recipe"], "filled": args.get("recipe_filled", []),
+                             "grain": "not made: " + T.GRAIN_REFUSED.split(": ", 1)[1]}
         left = [results[n] for n, _ in clips if results[n].get("left_as_shot")]
         if left:
             against = (" against clip %d" % args["match"]) if args["match"] else ""
@@ -673,8 +869,8 @@ class Grader(object):
         if science != "yrgb":
             out["note"] = ("The project is colour managed (%s), so CST IN and CST OUT are left to Resolve and "
                            "correction was not measured; the look matches the project's working space%s." % (
-                               mode, " (ACEScct), and SKIN is left empty, as it works in DaVinci Wide Gamut"
-                               if science == "aces" else ""))
+                               mode, " (ACEScct), and SKIN and the optional steps are left empty, as they work in "
+                               "DaVinci Wide Gamut" if science == "aces" else ""))
         return fit_result(out)
 
     # .......................................................... the finished picture
@@ -683,9 +879,10 @@ class Grader(object):
         """{clip: finished_picture}: each graded clip's frames with every node on, read against the colour standard's
         table for the final picture (scopes.py). It only reads: no wheel moves and no node is switched.
 
-        No node needs switching: every export before this one has 04 to 08 off (the measurement), but a tree applied
-        from a .drx has every node on, and verify switches 04 to 08 back on after its own measurement. So the frame
-        exported here is the tree as the grade leaves it, which is also what the viewer shows."""
+        No node needs switching: every export before this one has every node after EXPOSURE off (the measurement),
+        but a tree applied from a .drx has every node on, and verify switches those back on after its own
+        measurement. So the frame exported here is the tree as the grade leaves it, which is also what the viewer
+        shows."""
         if science != "yrgb":
             why = ("the project is colour managed, so Resolve's own output transform makes the display picture and "
                    "the plugin does not know the still's colour space; it reads the finished picture only where its "
@@ -856,17 +1053,21 @@ class Grader(object):
             return math.log2(hero["key"] / s["key"]), "key"
         return white, "white (low confidence)"
 
-    def verify(self, clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path):
-        """Measure each clip again through CST IN, BALANCE and EXPOSURE; correct once more what is left."""
+    def verify(self, clips, project, tl, facts, folder, results, args, corrections, cameras, science, look_path,
+               steps=None):
+        """Measure each clip again through CST IN, BALANCE and EXPOSURE; correct once more what is left. Returns
+        {clip: (balance, exposure)} for the clips it moved again."""
         after = {}
+        moved = {}
         for n, item in clips:
             if n not in corrections:
                 continue
             g = call(item, "GetNodeGraph")
-            for i in range(4, 9):
+            off = self.nodes_after_exposure(g)
+            for i in off:
                 call(g, "SetNodeEnabled", i, False)
             after[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]), folder)
-            for i in range(4, 9):
+            for i in off:
                 call(g, "SetNodeEnabled", i, True)
         target = self.corrections(clips, {n: s for n, s in after.items()}, args,
                                   prefer={n: c[2].get("exposure") for n, c in corrections.items()})
@@ -896,10 +1097,13 @@ class Grader(object):
                 bal = [max(-MAX_BALANCE_STOPS, min(MAX_BALANCE_STOPS, b + r)) for b, r in zip(bal, residual_bal)]
                 exp = max(-MAX_EXPOSURE_STOPS, min(MAX_EXPOSURE_STOPS, exp + residual_exp))
                 camera = cameras[n][0] or "rec709"
-                self.apply_nodes(item, self.tree(camera, science, bal, exp, args, look_path), facts, folder, "fix%d" % n)
+                self.apply_nodes(item, self.tree(camera, science, bal, exp, args, look_path, steps), facts, folder,
+                                 "fix%d" % n)
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 results[n]["second_pass"] = True
+                moved[n] = (bal, exp)
+        return moved
 
 
 def fit_result(out):
