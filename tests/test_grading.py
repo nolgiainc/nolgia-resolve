@@ -1015,15 +1015,19 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(result["cost"], "free: it ran in DaVinci Resolve")
 
     # A fourth clip whose "white" is 1.1 stops off (red against blue) and 1.2 stops under: a camera set badly wrong, or
-    # a shot with nothing white in it. The measurement is the same for both, so the correction does not guess.
+    # a shot with nothing white in it. With no hero the measurement is the same for both, so the correction does not
+    # guess. (Matched to a hero in its light, the whole picture tells them apart: test_grading_witness.py.)
     FAR = ((1.5, 1.0, 0.7), -1.2)
+    # The same far clip 1.6 stops under: more than EXPOSURE_TRUST_STOPS from the others' level, taken as another
+    # light, where the whole picture is not believed and white and skin decide alone, as before.
+    FAR_ELSEWHERE = ((1.5, 1.0, 0.7), -1.6)
 
-    def with_a_far_clip(self):
-        self.items.append(FakeItem("D_SLOG3.mov", 144, 192, *self.FAR))
+    def with_a_far_clip(self, far=None):
+        self.items.append(FakeItem("D_SLOG3.mov", 144, 192, *(far or self.FAR)))
         self.ops = FakeOps(self.root, self.items)
 
     def test_a_white_too_far_to_trust_is_left_as_shot(self):
-        self.with_a_far_clip()
+        self.with_a_far_clip(self.FAR_ELSEWHERE)
         result = engine.Grader(self.ops).run(engine.validate_args({"match": 3}))
         clips = {c["clip"]: c for c in result["clips"]}
         far = clips[4]
@@ -1072,7 +1076,7 @@ class GraderTest(unittest.TestCase):
         self.assertNotEqual(clips[1]["balance_stops"], [0.0, 0.0, 0.0])  # an ordinary cast is still taken out
 
     def test_a_far_hero_is_not_made_neutral(self):
-        self.with_a_far_clip()
+        self.with_a_far_clip(self.FAR_ELSEWHERE)
         result = engine.Grader(self.ops).run(engine.validate_args({"clips": [3, 4], "match": 4, "neutral_hero": True}))
         clips = {c["clip"]: c for c in result["clips"]}
         self.assertEqual(clips[4]["balance_stops"], [0.0, 0.0, 0.0])

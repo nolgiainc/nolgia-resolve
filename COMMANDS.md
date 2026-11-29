@@ -298,16 +298,49 @@ second measurement after the first pass corrects what is left. In a colour manag
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
 
+**The match.** A clip matched to its hero takes the colour move that its white
+and skin ask for against the hero's, the two averaged (`matched_on.colour`:
+`white+skin`, or `white` when one of the two clips has no skin). White and skin
+pick their pixels by how they look, and a camera's warm or cool cast changes
+which pixels look neutral, so on their own they see a third to all of such a
+cast. So on the first pass a matched clip also has the whole picture as a
+witness: four bands of brightness (8 to 20, 20 to 45, 45 to 70 and 70 to 97
+percent of its pixels), the median colour of every pixel of each, against the
+same bands of the hero. The whole picture is believed only when its bands ask
+for one move within 0.3 stop and the clip is in its hero's light (its level
+within 1 stop of the hero's by the white and by the key), and only with three
+bands or more read in both. Believed and more than 0.3 stop from what white
+and skin ask, its move goes on first, white and skin are read again on the same
+frames with it on, and their move is added once (`matched_on.colour`: `the
+whole picture, then white and skin`). Believed and agreeing within 0.3 stop, a
+move past the bound below is made, since the cast is in every part of the
+picture (`white and skin, and the whole picture says the same`). Where the
+whole picture acted, `matched_on.whole_picture` gives `move_stops` (its move,
+red, green, blue) and `bands_apart_stops` (how far its bands disagree).
+Anywhere else (not believed, or agreeing with a move inside the bound), a clip
+named in `trust_white`, the hero, a scene with no hero and the check after the
+first pass: white and skin alone, exactly as before. Exposure is measured as
+above either way. The frames' grids are kept in memory for the first pass
+only; no answer, log line or file holds them.
+
 **Left as shot.** The correction makes a colour move on its own only up to 0.6
 stops between two channels, which covers a camera's white balance drifting
 between shots of one scene. Past that the "white" it measured is as likely the
 scene's own colour as a camera's mistake (the ground in late sun, a close-up
-with nothing white or grey in it), no measurement tells the two apart, and a
-move made on the wrong guess paints the shot. Such a clip keeps its colour and
-its exposure (a matched clip still takes the hero's own correction), still gets
-the labelled nodes, and is named: `left_as_shot` on the clip (`gap_stops`, `from`,
+with nothing white or grey in it), and a move made on the wrong guess paints
+the shot. Only the whole picture tells the two apart, for a matched clip where
+it is believed (see "The match"): a cast in every band is a camera's and is
+corrected; warmth in the bright things alone, the darks and mids where the
+hero's are, is not believed and the clip is left as shot. Otherwise no
+measurement tells them apart. Such a clip keeps its colour and its exposure (a
+matched clip still takes the hero's own correction), still gets the labelled
+nodes, and is named: `left_as_shot` on the clip (`gap_stops`, `from`,
 `would_have_moved_stops`) and `left_as_shot` on the answer (`clips`, and `say`,
-a sentence for the person). The person balances it by eye on 02 BALANCE and 03
+a sentence for the person). A clip left as shot after the whole picture's move
+was tried also has `whole_picture_matched` true: its white still sat
+`gap_stops` from the hero's with the rest of the picture matched, and the
+sentence says so; `would_have_moved_stops` is then the whole move and white
+and skin's together. The person balances it by eye on 02 BALANCE and 03
 EXPOSURE; or, when the palest bright thing in the shot really is white or
 grey, `trust_white` with the clip's number corrects it as measured.
 

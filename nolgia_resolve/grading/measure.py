@@ -10,14 +10,25 @@ light:
     the pixels between the 70th and 97th brightness percentile, which is what
     should be white or grey (shirts, walls, paper, sky);
   * key: the geometric mean brightness between the 20th and 95th percentile.
+And, for a clip matched to a hero, the whole picture (bands): every point of
+four bands of brightness, read without choosing any by how it looks.
 """
 
+import array
 import math
 import struct
 
 from . import colour as C
 
 GRID = (160, 90)
+# The whole picture, band by band: between these percentiles of brightness (of the points measure counts that have all
+# three channels above zero), the median colour of EVERY point. The white picks its points by how neutral they look,
+# and a camera's warm or cool cast changes which points those are, so the white sees as little as a third of it; a
+# gain per channel moves every point of a band alike, and this reading follows it in full. The darkest 8 percent
+# (noise, the toe) and the top 3 percent (near clipping) are not read.
+BANDS = ((0.08, 0.20), (0.20, 0.45), (0.45, 0.70), (0.70, 0.97))
+# A band with fewer points than this on a frame is not read on that frame (a frame almost all black or clipped).
+BAND_POINTS = 40
 
 
 def read_tiff_grid(path, cols=GRID[0], rows=GRID[1]):
@@ -185,3 +196,50 @@ def cast_stops(white):
     logs = [math.log2(max(v, 1e-9)) for v in white]
     mean = sum(logs) / 3.0
     return [mean - v for v in logs]
+
+
+def bands(grid_di):
+    """The whole picture of a frame in DaVinci Intermediate: for each of BANDS, the median linear (r, g, b) of every
+    point in it, or None when the band has fewer than BAND_POINTS points."""
+    wr, wg, wb = C.npm(*C.GAMUTS["dwg"])[1]
+    points = []
+    for r, g, b in grid_di:
+        if max(r, g, b) >= 0.995:
+            continue
+        lin = (C.di_decode(r), C.di_decode(g), C.di_decode(b))
+        y = wr * lin[0] + wg * lin[1] + wb * lin[2]
+        if y <= 1e-5 or min(lin) <= 0:
+            continue
+        points.append((y, lin))
+    lum = sorted(p[0] for p in points)
+    out = []
+    for lo_q, hi_q in BANDS:
+        lo, hi = _percentile(lum, lo_q), _percentile(lum, hi_q)
+        band = [lin for y, lin in points if lo <= y <= hi]
+        out.append([_median([lin[k] for lin in band]) for k in range(3)] if len(band) >= BAND_POINTS else None)
+    return out
+
+
+def combine_bands(per_frame):
+    """A clip's bands from those of its frames, each averaged in log as combine averages a white, over the frames
+    that read it (None when none did)."""
+    geo = lambda xs: math.exp(sum(math.log(max(x, 1e-9)) for x in xs) / len(xs))
+    out = []
+    for i in range(len(BANDS)):
+        seen = [frame[i] for frame in per_frame if frame[i] is not None]
+        out.append([geo([s[k] for s in seen]) for k in range(3)] if seen else None)
+    return out
+
+
+def packed(grid):
+    """A grid as 16-bit codes (r, g, b of each point in turn): what a 16-bit still holds, kept in a small part of the
+    room a list of points takes. unpacked gives back exactly what read_tiff_grid read from an 8 or 16-bit still."""
+    return array.array("H", [int(round(min(max(v, 0.0), 1.0) * 65535.0)) for point in grid for v in point])
+
+
+def unpacked(grid):
+    """The points of a grid packed made, as (r, g, b) code values 0..1; any other grid as it is."""
+    if not isinstance(grid, array.array):
+        return grid
+    values = [code / 65535.0 for code in grid]
+    return list(zip(values[0::3], values[1::3], values[2::3]))
