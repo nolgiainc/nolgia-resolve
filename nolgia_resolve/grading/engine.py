@@ -27,8 +27,9 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
 Balance and exposure are measured from the clip's own frames, in scene light,
 after CST IN: the white of the least saturated bright pixels, and the key
 (the mid-tones' geometric mean brightness). Matching moves each clip's white
-and level to the hero clip's; with `scenes`, each scene's clips to its own
-hero, all in one call. A level further than EXPOSURE_TRUST_STOPS from its
+and level to the hero clip's, with the whole picture as a second witness of
+its colour on the first pass (WHOLE_ALIKE_STOPS); with `scenes`, each scene's
+clips to its own hero, all in one call. A level further than EXPOSURE_TRUST_STOPS from its
 hero's is taken as another light and kept. Nodes are found by their labels.
 
 Last, the finished picture: the same frames exported with every node on, as
@@ -95,6 +96,24 @@ BALANCE_TRUST_STOPS = 0.6
 # bright one washes it out. So the clip's exposure is kept (its colour is still matched when it is within its own trust)
 # and named for the person; `exposure: "match"` makes the move all the same, up to MAX_EXPOSURE_STOPS.
 EXPOSURE_TRUST_STOPS = 1.0
+# The whole picture as a second witness of a matched clip's colour (gap 3 of the colour standard). White and skin pick
+# their points by how they look, and a camera's warm or cool cast changes which points those are: with a real white
+# balance difference between two shots of a scene they see only part of it, so the match leaves a third to two thirds
+# of it in place, and past BALANCE_TRUST_STOPS the clip is left as shot. Every point of four bands of brightness
+# (measure.bands) follows such a cast in full. The
+# whole picture is believed only when its bands ask for one move within WHOLE_ALIKE_STOPS (the two frames differ by a
+# gain, not by what is in them) and the clip is in its hero's light (within EXPOSURE_TRUST_STOPS by the white and by
+# the key): another place's light also moves every band. Believed and further than WHOLE_AGREE_STOPS from what white
+# and skin ask, its move goes on first and white and skin, read again with it on, refine it once; believed and
+# agreeing, a move past BALANCE_TRUST_STOPS is made, since the cast is in every part of the picture. Anything else is
+# white and skin's match, as before. Measured offline on generated Rec.709 footage only (40 clips; the thresholds rest
+# on 27 hero pairs): on 110 pairs of shots of a scene with no error none changes (the widest gap between the two
+# witnesses there was 0.26 stop), and of 156 known warm or cool errors the clips left with more than 0.3 stop fell
+# from 32 to 13 and those left as shot from 43 to 13.
+WHOLE_ALIKE_STOPS = 0.30
+WHOLE_AGREE_STOPS = 0.30
+WHOLE_BANDS_NEEDED = 3  # bands read in both the clip and its hero; fewer, and there is no whole picture to ask
+WHOLE_MATCHED = " with the rest of the picture matched"  # a clip left as shot after the whole picture's move was tried
 # When no white is usable and skin is the only reading of a clip's level, the key must say the same within this many
 # stops: warm foliage or an orange vest passes the skin test on a frame with no person in it.
 WITNESS_AGREE_STOPS = 0.5
@@ -870,7 +889,9 @@ class Grader(object):
             return [start + length // 2]
         return [start + int(length * (i + 1) / (count + 1)) for i in range(count)]
 
-    def still_stats(self, project, tl, facts, offsets, folder):
+    def still_stats(self, project, tl, facts, offsets, folder, keep=None):
+        """The clip's stats over its frames at offsets. keep: a list that gets each measured frame's grid, packed
+        (measure.packed), for the whole picture's witness of the first pass; it is held in memory only."""
         stats = []
         skin_at = {}
         for k, offset in enumerate(offsets):
@@ -881,7 +902,10 @@ class Grader(object):
             if not self.ops._export_still(project, path):
                 continue
             try:
-                st = M.measure(M.read_tiff_grid(path))
+                grid = M.read_tiff_grid(path)
+                st = M.measure(grid)
+                if keep is not None:
+                    keep.append(M.packed(grid))
             finally:
                 try:
                     os.remove(path)
@@ -1157,6 +1181,9 @@ class Grader(object):
         results = {}
         try:
             stats = {}
+            # The grids of the frames measured in a scene with a hero, for the whole picture's witness of the first
+            # pass (corrections): in memory only, dropped once it has run; no answer, log line or file holds them.
+            grids = {}
             for n, item in clips:
                 version, previous = self.new_version(item)
                 results[n] = {"clip": n, "name": call(item, "GetName"), "camera": cameras[n][0],
@@ -1173,9 +1200,13 @@ class Grader(object):
                     g = call(item, "GetNodeGraph")
                     for i in self.nodes_after_exposure(g):
                         call(g, "SetNodeEnabled", i, False)
+                    frames = [] if scene_of[n]["match"] else None
                     stats[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]),
-                                                folder)
-            corrections = self.corrections(clips, stats, args) if stats else {}
+                                                folder, frames)
+                    if frames:
+                        grids[n] = frames
+            corrections = self.corrections(clips, stats, args, grids=grids) if stats else {}
+            grids.clear()
             # The trims (exposure and balance, the call's or a clip's own) go on last: the check after the first pass
             # measures the correction without them.
             untrimmed = dict((n, _untrimmed(mine[n]) if corrections and _trimmed(mine[n]) else mine[n])
@@ -1279,8 +1310,10 @@ class Grader(object):
                        "the palest bright thing in the shot really is white or grey, run again with trust_white: %s."
                        % ("Clip %d was" % left[0]["clip"] if len(left) == 1
                           else "Clips %s were" % ", ".join(str(r["clip"]) for r in left),
-                          "; ".join("clip %d's white is %.2f stops from %s" % (
-                              r["clip"], r["left_as_shot"]["gap_stops"], r["left_as_shot"]["from"]) for r in left),
+                          "; ".join("clip %d's white is %.2f stops from %s%s" % (
+                              r["clip"], r["left_as_shot"]["gap_stops"], r["left_as_shot"]["from"],
+                              WHOLE_MATCHED if r["left_as_shot"].get("whole_picture_matched") else "")
+                                    for r in left),
                           "it" if len(left) == 1 else "them", against, [r["clip"] for r in left])}
         kept = [results[n] for n, _ in clips if results[n].get("exposure_kept")]
         if kept:
@@ -1367,13 +1400,17 @@ class Grader(object):
             out["say"] = say
         return out
 
-    def corrections(self, clips, stats, args, prefer=None):
+    def corrections(self, clips, stats, args, prefer=None, grids=None):
         """{clip: ((r, g, b) balance stops, exposure stops, what it matched on)}.
 
         Colour: the clip's white (the least saturated bright pixels) and its skin (found after the white's cast is
         taken out, so a cast cannot change which pixels count), averaged when both are there. Exposure: the median
         of what white, skin and key each say, so one of them caught out by the framing cannot decide alone.
         Matching takes each clip's colour and level to the hero's; the hero keeps its own unless neutral_hero.
+
+        grids ({clip: its measured frames' grids, as still_stats keeps them}): on the first pass, a clip matched to
+        a hero whose grids are both at hand also has the whole picture as a witness of its colour (whole_witness,
+        WHOLE_ALIKE_STOPS). With none, white and skin alone, as before.
 
         A colour move wider than BALANCE_TRUST_STOPS is not made (see the constant): that clip is left as it was
         shot, with "left_as_shot" in its third value saying how far off its white is and what the move would have
@@ -1392,10 +1429,10 @@ class Grader(object):
         numbers = [n for n, _ in clips]
         for group in scene_groups(numbers, args):
             if group["correct"]:
-                out.update(self._group_corrections(group, stats, args, prefer))
+                out.update(self._group_corrections(group, stats, args, prefer, grids))
         return out
 
-    def _group_corrections(self, group, stats, args, prefer=None):
+    def _group_corrections(self, group, stats, args, prefer=None, grids=None):
         """corrections for one group of clips (scene_groups), with its own hero (group["match"]) or none."""
         clips = [(n, None) for n in group["clips"]]
         good = {n: s for n, s in stats.items() if s.get("ok")}
@@ -1429,6 +1466,8 @@ class Grader(object):
             hero_bal = M.cast_stops(good[hero]["white"])
         # Colour first: each clip's own move, and whether it is one the correction makes on its own.
         colour = {}
+        whole = {}  # {clip: what the whole picture said, where it changed the match (whole_witness)}
+        hero_bands = []  # the hero's whole picture, read once, when a clip asks for it
         for n, _ in clips:
             s = good.get(n)
             if s is None:
@@ -1438,12 +1477,20 @@ class Grader(object):
                 keys = [k for k in ("white", "skin") if k in mine and k in theirs]
                 move = [sum(mine[k][c] - theirs[k][c] for k in keys) / len(keys) for c in range(3)]
                 on, to = "+".join(keys), "clip %s's" % hero
+                if prefer is None and n not in trusted and grids and grids.get(n) and grids.get(hero):
+                    if not hero_bands:
+                        hero_bands.append(whole_bands(grids[hero]))
+                    said = whole_witness(grids[n], hero_bands[0], s, good[hero], move, keys, to)
+                    if said:
+                        whole[n] = said
             elif hero:
                 move = M.cast_stops(s["white"]) if args["neutral_hero"] else zero
                 on, to = "hero (white made neutral)" if args["neutral_hero"] else "hero (kept)", "neutral"
             else:
                 move, on, to = M.cast_stops(s["white"]), "white", "neutral"
-            if far(n, move):
+            if n in whole:
+                colour[n] = (whole[n]["move"], whole[n]["on"], whole[n]["left"])
+            elif far(n, move):
                 colour[n] = (None, on, {"gap_stops": round(gap(move), 2), "from": to,
                                         "would_have_moved_stops": [round(m, 3) for m in move]})
             else:
@@ -1459,11 +1506,13 @@ class Grader(object):
             if left:
                 # Nothing of its own is believed, so nothing of its own is moved; a matched clip still takes the
                 # hero's correction (the same camera and light).
-                keep = "kept: its white is %.2f stops from %s, too far to trust; set it by eye" % (
-                    left["gap_stops"], left["from"])
+                keep = "kept: its white is %.2f stops from %s%s, too far to trust; set it by eye" % (
+                    left["gap_stops"], left["from"], WHOLE_MATCHED if left.get("whole_picture_matched") else "")
                 bal = hero_bal if (hero and n != hero) else zero
                 out[n] = ([clamp(b, MAX_BALANCE_STOPS) for b in bal], 0.0,
                           {"colour": keep, "exposure": "kept: set it by eye", "left_as_shot": left})
+                if n in whole:
+                    out[n][2]["whole_picture"] = whole[n]["facts"]
                 continue
             bal = [move[c] + hero_bal[c] for c in range(3)] if (hero and n != hero) else move
             bal = [clamp(b, MAX_BALANCE_STOPS) for b in bal]
@@ -1498,6 +1547,8 @@ class Grader(object):
                     exp = clamp(0.5 * apart, 1.0)
                     lon = "white, halfway to %s" % median_is
             out[n] = (bal, exp, {"colour": on, "exposure": lon})
+            if n in whole:
+                out[n][2]["whole_picture"] = whole[n]["facts"]
             if kept:
                 out[n][2]["exposure_kept"] = kept
         return out
@@ -1612,6 +1663,68 @@ class Grader(object):
                 residual_bal, residual_exp = ((0.0, 0.0, 0.0) if not args["neutral_hero"] else residual_bal), 0.0
             out[n] = (residual_bal, residual_exp, target[n][2])
         return out
+
+
+def whole_bands(frames):
+    """A clip's whole picture (measure.bands over its frames, combined), from its grids as still_stats keeps them."""
+    return M.combine_bands([M.bands(M.unpacked(frame)) for frame in frames])
+
+
+def read_with(frames, balance):
+    """A clip's stats measured again on its own grids with `balance` ((r, g, b) stops) on 02 BALANCE: an offset in
+    DaVinci Intermediate, C.DI_STOP a stop, each code value held to 0..1 as a still holds it. No export from Resolve."""
+    dr, dg, db = (b * C.DI_STOP for b in balance)
+    stats = []
+    for frame in frames:
+        st = M.measure([(min(max(r + dr, 0.0), 1.0), min(max(g + dg, 0.0), 1.0), min(max(b + db, 0.0), 1.0))
+                        for r, g, b in M.unpacked(frame)])
+        st.pop("skin_at", None)
+        stats.append(st)
+    return M.combine(stats)
+
+
+def whole_witness(frames, hero_bands, s, hero, move, keys, to):
+    """What the whole picture says of a clip matched to its hero, on the first pass (see WHOLE_ALIKE_STOPS).
+
+    frames: the clip's grids; hero_bands: whole_bands of the hero's; s and hero: their stats; move: the colour move
+    white and skin ask for (on keys), `to` the hero as the answer names it. None when the match stays white and
+    skin's exactly as before: fewer than WHOLE_BANDS_NEEDED bands read in both, the whole picture not believed, or
+    believed and within WHOLE_AGREE_STOPS of that move with the move inside BALANCE_TRUST_STOPS. Else {"move" (None
+    when the clip is left as shot), "on", "left" (its left_as_shot, or None), "facts" (for the answer)}."""
+    gap = lambda v: max(v) - min(v)
+    mine = whole_bands(frames)
+    apart = [[a - b for a, b in zip(M.cast_stops(m), M.cast_stops(h))] for m, h in zip(mine, hero_bands) if m and h]
+    if len(apart) < WHOLE_BANDS_NEEDED:
+        return None
+    asks = [M._median([d[c] for d in apart]) for c in range(3)]
+    mean = sum(asks) / 3.0
+    asks = [a - mean for a in asks]
+    spread = max(gap([d[c] - asks[c] for c in range(3)]) for d in apart)
+    same_light = all(abs(math.log2(max(s[k], 1e-6) / max(hero[k], 1e-6))) <= EXPOSURE_TRUST_STOPS
+                     for k in ("white_y", "key"))
+    if spread > WHOLE_ALIKE_STOPS or not same_light:
+        return None
+    facts = {"move_stops": [round(a, 3) for a in asks], "bands_apart_stops": round(spread, 3)}
+    said = " and ".join(keys)
+    if gap([m - a for m, a in zip(move, asks)]) <= WHOLE_AGREE_STOPS:
+        if gap(move) <= BALANCE_TRUST_STOPS:
+            return None
+        return {"move": move, "on": "%s, and the whole picture says the same" % said, "left": None, "facts": facts}
+    # The whole picture's move on first; white and skin read again with it on, and their move added once.
+    again = read_with(frames, asks)
+    if not again.get("ok"):
+        return None
+    mine, theirs = {"white": M.cast_stops(again["white"])}, {"white": M.cast_stops(hero["white"])}
+    if "skin" in again and "skin" in hero:
+        mine["skin"], theirs["skin"] = M.cast_stops(again["skin"]), M.cast_stops(hero["skin"])
+    keys = [k for k in ("white", "skin") if k in mine]
+    rest = [sum(mine[k][c] - theirs[k][c] for k in keys) / len(keys) for c in range(3)]
+    total = [a + r for a, r in zip(asks, rest)]
+    if gap(rest) > BALANCE_TRUST_STOPS:
+        return {"move": None, "on": None, "facts": facts,
+                "left": {"gap_stops": round(gap(rest), 2), "from": to,
+                         "would_have_moved_stops": [round(t, 3) for t in total], "whole_picture_matched": True}}
+    return {"move": total, "on": "the whole picture, then %s" % " and ".join(keys), "left": None, "facts": facts}
 
 
 def _untrimmed(args):
