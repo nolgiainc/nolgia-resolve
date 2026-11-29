@@ -749,7 +749,9 @@ class Ops:
         """A grade that changes clips (apply, look) waits for the person's Approve, whoever sent it."""
         if command.args.get("action") not in ("apply", "look"):
             return None
-        title, lines = grading_engine.describe(command.args, command.caller_label)
+        # With `grain`, the clips' Fusion compositions are read first, so the person reads which clips are left.
+        fusion = grading_engine.Grader(self, self.log).grain_survey(command.args) if command.args.get("grain") else None
+        title, lines = grading_engine.describe(command.args, command.caller_label, fusion=fusion)
         return ApprovalRequest(
             title, lines,
             headless_error="Grading clips needs the person's OK in the NOLGIA window, and DaVinci Resolve has no "
@@ -764,6 +766,13 @@ class Ops:
         """grade with a LUT on this computer: the kind NOLGIA's API sends when `lut`, `lut_input` or `folders` is
         given (0.3.1). Its own kind, so the API sends a LUT grade only to a plugin that has it, and a 0.3.0 plugin
         refuses it instead of grading without the LUT."""
+        return grading_engine.Grader(self, self.log).run(args)
+
+    def do_grade_scenes(self, args, prepared, command):
+        """grade with every field, `lut` too: the kind NOLGIA's API sends when `scenes`, `per_clip`, `balance_trim` or
+        `grain` is given (0.3.7). Its own kind, as grade_lut is, so the API sends such a call only to a plugin that has
+        it: a plugin from 0.3.0 to 0.3.6 does not list the kind, and the API refuses the command before it is queued,
+        instead of that plugin grading the call without the fields it does not know."""
         return grading_engine.Grader(self, self.log).run(args)
 
     # ------------------------------------------------------------ save, open
