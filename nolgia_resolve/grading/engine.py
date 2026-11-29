@@ -26,7 +26,9 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
 Balance and exposure are measured from the clip's own frames, in scene light,
 after CST IN: the white of the least saturated bright pixels, and the key
 (the mid-tones' geometric mean brightness). Matching moves each clip's white
-and level to the hero clip's. Nodes are found by their labels.
+and level to the hero clip's; with `scenes`, each scene's clips to its own
+hero, all in one call. A level further than EXPOSURE_TRUST_STOPS from its
+hero's is taken as another light and kept. Nodes are found by their labels.
 
 Last, the finished picture: the same frames exported with every node on, as
 the viewer shows them, read against the colour standard's table for the final
@@ -78,6 +80,15 @@ MAX_EXPOSURE_STOPS = 2.0
 # white in it. No measurement tells those two apart, and a move made on the wrong guess paints the shot, so the shot is
 # left as it was shot and named for the person, who can say it is a white with `trust_white`.
 BALANCE_TRUST_STOPS = 0.6
+# The widest level move, in stops, the correction makes on its own. Two shots of one scene in one light sit within it
+# (a camera's exposure drifting, a cloud, a wider framing). Past it the clip is as likely shot in another light (a dark
+# forest against a sunlit one, a snow field against a face in the shade) as badly exposed, and lifting a dark scene to a
+# bright one washes it out. So the clip's exposure is kept (its colour is still matched when it is within its own trust)
+# and named for the person; `exposure: "match"` makes the move all the same, up to MAX_EXPOSURE_STOPS.
+EXPOSURE_TRUST_STOPS = 1.0
+# When no white is usable and skin is the only reading of a clip's level, the key must say the same within this many
+# stops: warm foliage or an orange vest passes the skin test on a frame with no person in it.
+WITNESS_AGREE_STOPS = 0.5
 # A command's result reaches NOLGIA only under 1 MB (core.commands.MAX_RESULT_BYTES). When a long timeline's answer
 # would pass this, each clip's finished picture keeps only the rows outside the table, so the check never fails a grade.
 RESULT_ROOM = 900 * 1000
@@ -86,6 +97,15 @@ RESULT_ROOM = 900 * 1000
 SHOT_OWN = ("exposure_trim", "balance_trim", "hue_bands", "sky")
 GENERAL = "the look, luma_sat, vignette, halation, contrast and saturation"
 MAX_PER_CLIP = 200
+# Scenes: groups of clips each corrected on its own, with its own hero (`match`) or none, in one call.
+SCENE_KEYS = ("clips", "match", "correct")
+MAX_SCENES = 100
+SCENE_SHAPE = ("`scenes` is a list of scenes, each {\"clips\": [clip numbers], \"match\": its hero's clip number "
+               "(optional), \"correct\": false to leave its balance and exposure as shot (optional)}; 1 is the first "
+               "clip on the timeline, as the Color page numbers them.")
+# What level_match says when it makes no move: no reading of the level can be trusted.
+READINGS_DISAGREE = "exposure kept: the readings disagree"
+SKIN_ALONE = "exposure kept: the skin reading alone, and the frame too dark for its key to confirm it"
 # The request window shows this many characters of what describe says (panel.MAX_CODE_CHARS) and cuts the rest; the
 # per clip lines are grouped before any would be cut.
 WINDOW_TEXT_ROOM = 200000
@@ -227,10 +247,15 @@ def _clips_said(numbers):
     return S._clip_list(list(numbers))
 
 
+def _graded_said(graded):
+    """The clips a call grades, in words: all of them up to 12, else how many and the first ten."""
+    return _clips_said(graded) if len(graded) <= 12 else "%d clips (%s and %d more)" % (
+        len(graded), ", ".join(str(c) for c in graded[:10]), len(graded) - 10)
+
+
 def _not_graded(missing, graded):
     """The refusal for per_clip clips the call does not grade (graded: the numbers it does grade, in order)."""
-    what = _clips_said(graded) if len(graded) <= 12 else "%d clips (%s and %d more)" % (
-        len(graded), ", ".join(str(c) for c in graded[:10]), len(graded) - 10)
+    what = _graded_said(graded)
     return ("%s %s own settings in `per_clip`, but this call does not grade %s: it grades %s. Give settings only "
             "for clips the call grades." % (_clips_said(missing).capitalize(), "has its" if len(missing) == 1
                                             else "have their", "it" if len(missing) == 1 else "them", what))
@@ -287,6 +312,102 @@ def _per_clip(value, clips, match):
     return dict(sorted(out.items()))
 
 
+def _scenes_outside(missing, graded):
+    """The refusal for scene clips the call does not grade (graded: the numbers it does grade, in order)."""
+    what = _graded_said(graded)
+    return ("%s %s in `scenes`, but this call does not grade %s: it grades %s. Every scene's clips must be among the "
+            "call's clips; leave `clips` out and the call grades the scenes' clips." % (
+                _clips_said(missing).capitalize(), "is" if len(missing) == 1 else "are",
+                "it" if len(missing) == 1 else "them", what))
+
+
+def _scenes(value, action, match, clips):
+    """[{scene, clips, match, correct}] in the order given (scene counts from 1, clips in timeline order), each checked;
+    None when not given. clips: the call's clip numbers when it lists them (then every scene clip must be one), else
+    None (apply checks them against the clips it grades). A scene's correct is None unless it gives one."""
+    if value in (None, "", False) or value == []:
+        return None
+    if not isinstance(value, (list, tuple)):
+        raise CommandError(SCENE_SHAPE)
+    if action != "apply":
+        raise CommandError("`scenes` goes with action \"apply\": it groups the clips the correction balances and "
+                           "matches.")
+    if match:
+        raise CommandError("`scenes` and the call's own `match` do not go together: give each scene its own hero, as "
+                           "`match` inside the scene ({\"clips\": [3, 4, 9], \"match\": 4}).")
+    if len(value) > MAX_SCENES:
+        raise CommandError("`scenes` holds at most %d scenes; it has %d. Grade the others in another call."
+                           % (MAX_SCENES, len(value)))
+    out, where = [], {}
+    for k, scene in enumerate(value, start=1):
+        if not isinstance(scene, dict):
+            raise CommandError("Scene %d is not an object. %s" % (k, SCENE_SHAPE))
+        unknown = sorted(str(key) for key in scene if key not in SCENE_KEYS)
+        if unknown:
+            raise CommandError("Scene %d has %s: a scene takes only clips, match and correct. Every other setting "
+                               "stays one per call, or is a shot's own in `per_clip`."
+                               % (k, " and ".join("`%s`" % u for u in unknown)))
+        numbers = scene.get("clips")
+        if numbers in (None, "", [], ()):
+            raise CommandError("Scene %d is empty: give it its clips, as {\"clips\": [4, 5]}, or leave the scene out."
+                               % k)
+        if (not isinstance(numbers, (list, tuple)) or len(numbers) > 500
+                or not all(isinstance(c, int) and not isinstance(c, bool) and c >= 1 for c in numbers)):
+            raise CommandError("Scene %d's `clips` is a list of clip numbers (1 is the first clip on the timeline, as "
+                               "the Color page numbers them)." % k)
+        mine = set()
+        for c in numbers:
+            if c in mine:
+                raise CommandError("Scene %d gives clip %d twice." % (k, c))
+            if c in where:
+                raise CommandError("Clip %d is in scene %d and in scene %d: a clip is in one scene only, the one whose "
+                                   "light it was shot in." % (c, where[c], k))
+            mine.add(c)
+            where[c] = k
+        hero = scene.get("match")
+        if hero in (None, "", False):
+            hero = None
+        elif isinstance(hero, bool) or not isinstance(hero, int) or hero < 1:
+            raise CommandError("Scene %d's `match` is the number of its hero clip, one of its own clips." % k)
+        elif hero not in mine:
+            raise CommandError("Scene %d's `match` is clip %d, which is not one of its clips (%s): a scene's hero is "
+                               "one of its own clips." % (k, hero, ", ".join(str(c) for c in sorted(mine))))
+        correct = scene.get("correct")
+        if correct is not None and not isinstance(correct, bool):
+            raise CommandError("Scene %d's `correct` is true or false (false leaves its balance and exposure as shot)."
+                               % k)
+        out.append({"scene": k, "clips": sorted(mine), "match": hero, "correct": correct})
+    if len(where) > 500:
+        raise CommandError("`scenes` hold at most 500 clips in all; they have %d." % len(where))
+    if clips is not None:
+        missing = sorted(c for c in where if c not in clips)
+        if missing:
+            raise CommandError(_scenes_outside(missing, list(clips)))
+    return out
+
+
+def scene_groups(numbers, args):
+    """The groups the correction works on, each on its own: [{scene, clips, match, correct, rest}], clips in the order
+    of numbers (the clip numbers graded). With no `scenes`, one group (scene None): every clip, the call's hero. With
+    `scenes`, each scene, then the graded clips in no scene as one more scene with no hero (rest true). A scene's
+    correct is its own when it gives one, else the call's."""
+    scenes = args.get("scenes")
+    if not scenes:
+        return [{"scene": None, "clips": list(numbers), "match": args.get("match"),
+                 "correct": args.get("correct", True), "rest": False}]
+    groups, inside = [], set()
+    for s in scenes:
+        mine = set(s["clips"])
+        inside |= mine
+        groups.append({"scene": s["scene"], "clips": [n for n in numbers if n in mine], "match": s["match"],
+                       "correct": args.get("correct", True) if s["correct"] is None else s["correct"], "rest": False})
+    rest = [n for n in numbers if n not in inside]
+    if rest:
+        groups.append({"scene": len(scenes) + 1, "clips": rest, "match": None, "correct": args.get("correct", True),
+                       "rest": True})
+    return groups
+
+
 def validate_args(args):
     """The `grade` command's arguments, checked and with defaults filled in."""
     args = args or {}
@@ -307,7 +428,12 @@ def validate_args(args):
         raise CommandError("`action` must be one of: %s." % ", ".join(ACTIONS))
     out = {"action": action}
     clips = args.get("clips", "all")
-    if isinstance(clips, (list, tuple)):
+    given_scenes = args.get("scenes") not in (None, "", False, [])
+    if given_scenes and args.get("clips") in (None, ""):
+        # With scenes and no clips, the call grades the scenes' clips.
+        clips = None
+        out["clips"] = None
+    elif isinstance(clips, (list, tuple)):
         if not clips or len(clips) > 500 or not all(isinstance(c, int) and not isinstance(c, bool) and c >= 1 for c in clips):
             raise CommandError("`clips` is \"all\", \"selected\", \"current\" or a list of clip numbers (1 is the "
                                "first clip on the timeline, as the Color page numbers them).")
@@ -338,6 +464,13 @@ def validate_args(args):
     if exposure not in EXPOSURE_MODES:
         raise CommandError("`exposure` is one of: %s." % ", ".join(EXPOSURE_MODES))
     out["exposure"] = exposure
+    # Scenes, each corrected on its own with its own hero; only an apply has them, and only when given.
+    scenes = _scenes(args.get("scenes"), action, out["match"],
+                     out["clips"] if isinstance(out["clips"], list) else None)
+    if scenes:
+        out["scenes"] = scenes
+        if out["clips"] is None:
+            out["clips"] = sorted(c for s in scenes for c in s["clips"])
     look = args.get("look")
     if look not in (None, ""):
         look = str(look).strip()
@@ -415,14 +548,25 @@ def describe(args, caller="NOLGIA Agent"):
             C.CAMERAS[args["camera"]][0] if args["camera"] in C.CAMERAS else "Rec.709")
         lines.append("Colour management: CST IN from the camera (%s) to DaVinci Wide Gamut / Intermediate, CST OUT "
                      "to Rec.709." % cam)
-        if args["correct"]:
+        if args.get("scenes"):
+            lines.extend(_scene_lines(args))
+        elif args["correct"]:
             if args["match"]:
                 lines.append("Correction: white balance and exposure measured from each clip, and matched to clip %d."
                              % args["match"])
             else:
                 lines.append("Correction: white balance and exposure measured from each clip.")
+        if args["correct"] or any(g["correct"] for g in scene_groups([], args) if not g["rest"]):
             lines.append("A clip whose white is too far off to trust is left as it was shot and named, for you to "
                          "balance by eye.")
+            if args["exposure"] == "match":
+                lines.append("Exposure \"match\", as asked: a clip's level is moved to its hero's however far apart "
+                             "the two are, up to %g stops." % MAX_EXPOSURE_STOPS)
+            elif args["exposure"] != "keep":
+                lines.append("A clip whose level sits more than %s from its hero's (with no hero, from the median of "
+                             "%s) is taken as shot in another light: its exposure is kept and named."
+                             % ("a stop" if EXPOSURE_TRUST_STOPS == 1.0 else "%g stops" % EXPOSURE_TRUST_STOPS,
+                                "its scene's clips" if args.get("scenes") else "the clips"))
             if args.get("trust_white"):
                 lines.append("Clip%s %s: balanced on its own white however far off it is, as asked."
                              % ("" if len(args["trust_white"]) == 1 else "s",
@@ -516,6 +660,36 @@ def _per_clip_lines(per_clip, room_used):
         groups.setdefault(json.dumps(own, sort_keys=True), (own, []))[1].append(n)
     return [head] + ["%s: %s." % (_clips_said(clips).capitalize(), _own_said(own))
                      for own, clips in sorted(groups.values(), key=lambda g: g[1][0])]
+
+
+def _scene_lines(args):
+    """What the person reads about the scenes: a line for the correction, then a line a scene (and, when the call
+    lists its clips, the clips in no scene as the last one)."""
+    scope = args["clips"]
+    listed = isinstance(scope, list)
+    numbers = sorted(scope) if listed else sorted(c for s in args["scenes"] for c in s["clips"])
+    groups = scene_groups(numbers, args)
+    lines = ["Correction: white balance and exposure measured from each clip, scene by scene, each scene on its own "
+             "(%d scene%s):" % (len(groups), "" if len(groups) == 1 else "s")]
+    level = "" if args["exposure"] == "keep" else " and its level evened among the scene's clips"
+    for g in groups:
+        what = "Scene %d, %s%s" % (g["scene"], _clips_said(g["clips"]), " (the call's clips in no scene)" if g["rest"]
+                                   else "")
+        if not g["correct"]:
+            lines.append("%s: balance and exposure left as shot (correct: false); the look and the other steps still "
+                         "apply." % what)
+        elif g["match"] and len(g["clips"]) == 1:
+            lines.append("%s: its own hero, nothing else to match to it." % what)
+        elif g["match"]:
+            lines.append("%s: matched to clip %d, its hero." % (what, g["match"]))
+        elif len(g["clips"]) == 1:
+            lines.append("%s: its white to neutral." % what)
+        else:
+            lines.append("%s: each clip's white to neutral%s." % (what, level))
+    if not listed:
+        lines.append("Any other clip the call grades is one more scene, with no hero: each white to neutral%s."
+                     % level.replace("the scene's clips", "those clips"))
+    return lines
 
 
 # ------------------------------------------------------------------ camera
@@ -899,6 +1073,12 @@ class Grader(object):
         missing = sorted(n for n in per_clip if n not in [c for c, _ in clips])
         if missing:  # before anything is changed
             raise CommandError(_not_graded(missing, [c for c, _ in clips]))
+        numbers = [c for c, _ in clips]
+        outside = sorted(c for s in args.get("scenes") or () for c in s["clips"] if c not in numbers)
+        if outside:  # before anything is changed: "selected" or "current" without a scene's clip
+            raise CommandError(_scenes_outside(outside, numbers))
+        groups = scene_groups(numbers, args)
+        scene_of = dict((n, g) for g in groups for n in g["clips"])
         # Each clip's settings: the call's own, with its per_clip entry on top (the call's own dict when it has none).
         mine = dict((n, dict(args, **per_clip[n]) if n in per_clip else args) for n, _ in clips)
         cameras = {}
@@ -932,8 +1112,12 @@ class Grader(object):
                 version, previous = self.new_version(item)
                 results[n] = {"clip": n, "name": call(item, "GetName"), "camera": cameras[n][0],
                               "camera_found_by": cameras[n][1], "version": version, "your_version": previous}
+                if args.get("scenes"):  # its scene, counted from 1, and that scene's hero when it has one
+                    results[n]["scene"] = scene_of[n]["scene"]
+                    if scene_of[n]["match"]:
+                        results[n]["hero"] = scene_of[n]["match"]
                 camera = cameras[n][0] or "rec709"
-                if args["correct"] and science == "yrgb":
+                if scene_of[n]["correct"] and science == "yrgb":
                     # Measured as shot: no trim (and every node after EXPOSURE switched off below).
                     self.apply_nodes(item, self.tree(camera, science, args=_untrimmed(mine[n]), steps=own_steps[n]),
                                      facts, folder, "measure%d" % n)
@@ -957,9 +1141,12 @@ class Grader(object):
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 if matched_on:
-                    results[n]["matched_on"] = {k: v for k, v in matched_on.items() if k != "left_as_shot"}
+                    results[n]["matched_on"] = {k: v for k, v in matched_on.items()
+                                                if k not in ("left_as_shot", "exposure_kept")}
                     if matched_on.get("left_as_shot"):
                         results[n]["left_as_shot"] = matched_on["left_as_shot"]
+                    if matched_on.get("exposure_kept"):
+                        results[n]["exposure_kept"] = matched_on["exposure_kept"]
                 if n in stats and stats[n].get("ok"):
                     st = stats[n]
                     results[n]["measured"] = {"white_cast_stops": [round(c, 3) for c in M.cast_stops(st["white"])],
@@ -1023,6 +1210,10 @@ class Grader(object):
         left = [results[n] for n, _ in clips if results[n].get("left_as_shot")]
         if left:
             against = (" against clip %d" % args["match"]) if args["match"] else ""
+            if args.get("scenes"):  # each against its own scene's hero, when it has one
+                heroes = set(r.get("hero") for r in left)
+                against = ("" if None in heroes else " against clip %d" % heroes.pop() if len(heroes) == 1
+                           else " against its scene's hero" if len(left) == 1 else " against their scenes' heroes")
             out["left_as_shot"] = {
                 "clips": [r["clip"] for r in left],
                 "say": "%s left as shot: %s. The plugin cannot tell a camera's mistake from the scene's own colour "
@@ -1034,6 +1225,11 @@ class Grader(object):
                           "; ".join("clip %d's white is %.2f stops from %s" % (
                               r["clip"], r["left_as_shot"]["gap_stops"], r["left_as_shot"]["from"]) for r in left),
                           "it" if len(left) == 1 else "them", against, [r["clip"] for r in left])}
+        kept = [results[n] for n, _ in clips if results[n].get("exposure_kept")]
+        if kept:
+            out["exposure_kept"] = {"clips": [r["clip"] for r in kept], "say": _exposure_kept_say(kept)}
+        if args.get("scenes"):
+            out["scenes"] = [_scene_summary(g, results, corrections) for g in groups]
         if science == "rcm":
             space = str(call(project, "GetSetting", "colorSpaceTimeline", default="") or "")
             if space and "DaVinci WG" not in space and "DaVinci Wide Gamut" not in space:
@@ -1125,12 +1321,34 @@ class Grader(object):
         A colour move wider than BALANCE_TRUST_STOPS is not made (see the constant): that clip is left as it was
         shot, with "left_as_shot" in its third value saying how far off its white is and what the move would have
         been. Its level is left too, since its skin was found after taking that same "cast" out. A clip named in
-        `trust_white` is corrected whatever the gap."""
+        `trust_white` is corrected whatever the gap.
+
+        A level move wider than EXPOSURE_TRUST_STOPS is not made either, unless the person gave `exposure: "match"`
+        (see the constant): with a hero, the clip keeps its exposure and its colour is still matched; with none
+        ("even"), a clip that far from the median is kept, not pulled. Its third value's "exposure_kept" says how far
+        and from what. So is a clip whose readings of its level disagree (level_match). The check after a pass
+        (prefer given) settles the moves the pass made; it decides nothing of this again.
+
+        With `scenes`, each scene is corrected as its own group (scene_groups): its own hero, its own median, and
+        none of it when the scene says `correct: false`. With none, the call's clips are one group, as before."""
+        out = {}
+        numbers = [n for n, _ in clips]
+        for group in scene_groups(numbers, args):
+            if group["correct"]:
+                out.update(self._group_corrections(group, stats, args, prefer))
+        return out
+
+    def _group_corrections(self, group, stats, args, prefer=None):
+        """corrections for one group of clips (scene_groups), with its own hero (group["match"]) or none."""
+        clips = [(n, None) for n in group["clips"]]
         good = {n: s for n, s in stats.items() if s.get("ok")}
-        hero = args["match"] if args["match"] in good else None
+        hero = group["match"] if group["match"] in good else None
         mode = args["exposure"]
         if mode == "auto":
             mode = "match" if hero else "even"
+        # The trust gap: only the person's own "match" moves a level past it, and only the first pass decides it.
+        gated = args["exposure"] != "match" and prefer is None
+        median_is = "its scene's median" if group["scene"] else "the clips' median"
         clamp = lambda v, m: max(-m, min(m, v))
 
         def casts(s):
@@ -1192,27 +1410,58 @@ class Grader(object):
                 continue
             bal = [move[c] + hero_bal[c] for c in range(3)] if (hero and n != hero) else move
             bal = [clamp(b, MAX_BALANCE_STOPS) for b in bal]
+            kept = None
             if mode == "keep" or (hero and n == hero):
                 exp, lon = 0.0, "kept"
             elif mode == "match" and hero:
                 exp, lon = self.level_match(s, good[hero], (prefer or {}).get(n))
+                if prefer is None and lon in (READINGS_DISAGREE, SKIN_ALONE):
+                    kept = {"why": lon[len("exposure kept: "):], "from": "clip %s's" % hero,
+                            "skin_stops": round(math.log2(good[hero]["skin_y"] / s["skin_y"]), 2)}
+                    if lon == READINGS_DISAGREE:
+                        kept["key_stops"] = round(math.log2(good[hero]["key"] / s["key"]), 2)
+                elif gated and abs(exp) > EXPOSURE_TRUST_STOPS:
+                    kept = {"why": "another light", "gap_stops": round(abs(exp), 2),
+                            "side": "under" if exp > 0 else "over", "from": "clip %s's" % hero,
+                            "would_have_moved_stops": round(exp, 3)}
+                    exp, lon = 0.0, "kept: its level is %.2f stops %s clip %s's, taken as another light" % (
+                        abs(kept["would_have_moved_stops"]), kept["side"], hero)
                 exp = clamp(exp, MAX_EXPOSURE_STOPS)
             else:  # even: halfway to the clips' median white level, at most a stop
-                exp, lon = clamp(0.5 * (median_white - levels(s)["white"]), 1.0), "white, halfway to the clips' median"
+                apart = median_white - levels(s)["white"]
+                if gated and abs(apart) > EXPOSURE_TRUST_STOPS:
+                    kept = {"why": "another light", "gap_stops": round(abs(apart), 2),
+                            "side": "under" if apart > 0 else "over", "from": median_is,
+                            "would_have_moved_stops": round(clamp(0.5 * apart, 1.0), 3)}
+                    exp, lon = 0.0, "kept: its level is %.2f stops %s %s, taken as another light" % (
+                        abs(apart), kept["side"], median_is)
+                else:
+                    exp = clamp(0.5 * apart, 1.0)
+                    lon = "white, halfway to %s" % median_is
             out[n] = (bal, exp, {"colour": on, "exposure": lon})
+            if kept:
+                out[n][2]["exposure_kept"] = kept
         return out
 
     @staticmethod
     def level_match(s, hero, prefer=None):
         """Stops that take clip s to the hero's level. The white leads (bright neutral things are the steadiest
         across framings); skin is averaged in when it agrees within half a stop; the key only when neither white
-        is usable, and never when the frame is mostly near black (night), where it reads noise."""
+        is usable, and never when the frame is mostly near black (night), where it reads noise.
+
+        With no usable white, skin alone is not believed: warm foliage or an orange vest passes the skin test on a
+        frame with no person in it. It is used only when the key (usable by the rule above) says the same within
+        WITNESS_AGREE_STOPS; otherwise no move, and the reason (READINGS_DISAGREE, or SKIN_ALONE when the frame is
+        too dark for its key)."""
         white_ok = s["white_saturation"] < 0.25 and hero["white_saturation"] < 0.25
         white = math.log2(max(hero["white_y"], 1e-6) / max(s["white_y"], 1e-6))
         skin = None
         if "skin_y" in s and "skin_y" in hero:
             skin = math.log2(hero["skin_y"] / s["skin_y"])
+        key_ok = min(s["key"], hero["key"]) > 0.01
         if prefer:  # the check after a pass measures the way the pass did
+            if prefer.startswith("kept") or prefer.startswith("exposure kept"):
+                return 0.0, prefer  # the pass kept the level: there is nothing to settle
             if prefer == "white and skin" and skin is not None:
                 return (white + skin) / 2.0, prefer
             if prefer == "skin" and skin is not None:
@@ -1225,8 +1474,12 @@ class Grader(object):
                 return (white + skin) / 2.0, "white and skin"
             return white, "white"
         if skin is not None:
+            if not key_ok:
+                return 0.0, SKIN_ALONE
+            if abs(math.log2(hero["key"] / s["key"]) - skin) > WITNESS_AGREE_STOPS:
+                return 0.0, READINGS_DISAGREE
             return skin, "skin"
-        if min(s["key"], hero["key"]) > 0.01:
+        if key_ok:
             return math.log2(hero["key"] / s["key"]), "key"
         return white, "white (low confidence)"
 
@@ -1247,25 +1500,15 @@ class Grader(object):
             after[n] = self.still_stats(project, tl, facts, self.frame_offsets(item, facts, args["frames"]), folder)
             for i in off:
                 call(g, "SetNodeEnabled", i, True)
-        target = self.corrections(clips, {n: s for n, s in after.items()}, args,
-                                  prefer={n: c[2].get("exposure") for n, c in corrections.items()})
-        hero = args["match"]
+        residuals = self.second_pass(clips, after, args, corrections)
         for n, item in clips:
-            if n not in target or n not in corrections:
+            if n not in residuals:
                 continue
-            if corrections[n][2].get("left_as_shot"):
-                continue  # nothing of its own was moved, so there is nothing of its own left to correct
-            residual_bal, residual_exp, _ = target[n]
-            if target[n][2].get("left_as_shot"):
-                continue
-            if not (hero and args["exposure"] in ("auto", "match")):
-                residual_exp = 0.0  # "even" and "keep" set exposure once; only a match has a target to settle on
-            if hero and n == hero:
-                residual_bal, residual_exp = ((0.0, 0.0, 0.0) if not args["neutral_hero"] else residual_bal), 0.0
+            residual_bal, residual_exp, matched = residuals[n]
             bal, exp, _ = corrections[n]
             results[n]["residual_after_first_pass"] = {"balance_stops": [round(b, 3) for b in residual_bal],
                                                        "exposure_stops": round(residual_exp, 3),
-                                                       "matched_on": target[n][2]}
+                                                       "matched_on": matched}
             if after.get(n, {}).get("ok"):
                 st = after[n]
                 results[n]["residual_after_first_pass"]["measured"] = {
@@ -1284,6 +1527,32 @@ class Grader(object):
                 moved[n] = (bal, exp)
         return moved
 
+    def second_pass(self, clips, after, args, corrections):
+        """What the check after the first pass corrects once more: {clip: (residual balance, residual exposure, what
+        the check matched on)}, from after ({clip: its stats measured again through CST IN, BALANCE and EXPOSURE}).
+        Arithmetic only, no Resolve, so an offline proof runs the grade's own. Each clip settles on its own group's
+        hero (scene_groups). Nothing of a clip left as shot, and no exposure the first pass kept, is moved again."""
+        target = self.corrections(clips, after, args, prefer={n: c[2].get("exposure") for n, c in corrections.items()})
+        heroes = dict((n, g["match"]) for g in scene_groups([n for n, _ in clips], args) for n in g["clips"])
+        out = {}
+        for n, _ in clips:
+            if n not in target or n not in corrections:
+                continue
+            if corrections[n][2].get("left_as_shot"):
+                continue  # nothing of its own was moved, so there is nothing of its own left to correct
+            residual_bal, residual_exp, _ = target[n]
+            if target[n][2].get("left_as_shot"):
+                continue
+            hero = heroes.get(n)
+            if not (hero and args["exposure"] in ("auto", "match")):
+                residual_exp = 0.0  # "even" and "keep" set exposure once; only a match has a target to settle on
+            if corrections[n][2].get("exposure_kept"):
+                residual_exp = 0.0  # a kept exposure stays kept
+            if hero and n == hero:
+                residual_bal, residual_exp = ((0.0, 0.0, 0.0) if not args["neutral_hero"] else residual_bal), 0.0
+            out[n] = (residual_bal, residual_exp, target[n][2])
+        return out
+
 
 def _untrimmed(args):
     """args without the trims: what a clip is measured, and checked after the first pass, with."""
@@ -1294,12 +1563,68 @@ def _trimmed(args):
     return bool(args.get("exposure_trim") or args.get("balance_trim"))
 
 
+def _exposure_kept_say(rows):
+    """The sentences for the person about the clips whose exposure the correction kept (rows: their results)."""
+    light = [r for r in rows if r["exposure_kept"]["why"] == "another light"]
+    other = [r for r in rows if r["exposure_kept"]["why"] != "another light"]
+    said = []
+    if light:
+        apart = ["%s level sits %.2f stops %s %s" % ("its" if len(light) == 1 else "clip %d's" % r["clip"],
+                                                        r["exposure_kept"]["gap_stops"], r["exposure_kept"]["side"],
+                                                        r["exposure_kept"]["from"]) for r in light]
+        said.append("%s kept %s exposure: %s, so %s taken as shot in another light; its colour is still corrected."
+                    % (_clips_said([r["clip"] for r in light]).capitalize(), "its" if len(light) == 1 else "their",
+                       "; ".join(apart), "it is" if len(light) == 1 else "each is"))
+        to_hero = [r for r in light if r["exposure_kept"]["from"].startswith("clip ")]
+        if to_hero:
+            said.append("Run again with exposure: \"match\" to make the move all the same (at most %g stops), or set "
+                        "%s by eye on 03 EXPOSURE." % (MAX_EXPOSURE_STOPS, "it" if len(light) == 1 else "them"))
+        else:
+            said.append("To move %s all the same, match to a hero with `match` and exposure: \"match\", or set %s by "
+                        "eye on 03 EXPOSURE." % (("it", "it") if len(light) == 1 else ("them", "them")))
+    for r in other:
+        k = r["exposure_kept"]
+        if "key_stops" in k:
+            said.append("Clip %d kept its exposure because its readings disagree: with no usable white, its skin says "
+                        "%+.2f stops to reach %s level and its key %+.2f." % (r["clip"], k["skin_stops"], k["from"],
+                                                                             k["key_stops"]))
+        else:
+            said.append("Clip %d kept its exposure: with no usable white, only its skin says %+.2f stops to reach %s "
+                        "level, and the frame is too dark for its key to confirm it." % (r["clip"], k["skin_stops"],
+                                                                                        k["from"]))
+    if other:
+        said.append("Skin found by colour alone can be foliage or a warm coat on a frame with no one in it; set %s by "
+                    "eye on 03 EXPOSURE." % ("it" if len(other) == 1 else "them"))
+    return " ".join(said)
+
+
+def _scene_summary(group, results, corrections):
+    """A scene in the answer: its clips, its hero, and how many of its clips were matched (corrected: to the hero, or
+    with none to neutral and the scene's median), kept their exposure (colour still corrected) and were left as
+    shot; not_measured when some could not be."""
+    rows = [results[n] for n in group["clips"]]
+    others = [r for r in rows if r["clip"] != group["match"]]
+    out = {"scene": group["scene"], "clips": list(group["clips"]), "hero": group["match"],
+           "correct": bool(group["correct"]),
+           "matched": sum(1 for r in others if r["clip"] in corrections and not r.get("left_as_shot")
+                          and not r.get("exposure_kept")),
+           "kept": sum(1 for r in others if r.get("exposure_kept")),
+           "left_as_shot": sum(1 for r in rows if r.get("left_as_shot"))}
+    unmeasured = sum(1 for r in rows if r["clip"] not in corrections) if group["correct"] else 0
+    if unmeasured:
+        out["not_measured"] = unmeasured
+    if group["rest"]:
+        out["in_no_scene"] = True  # the call's clips that no scene named: one more scene, with no hero
+    return out
+
+
 def fit_result(out):
     """The answer, with each clip's finished picture cut to the rows outside the table if it would be too long.
 
-    Kept on purpose, whatever the length: each clip's exposure_trim_stops, balance_trim_stops and steps_on, and the
-    answer's steps (with steps.per_clip). They say what each shot got, a few numbers a clip, and a long timeline's
-    answer is too long because of its finished pictures' numbers, which are what is cut."""
+    Kept on purpose, whatever the length: each clip's exposure_trim_stops, balance_trim_stops, steps_on, scene, hero
+    and exposure_kept, and the answer's steps (with steps.per_clip), scenes and exposure_kept. They say what each shot
+    got, a few numbers a clip, and a long timeline's answer is too long because of its finished pictures' numbers,
+    which are what is cut."""
     if len(json.dumps(out, separators=(",", ":"), default=str)) <= RESULT_ROOM:
         return out
     for clip in out.get("clips") or []:

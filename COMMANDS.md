@@ -220,8 +220,9 @@ costs no NOLGIA credits.
 | `clips` | `all` (default), `selected`, `current`, or clip numbers `[1, 3]` (1 is the first clip in timeline order, as the Color page numbers them) |
 | `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
-| `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
-| `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
+| `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero`. Not with `scenes` (each scene has its own) |
+| `scenes` | `apply` only: up to 100 scenes, each `{"clips": [clip numbers], "match": its hero (optional), "correct": false (optional)}`, each corrected on its own in one call (see "Scenes" below). With no `clips`, the call grades the scenes' clips |
+| `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep`. With `auto` and `even` a clip whose level sits more than 1 stop from its hero's (or the median) keeps its exposure; `match`, when given, moves it all the same, up to 2 stops (see "Another light" below) |
 | `look` | a look's slug or name from the library, or `none` |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
 | `lut_input` | what that LUT takes in: `auto` (default: read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |
@@ -275,8 +276,12 @@ node with its label, as SKIN is with `skin: false`:
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
 after the white's cast is taken out; exposure follows the white, averaged with
-skin when the two agree within half a stop. A second measurement after the
-first pass corrects what is left. In a colour managed or ACES project CST IN
+skin when the two agree within half a stop. With no usable white, skin counts
+only when the key (the mid tones' level) agrees with it within half a stop:
+on a frame with no person in it, warm foliage or an orange vest passes the
+skin test. When they disagree, or the frame is too dark for its key, the
+clip's exposure is kept and named (see "Another light" below). A second
+measurement after the first pass corrects what is left. In a colour managed or ACES project CST IN
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
 
@@ -292,6 +297,28 @@ the labelled nodes, and is named: `left_as_shot` on the clip (`gap_stops`, `from
 a sentence for the person). The person balances it by eye on 02 BALANCE and 03
 EXPOSURE; or, when the palest bright thing in the shot really is white or
 grey, `trust_white` with the clip's number corrects it as measured.
+
+**Another light: exposure kept.** The correction makes a level move on its
+own only up to 1 stop, which covers a camera's exposure drifting between
+shots of one scene, a cloud, a wider framing. Past that the clip is as likely
+shot in another light (a dark forest against a sunlit one, a snow field
+against a face in the shade) as badly exposed, and lifting a dark scene to a
+bright one washes it out. So with `exposure: "auto"` and a hero, such a clip
+keeps its exposure; its colour is still matched when it is within its own
+trust (above). With no hero (`auto` or `even`), a clip more than 1 stop from
+the median of its clips (its scene's, with `scenes`) is kept, not pulled.
+`exposure: "match"`, given by the person, makes the move all the same,
+clamped at 2 stops. The check after the first pass leaves a kept exposure
+alone. The clip is named: `exposure_kept` on the clip (`why`: `another
+light`; `gap_stops`, `side` (`under` or `over`), `from` (the clip it was
+compared with, or the median) and `would_have_moved_stops`), its
+`matched_on.exposure` says it, and `exposure_kept` on the answer (`clips`,
+and `say`, a sentence for the person: the clip sits so many stops under or
+over clip H, is taken as shot in another light, and `exposure: "match"`
+forces the move). A clip whose readings of its level disagree (above) is
+named the same way, with `why` `the readings disagree` (and `skin_stops`,
+`key_stops`) or `the skin reading alone, and the frame too dark for its key to
+confirm it`.
 
 **The finished picture (0.3.6).** Last, the grade reads what it made, as a colourist
 checks a grade on the scopes before calling it done: the same frames it
@@ -336,11 +363,14 @@ NOLGIA takes, each clip keeps only `{read, outside}` and the answer's
 Result: `{project, timeline, color_science, hero, look, strength, lut_folder,
 seconds, cost, clips: [{clip, name, camera, camera_found_by, version,
 your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
-residual_after_first_pass, second_pass?, left_as_shot?, exposure_trim_stops?,
-balance_trim_stops?, steps_on?, finished_picture, nodes: [{node, label,
-lut}]}], left_as_shot?, finished_picture: {outside, unread, say, table,
-trimmed?}, steps?: {on, held_top, exposure_trim_stops, balance_trim_stops?,
-per_clip?}, recipe?: {name, filled, grain}, note?, warning?}`.
+residual_after_first_pass, second_pass?, left_as_shot?, exposure_kept?,
+scene?, hero?, exposure_trim_stops?, balance_trim_stops?, steps_on?,
+finished_picture, nodes: [{node, label, lut}]}], left_as_shot?,
+exposure_kept?: {clips, say}, scenes?: [{scene, clips, hero, correct,
+matched, kept, left_as_shot, not_measured?, in_no_scene?}], finished_picture:
+{outside, unread, say, table, trimmed?}, steps?: {on, held_top,
+exposure_trim_stops, balance_trim_stops?, per_clip?}, recipe?: {name, filled,
+grain}, note?, warning?}`.
 `exposure_stops` and `balance_stops` are what the correction set;
 `exposure_trim` and `balance_trim` are on top of them. When `camera` is `auto` and a
 clip says nothing about its log, it fails with `result: {needs_camera: [...],
@@ -462,6 +492,53 @@ their own. These keys are given when the call has `per_clip` or
 call grades and answers exactly as 0.3.6 does. None of this was run in
 DaVinci Resolve yet: it is checked against the stand-in Resolve of the unit
 tests.
+
+*Scenes (`scenes`).* A colourist matches the shots of one place and one light
+to a hero of that place, never a dark forest to a sunlit snow field. `scenes`
+lets one call, and so one Grade clips click and one answer, do that for every
+place on the timeline: a list of up to 100 scenes, each `{"clips": [clip
+numbers], "match": its hero, "correct": false}`, `match` and `correct`
+optional. Each scene is corrected as its own group: its clips are matched to
+its own hero; with no `match` each clip's white goes to neutral and its level
+is evened among the scene's own clips (the median is the scene's, not the
+call's); `correct: false` leaves that scene's balance and exposure as shot and
+measures nothing in it, while the look and the other steps still apply. A
+scene without `correct` takes the call's. The check after the first pass
+settles each clip on its own scene's hero. `exposure`, `trust_white`,
+`neutral_hero`, the look and the general settings stay one per call, and
+`per_clip` and `balance_trim` work as they do without scenes. With no `clips`
+the call grades the scenes' clips; when it gives `clips`, every scene's clips
+must be among them, and the call's clips that no scene names are one more
+scene with no hero. It is refused, with a sentence that names the scene or the
+clip, for a clip in two scenes, a scene's `match` that is not one of its own
+clips, `scenes` with the call's own `match` (give each scene its own), an
+empty scene, any other field in a scene, more than 100 scenes, and a scene
+clip the call does not grade. An example, a timeline with three places: a
+dark forest (clips 1 and 2, hero 1), a sunlit snow field (clips 3 to 6, hero
+5) and a low sun shot that is its own light (clip 7), left as shot under the
+same look:
+
+```json
+{"action": "apply", "camera": "rec709", "lut": "Rec709 Kodak 2383 D65", "recipe": "film print",
+ "scenes": [{"clips": [1, 2], "match": 1},
+            {"clips": [3, 4, 5, 6], "match": 5},
+            {"clips": [7], "correct": false}]}
+```
+
+Before the click the NOLGIA window says every scene, a line a scene: "Scene 1,
+clips 1 and 2: matched to clip 1, its hero.", "Scene 2, clips 3, 4, 5 and 6:
+matched to clip 5, its hero." and "Scene 3, clip 7: balance and exposure left
+as shot (correct: false); the look and the other steps still apply." Each
+clip's result says its `scene` (counted from 1) and, when its scene has one,
+its `hero`; the answer's `scenes` lists each scene with its `clips`, `hero`,
+`correct` and how many of its clips were `matched` (corrected: to the hero, or
+with no hero to neutral and the scene's median), `kept` (their exposure kept,
+their colour corrected) and `left_as_shot`, with `not_measured` when some
+could not be measured and `in_no_scene` on the scene made of the call's clips
+that no scene named. The answer's `hero` is null. These keys are kept when a
+long answer is cut. None of this was run in DaVinci Resolve yet: it is checked
+against the stand-in Resolve of the unit tests and, offline, on the cached
+measurements of a 17 clip film.
 
 **`look`.** Sets another look or LUT (or strength) on the LOOK node of clips
 NOLGIA graded, found by its label, leaving every other node as it is; `none`
