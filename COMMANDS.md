@@ -291,7 +291,7 @@ a sentence for the person). The person balances it by eye on 02 BALANCE and 03
 EXPOSURE; or, when the palest bright thing in the shot really is white or
 grey, `trust_white` with the clip's number corrects it as measured.
 
-**The finished picture.** Last, the grade reads what it made, as a colourist
+**The finished picture (0.3.6).** Last, the grade reads what it made, as a colourist
 checks a grade on the scopes before calling it done: the same frames it
 measured (no extra frames), exported with every node on, so the Rec.709
 picture CST OUT makes, what the viewer shows. It reads them against the table
@@ -342,7 +342,9 @@ the correction set; `exposure_trim` is on top of it. When `camera` is `auto` and
 clip says nothing about its log, it fails with `result: {needs_camera: [...],
 choices: [...]}`: ask the person.
 
-**Film steps (optional, between SAT and LOOK).** What a colourist adds under
+**Film steps (0.3.6; optional, between SAT and LOOK).** A plugin older than
+0.3.6 does not know these fields: it grades without them, with eight nodes
+and no `steps` in its answer. What a colourist adds under
 a film print look, in the order they work, each off unless asked: saturation
 against luma (`luma_sat`), hue bands (`hue_bands`), the vignette
 (`vignette`), the sky (`sky`) and halation (`halation`). Each is a DCTL the

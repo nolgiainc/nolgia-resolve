@@ -16,7 +16,7 @@ management from the camera's log, white balance and exposure measured from
 each clip, every clip matched to a hero, and a look from NOLGIA's film look
 library at a strength. It lands as labelled nodes in a new color version
 of each clip (CST IN, BALANCE, EXPOSURE, CONTRAST, SAT, SKIN, LOOK, CST OUT, and
-with the film steps LUMA SAT, HUE, VIGNETTE, SKY, HALATION and GRAIN before LOOK),
+from 0.3.6 LUMA SAT, HUE, VIGNETTE, SKY, HALATION and GRAIN before LOOK),
 so the person keeps working on it by hand and their own grade stays in the
 clip's Versions menu. The grading itself costs no NOLGIA credits.
 

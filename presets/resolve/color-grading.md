@@ -17,7 +17,7 @@ only then a film look at a strength. One tool does all of it,
 `nolgia_app_grade` (NOLGIA for DaVinci Resolve 0.3.0 and newer). It lands as
 labelled nodes in a new color version of each clip, named `NOLGIA grade`
 (01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT, then SKIN, LOOK and
-CST OUT; a plugin with the film steps also has LUMA SAT, HUE, VIGNETTE, SKY,
+CST OUT; plugin 0.3.6 and newer also has LUMA SAT, HUE, VIGNETTE, SKY,
 HALATION and an empty GRAIN between SAT and LOOK), so the person keeps
 working on it by hand and their own grade stays in the clip's Versions menu.
 The look can be swapped, turned down or switched off at any time. The grading
@@ -141,7 +141,8 @@ them.
   the first correction; more than half a stop there means the clip was hard
   to read (night, no white or skin in the frame): look at that clip's still
   and name it in the reply.
-- The finished picture, when the answer has `finished_picture`: the plugin
+- The finished picture, when the answer has `finished_picture` (plugin 0.3.6
+  and newer): the plugin
   read each clip's frames with every node on, the picture the viewer shows,
   against the scopes' table (shadows about 5 to 10% above black, highlights
   under about 90% with the top tenth for the sun, lamps, windows and glints,

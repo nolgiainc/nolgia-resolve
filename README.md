@@ -339,8 +339,8 @@ the project since it was last saved.
   the BALANCE and EXPOSURE nodes for you to adjust. In colour managed and ACES
   projects nothing is measured, and SKIN and the film steps are left empty in
   ACES. No grain (see GRAIN above). SKY takes row 0 as the top of the frame:
-  Blackmagic's DCTL README does not say which way `p_Y` runs, and the film
-  steps have not been run in Resolve yet. While a grade
+  Blackmagic's DCTL README does not say which way `p_Y` runs, and the run in
+  Resolve for 0.3.6 darkened the sky, not the ground. While a grade
   runs (a few seconds a clip) the NOLGIA window does not answer.
 - LUTs on the computer (0.3.1): DaVinci Resolve 21.1.1 stops with an "Error
   Processing DaVinci CTL" dialog, which holds Resolve until someone clicks OK,
@@ -432,6 +432,35 @@ the project since it was last saved.
   stays as it was before 0.2.3.
 
 ## Tested on
+
+0.3.6 (November 29, 2026): the film steps and the finished picture. `grade`
+`apply` takes what a colourist adds under a film print look, each off unless
+asked for: `exposure_trim`, saturation against luma (`luma_sat`), hue bands
+(`hue_bands`), the vignette, a gradient only the sky takes (`sky`) and
+halation, as DCTLs written from their settings on five new labelled nodes,
+with an empty GRAIN node for your own grain. The version now has fourteen
+nodes (eight before). Under a film print look CST IN for Rec.709 clips holds
+the top of the range, so a clipped highlight no longer turns pure yellow under
+the print, and `recipe: "film print"` fills the general settings of such a
+grade. Last, the grade reads the picture it made against the scopes' table
+(shadows, highlights, clipping, skin) and names the clips that sit outside it
+in `finished_picture`; it only reports. The plugin makes no grain: `grain` is
+refused with the reason. Unit tests (41 new in tests/test_grading.py) on
+Python 3.9 and 3.14. Run in DaVinci Resolve Studio 21.1.1 on Windows 11 before
+the tag, with this release's code (built before its version number changed, so
+it answered as 0.3.5): on a three-clip Rec.709 timeline, after a person's
+Grade clips click in the NOLGIA window, one `apply` with the film print
+recipe, Resolve's own Rec709 Kodak 2383 D65 as the `lut`, an exposure trim,
+two hue bands and a sky gradient graded the three clips in 5.3 seconds, each
+with its fourteen nodes in a `NOLGIA grade` version (LUMA SAT, HUE, VIGNETTE,
+SKY and HALATION on, SKIN and GRAIN empty, the top held in CST IN). Resolve's
+stills of three frames against the same settings worked out outside Resolve
+from its ungraded stills: 0.42 to 0.46 of 255 apart on average, 99 in 100
+pixels within 1.5. `finished_picture` named one clip (highlights reaching 91%,
+a little red clipped at black). `export` rendered the timeline's 121 frames to
+H.264. `skin` with the film steps, `vignette` and `halation` at other values
+than the recipe's, a camera log clip with the film steps, colour managed and
+ACES projects were not run in Resolve for this release. Not yet on macOS.
 
 0.3.5 (November 27, 2026): the grade leaves a shot as it was shot when its
 white is too far off to trust. `grade` `apply` makes a colour move on its own
