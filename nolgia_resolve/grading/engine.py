@@ -19,7 +19,8 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
     09 VIGNETTE  (steps.py; empty unless asked)
     10 SKY       a gradient from the top that only the sky takes (steps.py; empty unless asked)
     11 HALATION  (steps.py; empty unless asked)
-    12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
+    12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why; `grain` is made
+                 elsewhere, see below)
     13 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
     14 CST OUT   DWG/DI to Rec.709 gamma 2.4 (a DCTL)
 
@@ -33,6 +34,11 @@ hero's is taken as another light and kept. Nodes are found by their labels.
 Last, the finished picture: the same frames exported with every node on, as
 the viewer shows them, read against the colour standard's table for the final
 picture (scopes.py). That only reports: flags for a person, never a move.
+
+Grain (`grain`, off unless asked) is not a node: it is Fusion's own Film Grain, in a Fusion composition named
+"NOLGIA grain" that the grade adds to each clip (MediaIn1, the tool NolgiaGrain, MediaOut1) after the nodes are set
+and before the finished picture is read. The Fusion page feeds the Color page, so the grain sits under the whole
+grade. A clip with a Fusion composition of its own is left as it is. See the end of this file.
 """
 
 import json
@@ -62,7 +68,8 @@ MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip i
 # A recipe fills the general settings of a grade that was made and approved, each still overridable; a shot's own
 # settings (its exposure and balance trims, hue bands, sky; `per_clip` gives them clip by clip) are always given.
 # "film print": golden hour daylight under a film print look (a LUT that takes Cineon log, such as DaVinci Resolve's
-# own Rec709 Kodak 2383 D65). Its grain (0.003) is not in it: the plugin cannot make grain (steps.GRAIN_REFUSED).
+# own Rec709 Kodak 2383 D65). Its grain (0.003) is not in it: `grain: "light"` is measured to match it, made by
+# Fusion's own Film Grain under the grade (GRAIN_LIGHT).
 RECIPES = {
     "film print": {"contrast": 0.90, "saturation": 0.95, "hold_top": True, "vignette": -0.25, "halation": 0.15,
                    "luma_sat": {"shadows": 0.75, "shadow_end": 0.20, "top": 0.85, "top_start": 0.52,
@@ -527,8 +534,7 @@ def validate_args(args):
     out["vignette"] = _number(args, "vignette", -2.0, 1.0, 0.0)
     out["sky"] = _shot_own(args, "sky")
     out["halation"] = _number(args, "halation", 0.0, 1.0, 0.0)
-    if args.get("grain") not in (None, "", False, 0, 0.0):
-        raise CommandError(T.GRAIN_REFUSED)
+    out["grain"] = _grain(args.get("grain"), action, out["camera"])
     # A shot's own settings, clip by clip, each in place of the call's own for that clip.
     out["per_clip"] = _per_clip(args.get("per_clip"), out["clips"] if isinstance(out["clips"], list) else None,
                                 out["match"])
@@ -539,8 +545,9 @@ def validate_args(args):
     return out
 
 
-def describe(args, caller="NOLGIA Agent"):
-    """The lines a person reads before approving a grade."""
+def describe(args, caller="NOLGIA Agent", fusion=None):
+    """The lines a person reads before approving a grade. fusion: Grader.grain_survey's reading of the clips' Fusion
+    compositions, for a call with `grain` (None when it was not read)."""
     scope = args["clips"]
     if isinstance(scope, list):
         what = "clip%s %s" % ("" if len(scope) == 1 else "s", ", ".join(str(c) for c in scope))
@@ -614,6 +621,8 @@ def describe(args, caller="NOLGIA Agent"):
         lines.append("Look: none (the LOOK node is switched off).")
     lines.append("Every step lands as labelled nodes you can adjust. Each clip gets a new color version, "
                  "\"NOLGIA grade\"; your own grade stays in the clip's Versions menu.")
+    if args["action"] == "apply" and args.get("grain"):
+        lines.extend(_grain_lines(args["grain"], fusion))
     if args["action"] == "apply":
         lines.append("Last, unless the project is colour managed, it reads each clip's finished picture, every node "
                      "on, against the scopes' table (shadows, highlights, clipping, skin) and names what sits outside "
@@ -981,9 +990,36 @@ class Grader(object):
             camera, why = detect_camera(item)
             version = call(item, "GetCurrentVersion", default={}) or {}
             out.append({"clip": n, "name": call(item, "GetName"), "camera": camera, "camera_found_by": why,
-                        "version": version.get("versionName"), "nodes": self.read_graph(item)})
+                        "version": version.get("versionName"), "nodes": self.read_graph(item),
+                        "grain": grain_read(item)})
         return {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
                 "managed": science != "yrgb", "clips": out}
+
+    def grain_survey(self, args):
+        """Before the person's click, for describe: which clips the grade would grade hold NOLGIA's grain and which
+        a Fusion composition of their own ({"ours": [clip], "theirs": {clip: [names]}, "unread": [clip]}). It only
+        reads; None when the clips cannot be read (describe then says it in general words)."""
+        try:
+            tl = self.ops.timeline(self.ops.project())
+            clips = self.clips(tl, args["clips"])
+            if args["match"] and args["match"] not in [n for n, _ in clips]:
+                clips = sorted(clips + [(n, i) for n, i in self.clips(tl, "all") if n == args["match"]],
+                               key=lambda t: t[0])
+            out = {"ours": [], "theirs": {}, "unread": []}
+            for n, item in clips:
+                try:
+                    comps = _fusion_comps(item)
+                except Exception:
+                    out["unread"].append(n)
+                    continue
+                if any(ours for _, _, ours in comps):
+                    out["ours"].append(n)
+                theirs = [name for name, _, ours in comps if not ours]
+                if theirs:
+                    out["theirs"][n] = theirs
+            return out
+        except Exception:
+            return None
 
     def run(self, args):
         if args["action"] == "looks":
@@ -1102,6 +1138,10 @@ class Grader(object):
                 "NOLGIA could not tell which camera log %s recorded in (%s). Say which with `camera`: %s."
                 % (", ".join("clip %d (%s)" % (u["clip"], u["name"]) for u in unknown[:6]), unknown[0]["why"],
                    ", ".join(CAMERA_CHOICES)), result={"needs_camera": unknown, "choices": list(CAMERA_CHOICES)})
+        if (args.get("grain") or {}).get("mode") == "light":  # before anything changes
+            not_709 = [(n, item, cameras[n][0]) for n, item in clips if cameras[n][0] != "rec709"]
+            if not_709:
+                raise CommandError(_light_refused_clips(not_709))
         root = self.lut_root()
         library.install_base(root)
         look_path = self.look_path(root, args, science)
@@ -1180,6 +1220,12 @@ class Grader(object):
                         results[n]["balance_trim_stops"] = list(mine[n]["balance_trim"])
                     results[n]["steps_on"] = [label for label in LABELS if own_steps[n].get(label)]
             order = [n for n, _ in clips]
+            if args.get("grain"):
+                # After every node is set (the correction measured the clips without new grain) and before the
+                # finished picture, which is then read with it, as the viewer shows it.
+                grain = grain_step(clips, args["grain"])
+                for n, _ in clips:
+                    results[n]["grain"] = grain["clips"][n]
             try:
                 finished = self.finished_pictures(clips, project, tl, facts, folder, args, science, stats)
                 finished_summary = S.summary(finished, order)
@@ -1212,7 +1258,9 @@ class Grader(object):
                 out["steps"]["per_clip"] = sorted(args["per_clip"])
         if args.get("recipe"):
             out["recipe"] = {"name": args["recipe"], "filled": args.get("recipe_filled", []),
-                             "grain": "not made: " + T.GRAIN_REFUSED.split(": ", 1)[1]}
+                             "grain": _recipe_grain(args.get("grain"))}
+        if args.get("grain"):
+            out["grain"] = grain["summary"]
         left = [results[n] for n, _ in clips if results[n].get("left_as_shot")]
         if left:
             against = (" against clip %d" % args["match"]) if args["match"] else ""
@@ -1660,4 +1708,417 @@ def _lut_brief(entry):
     out = {k: entry.get(k) for k in ("id", "name", "group", "folder", "input", "output", "path")}
     if entry.get("note"):
         out["note"] = entry["note"]
+    return out
+
+
+# ------------------------------------------------------------------ grain
+#
+# Grain is made inside DaVinci Resolve by Fusion's own Film Grain, in a Fusion composition the grade adds to each clip:
+# Resolve's scripting cannot put a ResolveFX effect on a node, and a DCTL used as a node's LUT always reads frame 1
+# (steps.GRAIN_REFUSED), so node 12 GRAIN stays empty. The Fusion page feeds the Color page, so the grain sits under
+# the whole grade and its strength in the finished picture depends on the grade and the camera. Run without hands in
+# a window-less Resolve Studio 21.1.1 on a copy of a Rec.709 timeline (AddFusionComp, FindTool, Lock, AddTool,
+# SetAttrs, ConnectTo, Unlock, SetInput, GetInput, GetToolList): moving grain in Resolve's stills and its render.
+# RenameFusionCompByName, GetFusionCompNameList, GetFusionCompByName and DeleteFusionCompByName are in Resolve's
+# scripting API but were not in that run.
+
+GRAIN_COMP = "NOLGIA grain"   # the composition's name, and ...
+GRAIN_TOOL = "NolgiaGrain"    # ... its tool: NOLGIA's composition is found by both, never by either alone
+GRAIN_TOOLS = (("MediaIn", "MediaIn1"), ("FilmGrain", GRAIN_TOOL), ("MediaOut", "MediaOut1"))  # (registry id, name)
+GRAIN_LIGHT = 0.0100          # MasterStrength of the light grain, measured on a Rec.709 take under the film print grade
+GRAIN_MIN, GRAIN_MAX = 0.002, 0.05
+# Film Grain's other inputs as they were when the light grain was measured: each is set, and read back with
+# MasterStrength. (`Strength` is not one of its inputs: Fusion takes a value for it and does nothing.)
+GRAIN_INPUTS = (("MasterXSize", 1.0), ("MasterRoughness", 0.15), ("MasterOffset", 0.01), ("Monochrome", 1.0),
+                ("LogProcessing", 1.0))
+GRAIN_SHAPE = ("`grain` is \"light\" (the light grain, measured on Rec.709 clips), a number from %s to %s (Fusion's "
+               "MasterStrength; \"light\" is %.4f) or false (NOLGIA's grain taken off)." % (GRAIN_MIN, GRAIN_MAX,
+                                                                                            GRAIN_LIGHT))
+GRAIN_UNDER = ("The grain sits under the whole grade, not on a node (the Fusion page feeds the Color page), so the "
+               "grade shapes it; node 12 GRAIN stays empty for grain you add by hand.")
+GRAIN_LOG = ("On a camera log clip CST IN comes after the grain and enlarges it by an amount nobody has measured: "
+             "judge it at full size.")
+GRAIN_WEB = ("A web copy at 720p and a low bitrate erases light grain, and what is left of it stands still: judge it "
+             "at full size, or on a copy at 1080p and a high bitrate.")
+
+
+class GrainError(Exception):
+    """One clip's grain could not be made, changed or taken off. differs: {input: {asked, read}} when Fusion read
+    back other values than it was given; left: what of NOLGIA's is on the clip after it."""
+
+    def __init__(self, why, differs=None, left=None):
+        Exception.__init__(self, why)
+        self.differs = differs
+        self.left = left
+
+
+def _grain(value, action, camera):
+    """`grain`, checked: None when it is not given (nothing about grain is done or said), {"mode": "off"} (NOLGIA's
+    grain taken off), or {"mode": "light" or "number", "strength": Fusion's MasterStrength}."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        if value:
+            raise CommandError(GRAIN_SHAPE)
+        value = "off"
+    elif isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("light", "off", "none"):
+            value = word
+        else:
+            try:
+                value = float(word)
+            except ValueError:
+                raise CommandError(GRAIN_SHAPE)
+    elif not isinstance(value, (int, float)):
+        raise CommandError(GRAIN_SHAPE)
+    if value in ("off", "none") or value == 0:
+        return {"mode": "off"} if action == "apply" else None  # elsewhere a grain of false or 0 is nothing, as before
+    if action != "apply":
+        raise CommandError("`grain` goes with action \"apply\": it is made on each clip the grade grades.")
+    if value == "light":
+        if camera not in ("auto", "rec709"):
+            raise CommandError(_light_refused("`camera` is %s" % C.CAMERAS[camera][0]))
+        return {"mode": "light", "strength": GRAIN_LIGHT}
+    if not GRAIN_MIN <= value <= GRAIN_MAX:
+        raise CommandError("`grain` must be from %s to %s (Fusion's MasterStrength; \"light\" is %.4f)."
+                           % (GRAIN_MIN, GRAIN_MAX, GRAIN_LIGHT))
+    return {"mode": "number", "strength": float(value)}
+
+
+def _light_refused(what):
+    return ("`grain: \"light\"` is measured on Rec.709 clips only, and %s: there the grain goes in before CST IN, "
+            "which enlarges it by an amount nobody has measured, so give `grain` a number instead (Fusion's "
+            "MasterStrength, %s to %s; start below light's %.4f, at 0.005 for example) and judge it at full size."
+            % (what, GRAIN_MIN, GRAIN_MAX, GRAIN_LIGHT))
+
+
+def _light_refused_clips(not_709):
+    """The refusal of "light" for the clips found not to be Rec.709: [(clip, item, camera or None)]."""
+    said = ["clip %d (%s) %s" % (n, call(item, "GetName"), "is " + C.CAMERAS[camera][0] if camera in C.CAMERAS
+                                 else "has a camera NOLGIA cannot tell") for n, item, camera in not_709[:6]]
+    if len(not_709) > 6:
+        said.append("%d more clips are not Rec.709" % (len(not_709) - 6))
+    return _light_refused(", ".join(said[:-1]) + " and " + said[-1] if len(said) > 1 else said[0])
+
+
+def _clips_named(numbers):
+    return S._clip_list(sorted(numbers))
+
+
+def _grain_lines(grain, fusion):
+    """What the person reads about the grain before the click. fusion: Grader.grain_survey, or None."""
+    if grain["mode"] == "off":
+        lines = ["Grain: off. NOLGIA's own grain composition (\"%s\") is taken off each clip that has one; any other "
+                 "Fusion composition is left exactly as it is." % GRAIN_COMP]
+        if fusion is not None:
+            ours = fusion.get("ours") or []
+            if ours:
+                lines.append("%s %s it." % (_clips_named(ours).capitalize(), "has" if len(ours) == 1 else "have"))
+            elif not fusion.get("unread"):
+                lines.append("None of these clips has it, so nothing changes.")
+        return lines
+    light = grain["mode"] == "light"
+    lines = ["Grain: Fusion's own Film Grain at MasterStrength %.4f (%s), in a Fusion composition named \"%s\" added "
+             "to each clip; a clip that already has NOLGIA's gets the new strength, never a second one."
+             % (grain["strength"], "light: the grain measured on a Rec.709 clip under a film print grade" if light
+                else "the strength asked for", GRAIN_COMP),
+             GRAIN_UNDER + " It is on the clip, outside its color versions, so its other versions show it too."]
+    if not light:
+        lines.append(GRAIN_LOG)
+    if fusion is None:
+        lines.append("A clip that already has a Fusion composition of its own is left exactly as it is, with no "
+                     "grain, and the answer names it.")
+        return lines
+    theirs = fusion.get("theirs") or {}
+    if len(theirs) > 10:
+        lines.append("%s already have Fusion compositions of their own: they are left exactly as they are, with no "
+                     "grain." % _clips_named(theirs).capitalize())
+    else:
+        for n in sorted(theirs):
+            names = ", ".join("\"%s\"" % name for name in theirs[n])
+            if n in (fusion.get("ours") or []):
+                lines.append("Clip %d has a Fusion composition of its own (%s) beside NOLGIA's: both are left exactly "
+                             "as they are." % (n, names))
+            else:
+                lines.append("Clip %d already has a Fusion composition of its own (%s): it is left exactly as it is, "
+                             "with no grain." % (n, names))
+    if fusion.get("unread"):
+        lines.append("The Fusion compositions of %s could not be read before the click: a composition of the clip's "
+                     "own found there is left exactly as it is, and the answer says so."
+                     % _clips_named(fusion["unread"]))
+    return lines
+
+
+def _recipe_grain(grain):
+    """The answer's recipe.grain: the recipe fills no grain; `grain` gives it."""
+    if grain and grain.get("mode") in ("light", "number"):
+        return "not filled by the recipe; given with the grade: MasterStrength %.4f" % grain["strength"]
+    return ("not filled by the recipe: `grain: \"light\"` adds it, Fusion's own Film Grain at MasterStrength %.4f "
+            "(measured on a Rec.709 clip under this grade), under the grade" % GRAIN_LIGHT)
+
+
+def _comp_names(item):
+    """The names of a clip's Fusion compositions, in Resolve's order. Raises GrainError when Resolve does not say."""
+    count = call(item, "GetFusionCompCount", default=None)
+    if isinstance(count, bool) or not isinstance(count, (int, float)):
+        raise GrainError("DaVinci Resolve did not say how many Fusion compositions the clip has")
+    if int(count) == 0:
+        return []
+    names = call(item, "GetFusionCompNameList", default=None)
+    if isinstance(names, dict):  # a Lua table, should Resolve hand one over
+        names = [names[k] for k in sorted(names)]
+    if not isinstance(names, (list, tuple)) or len(names) != int(count):
+        raise GrainError("DaVinci Resolve did not name the clip's %d Fusion composition%s"
+                         % (int(count), "" if int(count) == 1 else "s"))
+    return [str(name) for name in names]
+
+
+def _attrs(obj):
+    attrs = call(obj, "GetAttrs", default={})
+    return attrs if isinstance(attrs, dict) else {}
+
+
+def _tool_set(comp):
+    """{(registry id, name)} of the tools in a composition; None when Fusion does not list them."""
+    tools = call(comp, "GetToolList", False, default=None)
+    if not isinstance(tools, dict):
+        return None
+    return set((str(_attrs(t).get("TOOLS_RegID")), str(getattr(t, "Name", None))) for t in tools.values())
+
+
+def _fusion_comps(item):
+    """[(name, composition, ours)] for each Fusion composition on a clip. Ours: named GRAIN_COMP and holding exactly
+    MediaIn1, NolgiaGrain (Film Grain) and MediaOut1; one a person has renamed or added a tool to is theirs."""
+    out = []
+    for name in _comp_names(item):
+        comp = call(item, "GetFusionCompByName", name) if name == GRAIN_COMP else None
+        out.append((name, comp, comp is not None and _tool_set(comp) == set(GRAIN_TOOLS)))
+    return out
+
+
+def _grain_readback(comp):
+    """{strength, passed_through, inputs}: NOLGIA's Film Grain as Fusion reads it back."""
+    tool = call(comp, "FindTool", GRAIN_TOOL)
+    if tool is None:
+        raise GrainError("Fusion did not find the tool %s in NOLGIA's composition" % GRAIN_TOOL)
+    inputs = dict((key, call(tool, "GetInput", key)) for key in ["MasterStrength"] + [k for k, _ in GRAIN_INPUTS])
+    return {"strength": inputs["MasterStrength"], "passed_through": _attrs(tool).get("TOOLB_PassThrough"),
+            "inputs": inputs}
+
+
+def _same(read, asked):
+    return isinstance(read, (int, float)) and not isinstance(read, bool) and abs(read - asked) <= 1e-6
+
+
+def _grain_set(comp, strength):
+    """Sets NOLGIA's Film Grain to the strength and the measured inputs, on (not passed through), and reads every one
+    back. Raises GrainError, with what differs, when Fusion reads back anything else."""
+    tool = call(comp, "FindTool", GRAIN_TOOL)
+    if tool is None:
+        raise GrainError("Fusion did not find the tool %s in NOLGIA's composition" % GRAIN_TOOL)
+    want = (("MasterStrength", strength),) + GRAIN_INPUTS
+    try:
+        tool.SetAttrs({"TOOLB_PassThrough": False})
+        for key, value in want:
+            tool.SetInput(key, value)
+    except Exception as err:
+        raise GrainError("Fusion refused a setting of its Film Grain: %s" % err)
+    back = _grain_readback(comp)
+    differs = dict((key, {"asked": value, "read": back["inputs"].get(key)}) for key, value in want
+                   if not _same(back["inputs"].get(key), value))
+    if back["passed_through"] is not False:
+        differs["TOOLB_PassThrough"] = {"asked": False, "read": back["passed_through"]}
+    if differs:
+        raise GrainError("Fusion read back other settings than it was given (%s)" % ", ".join(sorted(differs)), differs)
+    return back
+
+
+def _grain_build(comp):
+    """Film Grain, named NolgiaGrain, wired between a new composition's MediaIn1 and MediaOut1."""
+    media_in, media_out = call(comp, "FindTool", "MediaIn1"), call(comp, "FindTool", "MediaOut1")
+    if media_in is None or media_out is None:
+        raise GrainError("the new Fusion composition has no MediaIn1 and MediaOut1 to put the grain between")
+    comp.Lock()  # no dialog while tools are added
+    try:
+        tool = comp.AddTool("FilmGrain", -32768, -32768)
+        if not tool:
+            raise GrainError("Fusion did not add its Film Grain tool")
+        tool.SetAttrs({"TOOLS_Name": GRAIN_TOOL})
+        wired = bool(tool.Input.ConnectTo(media_in.Output)) and bool(media_out.Input.ConnectTo(tool.Output))
+    finally:
+        comp.Unlock()
+    if not wired:
+        raise GrainError("Fusion did not wire MediaIn1 to the grain and the grain to MediaOut1")
+    if _tool_set(comp) != set(GRAIN_TOOLS):
+        raise GrainError("the new composition does not hold MediaIn1, %s and MediaOut1 alone" % GRAIN_TOOL)
+
+
+def _grain_add(item, strength):
+    """NOLGIA's composition on a clip that has none, set and read back. On any failure the composition it added is
+    taken off again (GrainError.left says whether that worked)."""
+    comp = call(item, "AddFusionComp")
+    if comp is None:
+        raise GrainError("DaVinci Resolve did not add a Fusion composition to the clip", left="nothing")
+    added = None
+    try:
+        new = _comp_names(item)
+        if len(new) != 1:
+            raise GrainError("DaVinci Resolve added a Fusion composition but did not name it alone")
+        added = new[0]
+        if added != GRAIN_COMP:
+            if not call(item, "RenameFusionCompByName", added, GRAIN_COMP, default=False) \
+                    or _comp_names(item) != [GRAIN_COMP]:
+                raise GrainError("DaVinci Resolve did not rename its new Fusion composition \"%s\" to \"%s\""
+                                 % (added, GRAIN_COMP))
+            added = GRAIN_COMP
+        _grain_build(comp)
+        return _grain_set(comp, strength)
+    except Exception as err:
+        if not isinstance(err, GrainError):
+            err = GrainError("Fusion raised an error: %s" % err)
+        if added is None:
+            err.left = "a Fusion composition the plugin added and could not name: delete it on the clip's Fusion page"
+        elif call(item, "DeleteFusionCompByName", added, default=False) and _gone(item, added):
+            err.left = "nothing"
+        else:
+            err.left = ("the Fusion composition \"%s\" the plugin added could not be taken off again: delete it on "
+                        "the clip's Fusion page" % added)
+        raise err
+
+
+def _gone(item, name):
+    """Whether a composition is no longer on the clip, as Resolve lists them (not known is not gone)."""
+    try:
+        return name not in _comp_names(item)
+    except GrainError:
+        return False
+
+
+def _grain_off(item, comps):
+    """Takes NOLGIA's composition off a clip, any other left as it is: (taken off, passed through). When Resolve
+    does not delete it, its grain is passed through (off) instead, which shows the picture as it is without it."""
+    taken, passed = [], []
+    for name, comp, ours in comps:
+        if not ours:
+            continue
+        if call(item, "DeleteFusionCompByName", name, default=False) and _gone(item, name):
+            taken.append(name)
+            continue
+        tool = call(comp, "FindTool", GRAIN_TOOL)
+        try:
+            tool.SetAttrs({"TOOLB_PassThrough": True})
+        except Exception:
+            pass
+        if _attrs(tool).get("TOOLB_PassThrough") is not True:
+            raise GrainError("DaVinci Resolve neither deleted NOLGIA's grain composition nor passed its grain through",
+                             left="NOLGIA's grain composition, with its grain on")
+        passed.append(name)
+    return taken, passed
+
+
+def _grain_clip(item, grain):
+    """What `grain` does on one clip, as its answer says it."""
+    comps = _fusion_comps(item)
+    theirs = [name for name, _, ours in comps if not ours]
+    ours = [(name, comp) for name, comp, mine in comps if mine]
+    if grain["mode"] == "off":
+        out = {"done": "nothing to take off"}
+        if ours:
+            taken, passed = _grain_off(item, comps)
+            out = {"done": "passed through" if passed else "taken off", "compositions": taken + passed}
+        if theirs:
+            out["theirs"] = theirs  # left exactly as they are
+        return out
+    if theirs:
+        out = {"done": "left as it is", "why": "the clip has a Fusion composition of its own", "theirs": theirs}
+        if ours:
+            out["why"] = "the clip has a Fusion composition of its own beside NOLGIA's: both are left as they are"
+        return out
+    if ours:
+        name, comp = ours[0]
+        try:
+            back = _grain_set(comp, grain["strength"])
+        except GrainError as err:
+            try:
+                taken, passed = _grain_off(item, comps)
+                err.left = "nothing" if taken else "NOLGIA's grain composition, with its grain passed through (off)"
+            except GrainError as again:
+                err.left = again.left
+            raise err
+        return dict(done="updated", composition=name, **back)
+    return dict(done="added", composition=GRAIN_COMP, **_grain_add(item, grain["strength"]))
+
+
+def grain_read(item):
+    """inspect's grain on one clip: its Fusion compositions, and NOLGIA's grain read back when it is there."""
+    try:
+        comps = _fusion_comps(item)
+        out = {"read": True, "compositions": [name for name, _, _ in comps],
+               "ours": any(ours for _, _, ours in comps)}
+        for name, comp, ours in comps:
+            if ours:
+                out.update(_grain_readback(comp))
+                break
+    except Exception as err:
+        return {"read": False, "why": str(err)}
+    theirs = [name for name, _, ours in comps if not ours]
+    if theirs:
+        out["theirs"] = theirs
+    return out
+
+
+def grain_step(clips, grain):
+    """`grain` on every clip the grade graded: {"clips": {clip: what was done}, "summary": the answer's grain}. A
+    failure on one clip is that clip's, never the grade's."""
+    per = {}
+    for n, item in clips:
+        try:
+            per[n] = _grain_clip(item, grain)
+        except Exception as err:
+            failed = {"done": "failed", "why": str(err) if isinstance(err, GrainError) else
+                      "Fusion raised an error: %s" % err}
+            if getattr(err, "differs", None):
+                failed["differs"] = err.differs
+            failed["left"] = getattr(err, "left", None) or "nothing changed by NOLGIA"
+            per[n] = failed
+    return {"clips": per, "summary": _grain_summary(per, [n for n, _ in clips], grain)}
+
+
+def _grain_summary(per, order, grain):
+    """The answer's grain: what was asked, the clips by what was done, and sentences for the person."""
+    by = lambda *done: [n for n in order if per[n]["done"] in done]
+    out = {"asked": grain["mode"], "strength": grain.get("strength"),
+           "how": "Fusion's own Film Grain in a Fusion composition named \"%s\" on each clip, under the whole "
+                  "grade (the Fusion page feeds the Color page)" % GRAIN_COMP, "grain_node": T.GRAIN_REFUSED}
+    say = []
+    if grain["mode"] == "off":
+        out.update(taken_off=by("taken off"), passed_through=by("passed through"), failed=by("failed"))
+        if out["taken_off"]:
+            say.append("NOLGIA's grain was taken off %s." % _clips_named(out["taken_off"]))
+        if out["passed_through"]:
+            say.append("DaVinci Resolve kept NOLGIA's grain composition on %s, so its grain is passed through (off)."
+                       % _clips_named(out["passed_through"]))
+        if not (out["taken_off"] or out["passed_through"] or out["failed"]):
+            say.append("No clip had NOLGIA's grain, so nothing changed.")
+    else:
+        out.update(added=by("added"), updated=by("updated"), left=by("left as it is"), failed=by("failed"))
+        on = sorted(out["added"] + out["updated"])
+        if on:
+            say.append("Fusion's own Film Grain at MasterStrength %.4f is on %s, under the grade." % (
+                grain["strength"], _clips_named(on)))
+        if out["left"]:
+            say.append("%s %s a Fusion composition of %s own, so %s left exactly as %s: no grain was added "
+                       "there." % ((_clips_named(out["left"]).capitalize(),) + (
+                           ("has", "its", "it was", "it is") if len(out["left"]) == 1 else
+                           ("have", "their", "they were", "they are"))))
+        if grain["mode"] == "number":
+            say.append(GRAIN_LOG)
+        if on:
+            say.append(GRAIN_WEB)
+    if out["failed"]:
+        say.append(" ".join("Clip %d: the grain was not %s (%s); on the clip now: %s." % (
+            n, "taken off" if grain["mode"] == "off" else "made", per[n]["why"], per[n]["left"])
+            for n in out["failed"]))
+    out["say"] = " ".join(say)
     return out

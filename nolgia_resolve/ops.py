@@ -749,7 +749,9 @@ class Ops:
         """A grade that changes clips (apply, look) waits for the person's Approve, whoever sent it."""
         if command.args.get("action") not in ("apply", "look"):
             return None
-        title, lines = grading_engine.describe(command.args, command.caller_label)
+        # With `grain`, the clips' Fusion compositions are read first, so the person reads which clips are left.
+        fusion = grading_engine.Grader(self, self.log).grain_survey(command.args) if command.args.get("grain") else None
+        title, lines = grading_engine.describe(command.args, command.caller_label, fusion=fusion)
         return ApprovalRequest(
             title, lines,
             headless_error="Grading clips needs the person's OK in the NOLGIA window, and DaVinci Resolve has no "

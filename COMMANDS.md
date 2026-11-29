@@ -240,7 +240,7 @@ costs no NOLGIA credits.
 | `per_clip` | a shot's own settings, clip by clip, in one call: an object keyed by clip number as the Color page numbers them (`{"2": {...}, "3": {...}}`), each entry one or more of `exposure_trim`, `balance_trim`, `hue_bands` and `sky`, in place of the call's own for that clip; up to 200 clips (see "A shot's own settings" below) |
 | `hold_top` | with a film print look on Rec.709 clips, CST IN holds the top of the range (default true); false gives the plain CST IN |
 | `recipe` | `film print`: fills the general settings of a film print grade (see "Film steps" below); needs `lut` with a LUT that takes Cineon log |
-| `grain` | refused, with the reason: the plugin cannot make grain (see "Film steps") |
+| `grain` | grain made inside Resolve by Fusion's own Film Grain, under the grade, `apply` only: `"light"` (MasterStrength 0.0100, Rec.709 clips only), a number from 0.002 to 0.05 (Fusion's MasterStrength), or `false` (NOLGIA's grain taken off); not given, nothing about grain changes (see "Grain" below) |
 | `neutral_hero` | also take the hero's white to neutral |
 | `trust_white` | clip numbers `[3]` whose own white the correction uses even when it is far from the others' (see "Left as shot" below) |
 | `frames` | frames measured per clip, 1 to 5 (default 3) |
@@ -269,7 +269,7 @@ node with its label, as SKIN is with `skin: false`:
 | 09 VIGNETTE | `vignette` (a DCTL) |
 | 10 SKY | `sky` (a DCTL that reads the pixels around) |
 | 11 HALATION | `halation` (a DCTL that reads the pixels around) |
-| 12 GRAIN | always empty: the place for grain added by hand, before the look |
+| 12 GRAIN | always empty: the place for grain added by hand, before the look (`grain` is made under the grade, in a Fusion composition on the clip: see "Grain") |
 | 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
 | 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4 (a DCTL with a filmic tone curve, exactly invertible) |
 
@@ -421,13 +421,94 @@ log, NOLGIA's own looks, a Rec.709 or working space LUT, no look) keeps the
 plain transforms, so an untouched grade still gives the clip back unchanged.
 `hold_top: false` turns it off.
 
-*Grain* is not made. The plugin can put a DCTL on a node only as its LUT,
-and DaVinci Resolve gives a DCTL used as a LUT no frame number (its
+*Grain* is not made on a node. The plugin can put a DCTL on a node only as
+its LUT, and DaVinci Resolve gives a DCTL used as a LUT no frame number (its
 `TIMELINE_FRAME_INDEX` is 1 on every frame; only the ResolveFX DCTL effect
 gets the real one), so grain from it would stand still on every frame like
-dirt on the lens. `grain` is refused with that sentence; the empty GRAIN node,
-before LOOK, is where to add grain by hand so the print takes it as film
-would.
+dirt on the lens. Node 12 GRAIN stays empty, before LOOK, for grain a person
+adds by hand. `grain` makes it inside Resolve instead, with Fusion's own Film
+Grain:
+
+*Grain (`grain`, after 0.3.6; a plugin of 0.3.6 or older refuses it).* On each
+clip the grade grades, the plugin adds a Fusion composition named `NOLGIA
+grain` holding Fusion's Film Grain as the tool `NolgiaGrain`, wired MediaIn1 >
+NolgiaGrain > MediaOut1, sets it and reads every input back. The Fusion page
+feeds the Color page, so the grain sits under the whole grade, not after the
+look: the grade shapes it, and its strength in the finished picture depends on
+the grade and on the camera. It is on the clip, outside its color versions, so
+the clip's other versions show it too. Node 12 stays empty.
+
+| `grain` | |
+|---|---|
+| `"light"` | MasterStrength 0.0100: measured in DaVinci Resolve Studio 21.1.1 on a Rec.709 take under the film print grade (the call below), where it matches the light grain of the approved preview of that grade. In Resolve's render it is 1.09 to 1.15 times that preview's grain on a flat sky, a white shirt and a road, lighter in the blacks (Film Grain's log processing), close to monochrome, different on every frame, and it moves no level. Rec.709 clips only (see below) |
+| a number, 0.002 to 0.05 | Fusion's MasterStrength as given, for a person who knows what they want, on any clip. The grain is linear in it (measured from 0.006 to 0.016) |
+| `false`, `0`, `"off"`, `"none"` | NOLGIA's grain taken off each clip the call grades that has it |
+| not given (`null`, `""`) | nothing about grain is done, read or said: the call grades, asks and answers exactly as without the field, and NOLGIA's grain from an earlier grade stays as it is |
+
+`grain` goes with `apply` only (a `false` or `0` on another action is
+nothing, as before). Film Grain's other inputs are set to what they were when
+the light grain was measured: MasterXSize 1.0, MasterRoughness 0.15,
+MasterOffset 0.01, Monochrome 1 and LogProcessing 1. (`Strength` is not one of
+its inputs: Fusion takes a value for it and does nothing, so every input is
+read back after it is set.)
+
+*Only for Rec.709 clips, `"light"`.* On a camera log clip the grain goes in
+before CST IN, which enlarges it by an amount nobody has measured, so
+`"light"` is refused there, with one sentence that says so and asks for a
+number, before anything changes: when the call is checked if `camera` is a
+log, or, with `camera: "auto"`, naming the clips once their cameras are found.
+In a colour managed project a clip whose camera the plugin cannot tell counts
+as not Rec.709. A number is always allowed, and the request window then says
+that on a log clip CST IN enlarges it.
+
+*A later grade.* A grade adds a new color version and never changes what an
+earlier one made, and the composition sits on the clip, outside every
+version. So leaving `grain` out leaves NOLGIA's grain as it is, and only
+`grain: false` takes it off (as `look: "none"` is the one way to switch LOOK
+off). A clip that has NOLGIA's grain gets the new strength in the same
+composition, never a second one.
+
+*Whose composition.* NOLGIA's is found by its name and its tools together:
+named `NOLGIA grain` and holding exactly MediaIn1, NolgiaGrain (Film Grain)
+and MediaOut1. A clip with any other Fusion composition (the person's own
+work, a Fusion title, or NOLGIA's renamed or with a tool added) is the
+person's: it is left exactly as it is, with no grain, and named by number in
+the request window (the plugin reads the clips' compositions, and changes
+nothing, before it asks) and in the answer. `false` takes off only NOLGIA's;
+when Resolve keeps that composition, its grain is passed through (off)
+instead. The person's one Grade clips click covers the grain with the rest of
+the grade.
+
+*When it is made, and when it fails.* The grain goes on after every node is
+set, so the correction is measured as before, and before the finished picture
+is read, so `finished_picture` reads the picture with it. A Fusion call that
+fails on one clip is that clip's and never fails the grade: the composition
+the plugin added is taken off again. A read-back that differs from what was
+set is a failure too, and that clip's grain is taken off rather than left at
+a strength nobody asked for.
+
+*The answer.* Each clip's `grain`: `{done, composition?, strength?,
+passed_through?, inputs?, theirs?, why?, differs?, left?}`, where `done` is
+`added`, `updated`, `left as it is`, `taken off`, `passed through`, `nothing to
+take off` or `failed` (with `why`, `differs`, `{input: {asked, read}}` when a
+read-back differs, and `left`, what of NOLGIA's is on the clip after it); and
+the answer's own `grain`: `{asked, strength, how, grain_node, added, updated,
+left, failed, say}` (with `false`: `taken_off`, `passed_through` and `failed`).
+`inspect` gives each clip's `grain`: `{read, compositions, ours, strength?,
+passed_through?, inputs?, theirs?}`.
+
+*A web copy erases it.* At 1280x720, crf 24 and 4000k the light grain is gone
+from the sky and what is left on a shirt and a road stands still (two frames
+in a row correlate 0.96); at 1080p and crf 12 it holds. Judge it at full size.
+
+None of this was run in DaVinci Resolve under a person's click. The Fusion
+calls that add the composition, put the tool in it, wire it, set and read
+its inputs and pass it through were run by script, with nobody's hands, in a
+window-less Resolve Studio 21.1.1 on a copy of a Rec.709 timeline;
+`GetFusionCompNameList`, `GetFusionCompByName`, `RenameFusionCompByName` and
+`DeleteFusionCompByName` (in Resolve's scripting API) were not. The plugin's
+own code is checked against stand-ins of Resolve's Fusion objects in the unit
+tests (`tests/test_grading_grain.py`).
 
 *The film print recipe.* `recipe: "film print"`, with `lut` a film print
 look, fills the general settings of a film print grade in golden hour
@@ -579,7 +660,9 @@ path}`; and `official_free_luts`: the makers' own free LUT pages (Fujifilm,
 ARRI, Panasonic, RED, Nikon), links only, with `official_note`.
 
 **`inspect`.** Per clip: the camera log found and how, the current color
-version and its nodes (label, LUT, tools); and the project's colour science.
+version and its nodes (label, LUT, tools), and its Fusion compositions with
+NOLGIA's grain read back (`grain`, see "Grain"); and the project's colour
+science.
 
 The files live in `NOLGIA Grade` in Resolve's LUT folder (`CST IN`, `CST OUT`,
 `Corrections`, `Looks/<family>`, `Looks ACEScct/<family>`), written by the
