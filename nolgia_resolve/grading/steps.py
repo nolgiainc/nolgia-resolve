@@ -12,8 +12,9 @@ All work in DaVinci Wide Gamut / DaVinci Intermediate (DI), in a colourist's ord
     SKY        a gradient from the top edge that only the bright, pale part of the frame takes, its qualifier softened
                by reading the pixels around (about 6 px at 1080p)
     HALATION   in scene light: the brightest light bleeds red-orange around itself (two widths, read around)
-    GRAIN      not made: a DCTL put on a node as a LUT always reads frame 1 (DaVinci Resolve gives the frame number
-               only to its DCTL effect), so grain from one would stand still on every frame
+    GRAIN      stays empty: a DCTL put on a node as a LUT always reads frame 1 (DaVinci Resolve gives the frame number
+               only to its DCTL effect), so grain from one would stand still on every frame. `grain` is made instead
+               by Fusion's own Film Grain in a composition on each clip, under the grade (engine.py)
 
 Resolve's scripting cannot set a DCTL's values, so each step's settings are written into its own file, named after
 a hash of its text, in NOLGIA Grade/Steps. SKY and HALATION read neighbouring pixels through the texture form of the
@@ -46,10 +47,12 @@ DEFAULTS = {
     "hue_band": {"width": 30.0, "hue": 0.0, "sat": 1.0, "lum": 0.0},
     "sky": {"stops": -0.4, "end": 0.55, "l0": 0.48, "l1": 0.56, "cmax": 0.09, "tint": (0.0, 0.0, 0.0)},
 }
-GRAIN_REFUSED = ("`grain` is not made by the grade: the plugin can put a DCTL on a node only as its LUT, and a DCTL "
-                 "used as a LUT always reads frame 1 (DaVinci Resolve gives the frame number only to its DCTL "
-                 "effect), so grain from one would stand still on every frame like dirt on the lens. Add grain by "
-                 "hand on the empty GRAIN node, before LOOK, so the print look takes it as film would.")
+# Why node 12 GRAIN stays empty, and where the grade's grain is made instead.
+GRAIN_REFUSED = ("Node 12 GRAIN stays empty: the plugin can put a DCTL on a node only as its LUT, and a DCTL used as "
+                 "a LUT always reads frame 1 (DaVinci Resolve gives the frame number only to its DCTL effect), so "
+                 "grain from one would stand still on every frame like dirt on the lens. `grain` makes it instead "
+                 "with Fusion's own Film Grain, in a Fusion composition on each clip, under the whole grade; the "
+                 "empty node, before LOOK, is for grain a person adds by hand.")
 
 
 def clamp(x, lo=0.0, hi=1.0):

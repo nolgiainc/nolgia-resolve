@@ -735,12 +735,15 @@ class ArgsTest(unittest.TestCase):
         self.assertIn("`hue_bands[2].sat`", str(caught.exception))
         self.assertEqual(len(engine.validate_args({"hue_bands": [band] * T.MAX_HUE_BANDS})["hue_bands"]), T.MAX_HUE_BANDS)
 
-    def test_grain_is_refused_in_plain_words(self):
-        for value in (0.003, {"amount": 0.003}, True):
+    def test_grain_is_fusions_own_and_the_grain_node_says_why_it_is_empty(self):
+        # A DCTL on a node cannot make moving grain, so node 12 stays empty; `grain` is Fusion's own Film Grain
+        # (tests/test_grading_grain.py).
+        self.assertIn("always reads frame 1", T.GRAIN_REFUSED)
+        self.assertIn("Fusion's own Film Grain", T.GRAIN_REFUSED)
+        for value in ({"amount": 0.003}, True):
             with self.assertRaises(CommandError) as caught:
                 engine.validate_args({"grain": value})
-            self.assertIn("always reads frame 1", str(caught.exception))
-            self.assertIn("GRAIN node", str(caught.exception))
+            self.assertIn("\"light\"", str(caught.exception))
         self.assertIsNotNone(engine.validate_args({"grain": 0}))
 
     def test_the_film_print_recipe(self):
@@ -1505,7 +1508,7 @@ class UserLutsTest(unittest.TestCase):
         self.assertEqual(out["steps"], {"on": ["LUMA SAT", "HUE", "VIGNETTE", "SKY", "HALATION"], "held_top": True,
                                         "exposure_trim_stops": 0.3})
         self.assertEqual(out["recipe"]["name"], "film print")
-        self.assertIn("GRAIN node", out["recipe"]["grain"])
+        self.assertIn("grain: \"light\"", out["recipe"]["grain"])  # the recipe fills no grain; `grain` gives it
         with open(os.path.join(self.root, node(item, "HUE")["params"][drx.LUT_PATH].replace("\\", os.sep)),
                   encoding="utf-8") as handle:
             self.assertIn("centre 161 width 12: hue +5, sat x0.9, +0 stop, chroma under 0.13", handle.read())
