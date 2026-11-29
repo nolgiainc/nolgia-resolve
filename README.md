@@ -122,10 +122,14 @@ credits: the plugin's own code does the work on your computer.
   The grading is free; a NOLGIA Agent turn is billed as usual.
 
 Every clip gets a new color version, **NOLGIA grade**, so your own grade
-stays in the clip's Versions menu. In it, eight labelled nodes you can keep
+stays in the clip's Versions menu. In it, labelled nodes you can keep
 working on:
 
-    CST IN > BALANCE > EXPOSURE > CONTRAST > SAT > SKIN > LOOK > CST OUT
+    CST IN > BALANCE > EXPOSURE > CONTRAST > SAT > LUMA SAT > HUE > SKIN
+      > VIGNETTE > SKY > HALATION > GRAIN > LOOK > CST OUT
+
+The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
+[`COMMANDS.md`](COMMANDS.md) for them and for the `film print` recipe.
 
 - **CST IN** takes the camera's log to DaVinci Wide Gamut / DaVinci
   Intermediate: Sony S-Log3, ARRI LogC3 and LogC4, Panasonic V-Log, Canon Log
@@ -139,6 +143,14 @@ working on:
   hero, each clip's white and level are matched to the hero's. **CONTRAST**
   and **SAT** are the Primaries' Contrast, Pivot and Saturation.
 - **SKIN** pulls skin hues onto the skin line (only skin hues move).
+- **LUMA SAT**, **HUE**, **VIGNETTE**, **SKY** and **HALATION**, when asked
+  for: saturation against luma, hue bands, the corners, a gradient only the
+  sky takes, and halation in scene light, each a DCTL written from its
+  settings. **GRAIN** stays empty: a DCTL used as a LUT gets no frame number
+  in Resolve, so the plugin cannot make grain that changes every frame; add
+  it there by hand. Under a film print look (a LUT that takes Cineon log),
+  CST IN for Rec.709 clips holds the top of the range, so a clipped highlight
+  cannot turn pure yellow under the print.
 - **LOOK** is a look from the library at a strength. Resolve's Key Output
   Gain does not scale a node's LUT, so the strength is a small DCTL around the
   look's LUT (`DEFINE_LUT`, mixed); the same folder holds every 10% step to
@@ -249,7 +261,7 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `save` | none | saves the open project: `{project, saved}` |
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
-| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin` | colour management, measured white balance and exposure, matching to a hero clip and a library look or a LUT on this computer at a strength, as eight labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
+| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
 
 **LUTs.** NOLGIA's film-look color presets come from the API it uses
 (`GET /color-presets`, public). `import_asset` installs a LUT into a `NOLGIA`
@@ -325,7 +337,10 @@ the project since it was last saved.
   brightens (the toe of the curve is linear), as printer lights do in log.
   Matching shots of different framings is a starting point: the values sit on
   the BALANCE and EXPOSURE nodes for you to adjust. In colour managed and ACES
-  projects nothing is measured, and SKIN is left empty in ACES. While a grade
+  projects nothing is measured, and SKIN and the film steps are left empty in
+  ACES. No grain (see GRAIN above). SKY takes row 0 as the top of the frame:
+  Blackmagic's DCTL README does not say which way `p_Y` runs, and the run in
+  Resolve for 0.3.6 darkened the sky, not the ground. While a grade
   runs (a few seconds a clip) the NOLGIA window does not answer.
 - LUTs on the computer (0.3.1): DaVinci Resolve 21.1.1 stops with an "Error
   Processing DaVinci CTL" dialog, which holds Resolve until someone clicks OK,
@@ -417,6 +432,35 @@ the project since it was last saved.
   stays as it was before 0.2.3.
 
 ## Tested on
+
+0.3.6 (November 29, 2026): the film steps and the finished picture. `grade`
+`apply` takes what a colourist adds under a film print look, each off unless
+asked for: `exposure_trim`, saturation against luma (`luma_sat`), hue bands
+(`hue_bands`), the vignette, a gradient only the sky takes (`sky`) and
+halation, as DCTLs written from their settings on five new labelled nodes,
+with an empty GRAIN node for your own grain. The version now has fourteen
+nodes (eight before). Under a film print look CST IN for Rec.709 clips holds
+the top of the range, so a clipped highlight no longer turns pure yellow under
+the print, and `recipe: "film print"` fills the general settings of such a
+grade. Last, the grade reads the picture it made against the scopes' table
+(shadows, highlights, clipping, skin) and names the clips that sit outside it
+in `finished_picture`; it only reports. The plugin makes no grain: `grain` is
+refused with the reason. Unit tests (41 new in tests/test_grading.py) on
+Python 3.9 and 3.14. Run in DaVinci Resolve Studio 21.1.1 on Windows 11 before
+the tag, with this release's code (built before its version number changed, so
+it answered as 0.3.5): on a three-clip Rec.709 timeline, after a person's
+Grade clips click in the NOLGIA window, one `apply` with the film print
+recipe, Resolve's own Rec709 Kodak 2383 D65 as the `lut`, an exposure trim,
+two hue bands and a sky gradient graded the three clips in 5.3 seconds, each
+with its fourteen nodes in a `NOLGIA grade` version (LUMA SAT, HUE, VIGNETTE,
+SKY and HALATION on, SKIN and GRAIN empty, the top held in CST IN). Resolve's
+stills of three frames against the same settings worked out outside Resolve
+from its ungraded stills: 0.42 to 0.46 of 255 apart on average, 99 in 100
+pixels within 1.5. `finished_picture` named one clip (highlights reaching 91%,
+a little red clipped at black). `export` rendered the timeline's 121 frames to
+H.264. `skin` with the film steps, `vignette` and `halation` at other values
+than the recipe's, a camera log clip with the film steps, colour managed and
+ACES projects were not run in Resolve for this release. Not yet on macOS.
 
 0.3.5 (November 27, 2026): the grade leaves a shot as it was shot when its
 white is too far off to trust. `grade` `apply` makes a colour move on its own

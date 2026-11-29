@@ -15,11 +15,13 @@ camera's log converted first, white balance and exposure corrected on every
 clip from its own frames, the clips of a scene matched to one hero shot, and
 only then a film look at a strength. One tool does all of it,
 `nolgia_app_grade` (NOLGIA for DaVinci Resolve 0.3.0 and newer). It lands as
-eight labelled nodes in a new color version of each clip, named
-`NOLGIA grade` (01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT,
-06 SKIN, 07 LOOK, 08 CST OUT), so the person keeps working on it by hand and
-their own grade stays in the clip's Versions menu. The look can be swapped,
-turned down or switched off at any time. The grading costs no NOLGIA credits.
+labelled nodes in a new color version of each clip, named `NOLGIA grade`
+(01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT, then SKIN, LOOK and
+CST OUT; plugin 0.3.6 and newer also has LUMA SAT, HUE, VIGNETTE, SKY,
+HALATION and an empty GRAIN between SAT and LOOK), so the person keeps
+working on it by hand and their own grade stays in the clip's Versions menu.
+The look can be swapped, turned down or switched off at any time. The grading
+costs no NOLGIA credits.
 
 Do not do this job by hand with `nolgia_app_run` (a film stock LUT set on an
 empty node with `SetLUT`). One LUT that converts the log and adds the look in
@@ -117,7 +119,7 @@ them.
 ## Change it
 
 - Another look, or the same look weaker or stronger: `nolgia_app_grade` with
-  `action: "look"`, `look` and `strength`. Only the 07 LOOK node changes;
+  `action: "look"`, `look` and `strength`. Only the LOOK node changes;
   what the person changed on the other nodes stays. `look: "none"` switches
   it off. It asks for the Grade clips click again.
 - A LUT on their computer works the same way with `lut`. When the picture
@@ -128,7 +130,7 @@ them.
   `saturation` or `contrast` (1 is none, 0.85 is a little less), which makes
   a new version next to the first.
 - By hand: 02 BALANCE and 03 EXPOSURE are the Offset wheel; the look's
-  strength steps are in the 07 LOOK node's LUT menu (NOLGIA Grade > Looks >
+  strength steps are in the LOOK node's LUT menu (NOLGIA Grade > Looks >
   the look's family).
 
 ## Check
@@ -139,6 +141,21 @@ them.
   the first correction; more than half a stop there means the clip was hard
   to read (night, no white or skin in the frame): look at that clip's still
   and name it in the reply.
+- The finished picture, when the answer has `finished_picture` (plugin 0.3.6
+  and newer): the plugin
+  read each clip's frames with every node on, the picture the viewer shows,
+  against the scopes' table (shadows about 5 to 10% above black, highlights
+  under about 90% with the top tenth for the sun, lamps, windows and glints,
+  no clipping, skin highlights about 50 to 75%). The parade, each channel's
+  top and bottom, is reported, never flagged: the plugin cannot find a
+  neutral object in the frame, and warm light that was meant, a coloured
+  thing or a look's own tint part the channels. For every clip in
+  `outside`, give `say` in your own words next to that clip's after still
+  and ask the person whether it is meant (a night scene, a bright window, a
+  backlit face sit outside on purpose). These are flags for the person,
+  never targets: never call the grade wrong for them, and never change it
+  to bring a number inside on your own. A clip in `unread` was not checked:
+  say which and why.
 - The after stills, with the look on, at the timeline's width (the plugin
   caps `width` at it). Skin reads as skin, with no green or magenta cast;
   shadows still hold detail a little above black; highlights stay under
@@ -159,9 +176,10 @@ Save the project with `nolgia_app_save`. Export the after frame with
 `nolgia_app_export` `png`, and offer an `mp4` of a short range (`frames` such
 as `0-119`) so they can see it in motion. Tell the person: the hero, the look
 and its strength, the table of corrections per clip, which clips were left
-as shot and why, the version name on each clip (`NOLGIA grade`) and that
-their own grade is in the clip's Versions menu, the eight nodes they can
-adjust, how to change the look or switch it off (the 07 LOOK node, or ask
+as shot and why, which clips' finished picture sits outside the scopes' table
+and on which rows, the version name on each clip (`NOLGIA grade`) and that
+their own grade is in the clip's Versions menu, the labelled nodes they can
+adjust, how to change the look or switch it off (the LOOK node, or ask
 for another), that NOLGIA's look files are in NOLGIA Grade in Resolve's LUT
 folder, and the path of the safety copy.
 

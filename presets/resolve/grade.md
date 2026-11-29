@@ -14,8 +14,9 @@ Do a colourist's first pass and the look in one go, with the plugin's own
 `grade` command (NOLGIA for DaVinci Resolve 0.3.0 and newer): colour
 management from the camera's log, white balance and exposure measured from
 each clip, every clip matched to a hero, and a look from NOLGIA's film look
-library at a strength. It lands as eight labelled nodes in a new color version
-of each clip (CST IN, BALANCE, EXPOSURE, CONTRAST, SAT, SKIN, LOOK, CST OUT),
+library at a strength. It lands as labelled nodes in a new color version
+of each clip (CST IN, BALANCE, EXPOSURE, CONTRAST, SAT, SKIN, LOOK, CST OUT, and
+from 0.3.6 LUMA SAT, HUE, VIGNETTE, SKY, HALATION and GRAIN before LOOK),
 so the person keeps working on it by hand and their own grade stays in the
 clip's Versions menu. The grading itself costs no NOLGIA credits.
 
@@ -61,6 +62,16 @@ clip's Versions menu. The grading itself costs no NOLGIA credits.
    clip with `trust_white`; if no, tell them it is theirs to set by eye on the
    BALANCE and EXPOSURE nodes against the hero, and offer to nudge it with
    them, a tenth of a stop at a time.
+6. If the answer's `finished_picture` names clips in `outside`, give its
+   `say` in your own words: the plugin read each clip's finished picture
+   (every node on, what the viewer shows) against the scopes' table, and
+   says where it sits outside it (shadows, highlights, clipping, skin; the
+   parade is reported, never flagged). These are flags to look at, never
+   targets: show that clip's after still and ask whether it is meant (a
+   night scene, a bright window and a backlit face sit outside on
+   purpose). Never call the grade wrong for them, and never change it to
+   bring a number inside on your own. A clip in `unread` was not checked:
+   say which and why.
 
 ## Change it
 
@@ -77,5 +88,6 @@ clip's Versions menu. The grading itself costs no NOLGIA credits.
 ## Deliver
 
 Save the project. Tell the person: the hero, the look and strength, the table
-of corrections per clip, the version name on each clip and where their own
-grade is, and that the files are in NOLGIA Grade in Resolve's LUT folder.
+of corrections per clip, which clips' finished picture sits outside the
+scopes' table and on which rows, the version name on each clip and where their
+own grade is, and that the files are in NOLGIA Grade in Resolve's LUT folder.
