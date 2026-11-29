@@ -8,8 +8,10 @@ them), placed on the LOOK node before CST OUT. Its strength is the LOOK node's
 Key Output Gain, which mixes the look with the picture under it in the working
 space, so 0.6 is "the look at 60%".
 
-Film looks run a small film model built from how film stock behaves, not from
-any maker's data or LUTs:
+Film looks run a small film model built from how film stock behaves. A look
+named after a stock takes its per-layer gamma, density range and latitude from
+the maker's published technical data sheet, read off the sheet's curves; no
+look contains a maker's LUT:
   * a negative: per-layer characteristic curves (density against log exposure,
     with a toe, a straight line of slope gamma and a shoulder), layer
     sensitivities that overlap (crosstalk), and interlayer effects;
@@ -22,6 +24,18 @@ any maker's data or LUTs:
 Negative looks stop at the negative and scan it back to scene light with a
 straight-line inversion, so CST OUT renders it; what is left is the stock's
 own curve shapes, crossovers and colour.
+The Kodak 2383 print looks (kodak-2383-print and its warm and cool timings)
+run a print model of their own instead (print_model.py): the graded picture,
+as Cineon printing density, printed on 2383 and projected through 2383's three
+dyes, wavelength by wavelength. The dyes' spectra are the stock's published
+data: Kodak's dye density chart in data sheet H-1-2383, digitised by NOLGIA
+(the observer is the CIE 1931 table). Seven global numbers of the model (the
+print curve's slope, the surround, the printer light's grey and four numbers
+of the grey scale's colour drift) were set by measuring how DaVinci Resolve's
+own 2383 film look behaves, each inside the range the published sources give;
+the model's per-channel surround and clipped output were chosen by the same
+comparison, and its Cineon input is the one Resolve's film looks take. None of
+this is per colour, and no table or value of Resolve's look is stored.
 Creative looks are operations in the working space (saturation, split tones,
 hue placement, fade).
 """
@@ -29,6 +43,7 @@ hue placement, fade).
 import math
 
 from . import colour as C
+from . import print_model as PM
 
 LOOK_GREY = 0.11  # display linear of mid grey, the same as CST OUT
 
@@ -293,10 +308,13 @@ def chain(*fs):
 # ---------------------------------------------------------------- the library
 
 class Look(object):
-    def __init__(self, slug, name, family, description, build, aliases=(), emulates=None):
+    def __init__(self, slug, name, family, description, build, aliases=(), emulates=None, file_version=None):
         self.slug, self.name, self.family, self.description, self._build = slug, name, family, description, build
         self.aliases = tuple(aliases)
         self.emulates = emulates  # the stock the look is modelled on, from its maker's published data; None if not
+        # A look rebuilt so that its cube changes gets a file name of its own (file_stem): a clip graded earlier keeps
+        # pointing at the old cube, which this plugin never rewrites, and new grades get the new one.
+        self.file_version = file_version
         self._f = None
 
     @property
@@ -329,10 +347,9 @@ def _teal_orange():
 # notes): per-layer gamma and density range read off each sheet's curves, latitude from where the curves
 # bend, colour behaviour as each sheet describes it. Negatives are modelled as scanned (each layer
 # normalised by its own gamma, so the grey scale is neutral) and keep their own contrast, toe, shoulder
-# and saturation; prints are the 5219 negative printed on the print stock, with a viewing compensation of
-# 0.9 for a Rec.709 display.
+# and saturation; the 3513DI print is the 5219 negative printed on the print stock, with a viewing compensation
+# of 0.9 for a Rec.709 display (the 2383 prints are print_model.py's, below).
 V3_500T, V3_250D, V3_200T, V3_50D = (0.455, 0.53, 0.52), (0.47, 0.55, 0.54), (0.48, 0.56, 0.53), (0.47, 0.56, 0.54)
-P2383 = dict(print_k=(4.45, 4.0, 3.95), dmin=(0.05, 0.05, 0.10), dmax=(4.12, 4.10, 4.09))
 P3513 = dict(print_k=(4.7, 3.6, 3.8), dmin=(0.082, 0.093, 0.154), dmax=(3.86, 4.05, 3.94))
 NEG_5219 = dict(neg_gamma=V3_500T, toe=-1.25, shoulder=2.7, interlayer=0.2, cross=0.03)
 VIEW = 0.9
@@ -353,21 +370,31 @@ def _mono(weights, gamma, toe, toe_k, print_k, shoulder=2.7):
                 cross=0.0, interlayer=0.0, view=VIEW)
 
 
+# The 2383 print's warm and cool timings, in printer points per layer (R, G, B) on print_model's print: the points
+# that give it, at scene 0.18 grey, the same colour shift the earlier film model's timings gave (display density
+# added to grey: warm -0.035, -0.005, +0.045; cool +0.035, 0, -0.035), solved on the print and rounded to 0.01 point.
+TIMING_2383_WARM = (-0.39, -0.09, 0.92)
+TIMING_2383_COOL = (0.37, -0.02, -0.75)
+# The 2383 print looks' cube files are version 2: version 1 (no version in the name) was the earlier film model.
+FILE_VERSION_2383 = 2
+
 LOOKS = [
-    # Print film: Kodak VISION3 5219 printed on the print stock
+    # Print film: the picture printed on Kodak 2383 (print_model.py)
     Look("kodak-2383-print", "Kodak 2383 print (NOLGIA)", "Print",
-         "The cinema print: 5219 printed on 2383 from Kodak's published curves (H-1-2383): dense rich blacks, "
-         "neutral highlights, the red layer steepest.",
-         lambda: film_lmt(_print(P2383)), aliases=("theatrical-print",),
-         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383, H-61B)"),
+         "The cinema print: the picture printed on 2383 as a film recorder writes it (Cineon printing density) and "
+         "projected through the print's own three dyes, from Kodak's published dye chart (H-1-2383): dense blacks, "
+         "cool shadows, warm highlights, dense greens and yellows.",
+         lambda: PM.print_look(), aliases=("theatrical-print",),
+         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383, H-61B)", file_version=FILE_VERSION_2383),
     Look("kodak-2383-print-warm", "Kodak 2383 print, warm timing (NOLGIA)", "Print",
          "The 2383 print timed warm, as a lab would for a golden interior or late sun.",
-         lambda: film_lmt(_print(P2383, (-0.035, -0.005, 0.045))), aliases=("warm-print",),
-         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383)"),
+         lambda: PM.print_look(TIMING_2383_WARM), aliases=("warm-print",),
+         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383)", file_version=FILE_VERSION_2383),
     Look("kodak-2383-print-cool", "Kodak 2383 print, cool timing (NOLGIA)", "Print",
          "The 2383 print timed cool for night and blue hour.",
-         lambda: film_lmt(_print(P2383, (0.035, 0.0, -0.035))), aliases=("cool-print",),
-         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383)"),
+         lambda: PM.print_look(TIMING_2383_COOL), aliases=("cool-print",),
+         emulates="Kodak VISION Color Print Film 2383 (Kodak H-1-2383)", file_version=FILE_VERSION_2383),
+    # Print film: Kodak VISION3 5219 printed on the print stock
     Look("fujifilm-3513di-print", "Fujifilm Eterna-CP 3513DI print (NOLGIA)", "Print",
          "5219 printed on Fujifilm's DI print stock, from Fujifilm's published curves (KB-0707E): the red layer "
          "steepest, green softest, a slightly lower black.",
@@ -534,6 +561,8 @@ def file_stem(look):
     """The look's name as a file name a DCTL can point at: DaVinci Resolve 21.1.1 stops with an error on a
     DEFINE_LUT path that has a comma or a bracket in it."""
     stem = look.name.replace("(NOLGIA)", "NOLGIA")
+    if look.file_version:
+        stem += " v%d" % look.file_version
     return " ".join("".join(c for c in stem if c not in "(),;\"'").split())
 
 

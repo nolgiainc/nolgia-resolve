@@ -316,15 +316,18 @@ class LooksTest(unittest.TestCase):
         self.assertTrue(set(look.family for look in looks.LOOKS) <= set(looks.FAMILIES))
 
     def test_every_look_is_sane(self):
-        tinted = {"kodak-2383-print-warm", "kodak-2383-print-cool", "cross-process", "teal-orange", "day-for-night",
-                  "golden-hour", "faded-film", "kodak-portra-400", "classic-print"}
+        # The 2383 print's grey leans cool by its named drift (tests/test_print_model.py checks it against the study).
+        tinted = {"kodak-2383-print", "kodak-2383-print-warm", "kodak-2383-print-cool", "cross-process", "teal-orange",
+                  "day-for-night", "golden-hour", "faded-film", "kodak-portra-400", "classic-print"}
         for look in looks.LOOKS:
             f = look.function
             grey = C.dwg_to_display(f([C.di_encode(0.18)] * 3))
             if look.slug not in tinted:
                 self.assertLess(max(grey) - min(grey), 0.02, look.slug)
             if look.slug != "day-for-night":
-                self.assertAlmostEqual(grey[1], 0.399, delta=0.04, msg=look.slug)
+                # The 2383 prints put scene 0.18 at the print model's grey (0.457), the others at CST OUT's (0.399).
+                want = 0.457 if look.slug.startswith("kodak-2383-print") else 0.399
+                self.assertAlmostEqual(grey[1], want, delta=0.04, msg=look.slug)
             lo = C.dwg_to_display(f([C.di_encode(0.18 / 64)] * 3))
             hi = C.dwg_to_display(f([C.di_encode(0.18 * 64)] * 3))
             self.assertLess(max(lo), 0.2, look.slug)
@@ -349,7 +352,7 @@ class LibraryTest(unittest.TestCase):
         self.assertGreater(library.install_base(self.root), 0)
         self.assertEqual(library.install_base(self.root), 0)  # unchanged files are not rewritten
         warm = looks.find("warm-print")
-        stem = "Kodak 2383 print warm timing NOLGIA"  # no comma or bracket: a DEFINE_LUT path cannot have them
+        stem = "Kodak 2383 print warm timing NOLGIA v2"  # no comma or bracket: a DEFINE_LUT path cannot have them
         path = library.install_look(self.root, warm, 0.6)
         self.assertEqual(path, "NOLGIA Grade/Looks/Print/%s 60%%.dctl" % stem)
         folder = os.path.join(self.root, "NOLGIA Grade", "Looks", "Print")
@@ -1006,9 +1009,9 @@ class GraderTest(unittest.TestCase):
             self.assertEqual([n["label"] for n in item.nodes], list(engine.LABELS))
             self.assertTrue(all(n["on"] for n in item.nodes))
             look = node(item, "LOOK")["params"][drx.LUT_PATH]
-            self.assertEqual(look, "NOLGIA Grade\\Looks\\Print\\Kodak 2383 print warm timing NOLGIA 60%.dctl")
+            self.assertEqual(look, "NOLGIA Grade\\Looks\\Print\\Kodak 2383 print warm timing NOLGIA v2 60%.dctl")
         self.assertTrue(os.path.isfile(os.path.join(self.root, "NOLGIA Grade", "Looks", "Print",
-                                                    "Kodak 2383 print warm timing NOLGIA.cube")))
+                                                    "Kodak 2383 print warm timing NOLGIA v2.cube")))
         self.assertEqual(result["cost"], "free: it ran in DaVinci Resolve")
 
     # A fourth clip whose "white" is 1.1 stops off (red against blue) and 1.2 stops under: a camera set badly wrong, or
@@ -1258,7 +1261,7 @@ class GraderTest(unittest.TestCase):
             # SKIN keeps its place, between the hue bands and the vignette.
             self.assertEqual(node(item, "SKIN")["params"][drx.LUT_PATH], "NOLGIA Grade\\Corrections\\Skin.dctl")
             self.assertTrue(node(item, "CST IN")["params"][drx.LUT_PATH].endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
-            self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Kodak 2383 print warm timing NOLGIA.cube"))
+            self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Kodak 2383 print warm timing NOLGIA v2.cube"))
         # The trim sits on EXPOSURE on top of what the correction set, for the hero too.
         for item, clip in zip(self.items, result["clips"]):
             stops = node(item, "EXPOSURE")["params"].get(drx.OFFSET[1], 0.0) * drx.OFFSET_CODE / C.DI_STOP

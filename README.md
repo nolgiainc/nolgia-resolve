@@ -163,7 +163,12 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 LUTs on your computer. A look named after a film stock is NOLGIA's emulation of
 it, modelled on the maker's published technical data (characteristic curves,
 density range and the colour behaviour each sheet describes) and named in the
-industry's style with "(NOLGIA)". Print: Kodak 2383 print (and warm and cool
+industry's style with "(NOLGIA)". The Kodak 2383 print looks are a print model
+of their own: the picture printed on 2383 and projected through the print's
+three dyes, whose spectra are Kodak's published dye chart for 2383 (digitised
+by NOLGIA); seven of its global numbers were set by measuring how DaVinci
+Resolve's own 2383 film look behaves (none of them per colour, and nothing of
+that look is stored or shipped). Print: Kodak 2383 print (and warm and cool
 timings), Fujifilm Eterna-CP 3513DI print, Classic Print. Negative: Kodak
 Vision3 50D 5203, 250D 5207, 200T 5213 and 500T 5219, Fujifilm Eterna 250D 8563
 and Eterna Vivid 160, Kodak Portra 400, Kodak Ektar 100, Fujifilm Superia X-TRA
