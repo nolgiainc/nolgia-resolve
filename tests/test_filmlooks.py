@@ -161,6 +161,23 @@ class ReaderTest(unittest.TestCase):
             filmlooks.FilmSet(listing)
         self.assertIn("points a side", str(caught.exception))
 
+    def test_a_file_name_windows_cannot_hold_is_refused(self):
+        # The list is NOLGIA's own, read over HTTPS; a name is still never taken on trust into a LUT folder.
+        for name in ("NUL.cube", "con.cube", "COM1.v2.cube", "Lpt9 .cube", "aux.NORTHPAW.cube", "NORTHPAW Ember .cube",
+                     "N" + "o" * 120 + ".cube", "..NORTHPAW.cube", "NORTHPAW/Ember.cube", "NORTHPAW\\Ember.cube"):
+            listing = S.StandInSet().listing()
+            listing["files"] = [dict(entry) for entry in listing["files"]]
+            listing["files"][0]["file"] = name
+            with self.assertRaises(filmlooks.FilmLookError, msg=name) as caught:
+                filmlooks.FilmSet(listing)
+            self.assertIn("could not be read", str(caught.exception), name)
+        # Names of the real kind stand: a dot inside ("Rec.709"), a device's letters inside a longer word.
+        for name in ("NOLGIA Sony S-Log3 to Rec.709.cube", "NOLGIA Grade NORTHPAW Console.cube", "NORTHPAW Com10.cube"):
+            listing = S.StandInSet().listing()
+            listing["files"] = [dict(entry) for entry in listing["files"]]
+            listing["files"][0]["file"] = name
+            self.assertEqual(filmlooks.FilmSet(listing).files[0]["file"], name)
+
     def test_not_a_packed_file_is_refused(self):
         blob = b"LUT_3D_SIZE 2\n" + b"0 0 0\n" * 8
         entry = dict(self.entry, nlut_bytes=len(blob), nlut_sha256=hashlib.sha256(blob).hexdigest())

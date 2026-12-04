@@ -87,6 +87,9 @@ SIGNED_OUT_AGAIN = ("NOLGIA did not take this sign in for its film looks: click 
                     "then try again. Nothing was changed.")
 
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+-]*\.cube$")
+# The names Windows keeps for its devices, whatever follows the first dot: "NUL.cube" is the NUL device there.
+_DEVICE_NAME = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$", re.IGNORECASE)
+MAX_FILE_NAME = 120
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _STOCK_CODE = re.compile(r"^[0-9]{4}$")
 
@@ -200,6 +203,16 @@ def _text(value, what):
     return value
 
 
+def _safe_file_name(name):
+    """Whether a file name of the list can be written in a LUT folder as it stands, on Windows and on macOS."""
+    if not _SAFE_FILE.match(name) or ".." in name or len(name) > MAX_FILE_NAME:
+        return False
+    stem = name[:-len(".cube")]
+    if stem != stem.rstrip(" ."):
+        return False  # Windows drops a name's last spaces and dots: another file than the list's
+    return not _DEVICE_NAME.match(stem.split(".", 1)[0].rstrip(" "))
+
+
 def _whole_number(value, what, lo, hi):
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
         raise ValueError("%s is not a number from %d to %d" % (what, lo, hi))
@@ -274,7 +287,7 @@ class FilmSet(object):
         self.files, self.by_sha = [], {}
         for f in data["files"]:
             name = _text(f["file"], "a file")
-            if not _SAFE_FILE.match(name) or ".." in name:
+            if not _safe_file_name(name):
                 raise ValueError("a file is named %r" % name)
             if f["kind"] not in ("conversion", "stock", "grade"):
                 raise ValueError("%s is of an unknown kind %r" % (name, f["kind"]))
