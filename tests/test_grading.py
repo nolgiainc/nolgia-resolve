@@ -675,7 +675,10 @@ class ArgsTest(unittest.TestCase):
         self.assertTrue(callable(getattr(Ops, "do_grade_lut", None)))
 
     def test_refusals(self):
-        for bad in ({"action": "paint"}, {"look": "Kodak 2383"}, {"strength": 300}, {"clips": [0]}, {"match": "3"},
+        # A look word NOLGIA's own library does not know may be one of NOLGIA's shared film looks, which only the list
+        # read when the grade runs can tell: {"look": "Kodak 2383"} is refused there now, before anything changes
+        # (test_filmlooks.GradeTest.test_an_unknown_look_is_refused_before_anything_changes).
+        for bad in ({"action": "paint"}, {"strength": 300}, {"clips": [0]}, {"match": "3"},
                     {"camera": "red"}, {"action": "look"}, {"contrast": 5}, {"trust_white": "all"},
                     {"trust_white": [0]}):
             with self.assertRaises(CommandError, msg=bad):
@@ -1346,8 +1349,9 @@ class GradeWindowTest(unittest.TestCase):
         tree = window.items["Looks"]
         self.assertEqual(tree.rows[0].Text[1], NO_LOOK)
         from nolgia_resolve.grading import userluts
-        self.assertEqual(len(tree.rows), 1 + len(looks.LOOKS) + len(userluts.OFFICIAL))
-        tree.__dict__["current"] = 2  # Kodak 2383 print, warm timing
+        # Signed out, the NOLGIA film looks group above the library is one row that says to sign in.
+        self.assertEqual(len(tree.rows), 2 + len(looks.LOOKS) + len(userluts.OFFICIAL))
+        tree.__dict__["current"] = 3  # Kodak 2383 print, warm timing
         window.items["Strength"].Value = 60
         window.items["Hero"].Value = 3
         args = engine.validate_args(window.args("apply"))
