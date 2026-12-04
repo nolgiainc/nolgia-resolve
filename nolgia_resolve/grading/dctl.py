@@ -518,7 +518,10 @@ def lut_at_strength(lut_path, space, strength, name, first=None, mix="working", 
         body = to + back
     if shared:
         # The strength is already in c (display) or there is none (whole): CST OUT then shows exactly that picture.
-        ret = "    return o;\n"
+        # Returned through make_float3: DaVinci Resolve 21.1.1 refuses this transform with a bare `return o;`
+        # ("Error Processing DaVinci CTL"), leaves the picture as it was, and SetLUT still answers True
+        # (seen in Resolve 2026-12-04, NOL-2047).
+        ret = "    return make_float3(o.x, o.y, o.z);\n"
     else:
         ret = "    return make_float3(r + (o.x - r) * strength, g + (o.y - g) * strength, b + (o.z - b) * strength);\n"
     parts.append("""

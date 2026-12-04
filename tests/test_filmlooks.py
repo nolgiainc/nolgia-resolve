@@ -36,7 +36,7 @@ from nolgia_resolve import ops as ops_module
 from nolgia_resolve.core.api import ApiClient
 from nolgia_resolve.core.commands import ActivityLog, CommandError
 from nolgia_resolve.grading import colour as C
-from nolgia_resolve.grading import drx, engine, filmlooks, library, looks, userluts
+from nolgia_resolve.grading import dctl, drx, engine, filmlooks, library, looks, userluts
 
 CERTS = None
 _CERT_DIR = None
@@ -130,6 +130,40 @@ class ReaderTest(unittest.TestCase):
         blob = b"LUT_3D_SIZE 2\n" + b"0 0 0\n" * 8
         entry = dict(self.entry, nlut_bytes=len(blob), nlut_sha256=hashlib.sha256(blob).hexdigest())
         self.assertRefused(entry, blob, ["packed"])
+
+
+# ------------------------------------------------------------------ the text Resolve takes
+
+class ResolveTakesTheDctlTest(unittest.TestCase):
+    """DaVinci Resolve 21.1.1 refuses a film look's DCTL whose transform ends in a bare `return o;`: the picture stays
+    as it was, the log says "Error Processing DaVinci CTL" and SetLUT still answers True, so nothing in the plugin can
+    see it (found in a run in Resolve, 2026-12-04, NOL-2047). The same text returned through make_float3 is taken.
+    Every way a shared film look is laid is pinned here."""
+
+    CASES = (
+        ("a stock on Rec.709 at a strength", dict(space="rec709", strength=0.6, mix="display")),
+        ("a stock on Rec.709 whole", dict(space="rec709", strength=1.0, whole=True)),
+        ("a stock from a camera's log, whole", dict(space="slog3", strength=1.0, whole=True)),
+        ("a grade on Rec.709 at a strength", dict(space="rec709", strength=0.5, mix="display")),
+        ("a grade after a camera's conversion", dict(space="slog3", strength=0.5, mix="display",
+                                                      first="C:/NORTHPAW LUT/NOLGIA Sony S-Log3 to Rec.709.cube")),
+    )
+
+    def test_a_film_look_s_transform_returns_through_make_float3(self):
+        for what, how in self.CASES:
+            how = dict(how)
+            text = dctl.lut_at_strength("C:/NORTHPAW LUT/NOLGIA NORTHPAW Dawn 200D.cube", how.pop("space"),
+                                        how.pop("strength"), "NORTHPAW Dawn 200D", **how)
+            returns = [line.strip() for line in text.splitlines() if line.strip().startswith("return ")]
+            self.assertEqual(returns[-1], "return make_float3(o.x, o.y, o.z);", what)
+            self.assertNotIn("return o;", text, what)
+            self.assertTrue(text.rstrip().endswith("}"), what)
+            self.assertEqual(text.count("{"), text.count("}"), what)
+
+    def test_a_person_s_own_lut_keeps_its_own_return(self):
+        text = dctl.lut_at_strength("C:/NORTHPAW LUT/own.cube", "rec709", 0.6, "own")
+        self.assertIn("return make_float3(r + (o.x - r) * strength, g + (o.y - g) * strength, "
+                      "b + (o.z - b) * strength);", text)
 
 
 # ------------------------------------------------------------------ the camera in one place
