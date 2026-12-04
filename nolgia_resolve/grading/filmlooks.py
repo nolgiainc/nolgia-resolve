@@ -232,8 +232,23 @@ def _stock_words(name):
     return words
 
 
+# A maker's long or short name at the start of a stock's name, longest first.
+_STOCK_MAKERS = (("eastman", "kodak"), ("kodak",), ("fujifilm",), ("fujicolor",), ("fuji",))
+
+
+def _without_maker(words):
+    for maker in _STOCK_MAKERS:
+        if tuple(words[:len(maker)]) == maker:
+            return words[len(maker):]
+    return words
+
+
 def _same_stock(a, b):
-    return bool(_stock_words(a)) and _stock_words(a) == _stock_words(b)
+    """The same film stock under two names, the maker's long or short name set aside ("Fuji Velvia 50" and
+    "Fujifilm Velvia 50", "Kodachrome 64" and "Kodak Kodachrome 64"), as the website's Timeline editor compares them
+    (NOL-2164); never two stocks of one maker ("Kodak Portra 400" is not "Kodak Portra 800")."""
+    first, second = _without_maker(_stock_words(a)), _without_maker(_stock_words(b))
+    return bool(first) and first == second
 
 
 def _names_stock(word, name):
