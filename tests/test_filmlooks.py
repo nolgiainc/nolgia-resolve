@@ -963,6 +963,35 @@ class OneNameOnePictureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(S.shutil.which("openssl"), NEEDS_TLS)
+class SameStockTest(unittest.TestCase):
+    """One stock, one picture, under either form of its maker's name (NOL-2164): the website's Timeline editor
+    sets a maker's long or short name aside, and the plugin must call the same two looks one stock."""
+
+    def test_a_maker_s_long_and_short_name_are_one_stock(self):
+        same = filmlooks._same_stock
+        self.assertTrue(same("Fuji Velvia 50", "Fujifilm Velvia 50"))
+        self.assertTrue(same("Fuji Provia 100F", "Fujifilm Provia 100F (NOLGIA)"))
+        self.assertTrue(same("Kodachrome 64", "Kodak Kodachrome 64"))
+        self.assertTrue(same("Eastman Kodak Vision3 250D 5207", "kodak-vision3-250d"))
+        self.assertTrue(same("Fujicolor Pro 400H", "Fujifilm Pro 400H"))
+
+    def test_two_stocks_of_one_maker_stay_two(self):
+        same = filmlooks._same_stock
+        self.assertFalse(same("Kodak Portra 400", "Kodak Portra 800"))
+        self.assertFalse(same("Fuji Eterna Vivid", "Fujifilm Eterna Vivid 500"))
+        self.assertFalse(same("Fuji Eterna 3510", "Fujifilm Eterna 500"))
+        self.assertFalse(same("Kodak", "Fujifilm"))  # a maker alone names no stock
+        self.assertFalse(same("", ""))
+
+    def test_a_word_still_names_a_stock_as_before(self):
+        # The Agent's word for a look is another rule (_names_stock) and is not widened by this one.
+        names = filmlooks._names_stock
+        self.assertTrue(names("Vision3 250D", "Kodak Vision3 250D"))
+        self.assertTrue(names("kodak-vision3-250d", "Kodak Vision3 250D 5207 (NOLGIA)"))
+        self.assertFalse(names("Print", "Classic Print"))
+        self.assertFalse(names("Vivid 500", "Fujifilm Eterna Vivid 500"))
+
+
 class PauseTest(unittest.TestCase):
     """Point 3: the words before each network call on Resolve's main thread, the list off it where the plugin already
     can, and an end to every wait."""
