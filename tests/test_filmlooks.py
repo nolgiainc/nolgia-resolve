@@ -126,6 +126,41 @@ class ReaderTest(unittest.TestCase):
                      nlut_sha256=hashlib.sha256(blob).hexdigest())
         self.assertRefused(entry, blob, ["9", "5"])
 
+    def test_each_file_has_its_own_points_a_side(self):
+        # The list from set 2 on (NOL-2160): tables of two sizes, and no list-wide "points".
+        stand = S.StandInSet(points=5, stock_points=3, list_points=False)
+        listing = stand.listing()
+        self.assertNotIn("points", listing)
+        film_set = filmlooks.FilmSet(listing)
+        sizes = set()
+        for entry in film_set.files:
+            want = 3 if entry["kind"] == "stock" else 5
+            self.assertEqual(entry["points"], want, entry["file"])
+            text = filmlooks.open_file(entry, stand.blobs[entry["nlut_sha256"]])
+            self.assertEqual(hashlib.sha256(text).hexdigest(), entry["cube_sha256"], entry["file"])
+            self.assertIn(("LUT_3D_SIZE %d\n" % want).encode("ascii"), text, entry["file"])
+            sizes.add(entry["points"])
+        self.assertEqual(sizes, {3, 5})
+
+    def test_a_list_with_one_points_for_all_still_reads(self):
+        # Set 1's list: a list-wide "points" beside each file's own. The files' own are the ones read.
+        listing = S.StandInSet().listing()
+        self.assertEqual(listing["points"], 5)
+        film_set = filmlooks.FilmSet(listing)
+        self.assertEqual(set(entry["points"] for entry in film_set.files), {5})
+
+    def test_a_file_that_does_not_say_its_points_is_refused(self):
+        listing = S.StandInSet(list_points=False).listing()
+        listing["files"] = [dict(entry) for entry in listing["files"]]
+        del listing["files"][0]["points"]
+        with self.assertRaises(filmlooks.FilmLookError) as caught:
+            filmlooks.FilmSet(listing)
+        self.assertIn("could not be read", str(caught.exception))
+        listing["files"][0]["points"] = 1
+        with self.assertRaises(filmlooks.FilmLookError) as caught:
+            filmlooks.FilmSet(listing)
+        self.assertIn("points a side", str(caught.exception))
+
     def test_not_a_packed_file_is_refused(self):
         blob = b"LUT_3D_SIZE 2\n" + b"0 0 0\n" * 8
         entry = dict(self.entry, nlut_bytes=len(blob), nlut_sha256=hashlib.sha256(blob).hexdigest())

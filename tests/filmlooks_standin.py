@@ -130,13 +130,18 @@ def gains_for(index):
 class StandInSet(object):
     """The made-up set: the packed files (by nlut_sha256), their tables, and the list."""
 
-    def __init__(self, points=5, version=7, looks=None, which=LIST_NOW):
+    def __init__(self, points=5, version=7, looks=None, which=LIST_NOW, stock_points=None, list_points=True):
+        """stock_points: another size for the stocks' tables (a set of two sizes); list_points False: the list has
+        no list-wide "points", as from set 2 on."""
         assert which in (LIST_BEFORE, LIST_NOW)
         self.points, self.version, self.which = points, version, which
+        self.list_points = list_points
+        base_points = points
         self.looks = looks or LOOKS
         self.blobs, self.tables, self.entries = {}, {}, []
         names = file_names(self.looks)
         for index, ((kind, camera, look), name) in enumerate(sorted(names.items(), key=lambda kv: kv[1])):
+            points = stock_points if (stock_points and kind == "stock") else base_points
             if kind == "conversion":
                 values = identity(points) if camera == "vlog" else tinted(points, *gains_for(index))
             else:
@@ -186,10 +191,13 @@ class StandInSet(object):
         return out
 
     def listing(self):
-        return {"set_version": self.version, "pack_format": 1, "points": self.points, "strength_min": 10,
-                "strength_max": 100, "cameras": CAMERAS,
-                "looks": [dict((k, v) for k, v in look.items() if k != "files_as") for look in self.looks],
-                "files": self.entries, "plans": self.plans()}
+        out = {"set_version": self.version, "pack_format": 1, "points": self.points, "strength_min": 10,
+               "strength_max": 100, "cameras": CAMERAS,
+               "looks": [dict((k, v) for k, v in look.items() if k != "files_as") for look in self.looks],
+               "files": self.entries, "plans": self.plans()}
+        if not self.list_points:
+            del out["points"]
+        return out
 
 
 # ------------------------------------------------------------------ a certificate for 127.0.0.1, made per run

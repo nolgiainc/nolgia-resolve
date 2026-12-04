@@ -258,7 +258,8 @@ class FilmSet(object):
         if data["pack_format"] != PACK_VERSION:
             raise FilmLookError("NOLGIA's film looks are packed in a newer format (%s) than this plugin reads: update "
                                 "NOLGIA for DaVinci Resolve." % data["pack_format"])
-        self.points = _whole_number(data["points"], "points", 2, 255)
+        # The points a side are each file's own: from set 2 on the list holds tables of two sizes and has no
+        # list-wide "points" (NOL-2160). An older list's list-wide value is not read.
         self.strength_min = _whole_number(data.get("strength_min", 10), "strength_min", 0, 100)
         self.strength_max = _whole_number(data.get("strength_max", 100), "strength_max", self.strength_min, 100)
         self.cameras = [{"id": _text(c["id"], "a camera"), "name": _text(c["name"], "a camera"),
@@ -279,10 +280,9 @@ class FilmSet(object):
                 raise ValueError("%s is of an unknown kind %r" % (name, f["kind"]))
             if not _SHA256.match(str(f["nlut_sha256"])) or not _SHA256.match(str(f["cube_sha256"])):
                 raise ValueError("%s has no SHA-256" % name)
-            if f["points"] != self.points:
-                raise ValueError("%s has %s points a side, the set %d" % (name, f["points"], self.points))
+            points = _whole_number(f["points"], name + "'s points a side", 2, 255)
             entry = {"file": name, "kind": f["kind"], "input": _text(f["input"], name), "camera": _text(f["camera"], name),
-                     "look": f.get("look"), "points": self.points, "cube_sha256": f["cube_sha256"],
+                     "look": f.get("look"), "points": points, "cube_sha256": f["cube_sha256"],
                      "nlut_sha256": f["nlut_sha256"],
                      "nlut_bytes": _whole_number(f["nlut_bytes"], name + "'s size", 1, MAX_FILE_BYTES)}
             self.files.append(entry)
