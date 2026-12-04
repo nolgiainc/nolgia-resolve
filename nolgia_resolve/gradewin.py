@@ -8,6 +8,7 @@ Resolve's main thread, from the person's own click. A click that waited while
 Resolve was busy does nothing, as everywhere in the NOLGIA window.
 """
 
+import threading
 import time
 import uuid
 
@@ -20,6 +21,9 @@ FILM_SIGN_IN = "Sign in to use them"
 FILM_SIGN_IN_TEXT = ("NOLGIA's film looks come with a NOLGIA sign in: click Sign in in the NOLGIA window, then open "
                      "Grade again to see them here.")
 FILM_UNLISTED = "Not listed right now"
+FILM_GETTING = filmlooks.GETTING
+FILM_GETTING_TEXT = ("NOLGIA's list of film looks is on its way (at most %g s). The rest of this window can be used "
+                     "meanwhile." % filmlooks.NET_TIMEOUT)
 NO_FOCUS = {"NoFocus": True}
 CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
@@ -34,6 +38,12 @@ class GradeWindow(object):
         self.ui = panel.ui
         self.disp = panel.disp
         self.win = None
+        # NOLGIA film looks: "signed-out", "loading", "listed" (film_set) or "failed" (film_note).
+        self.film_state = "signed-out"
+        self.film_set = None
+        self.film_note = None
+        self.film_thread = None
+        self.own_rows = {}
 
     def show(self):
         if self.win is None:
@@ -43,6 +53,7 @@ class GradeWindow(object):
             self.win.Raise()
         except Exception:
             pass
+        self._load_film()
 
     def hide(self):
         if self.win is not None:
@@ -116,6 +127,7 @@ class GradeWindow(object):
         on = self.win.On
         click = self.panel._click
         on.Strength.ValueChanged = self.panel._guard(self._on_strength)
+        on.Camera.CurrentIndexChanged = self.panel._guard(lambda ev: self._hide_own())
         on.Apply.Clicked = click("Apply", lambda ev: self._run("apply"))
         on.LookOnly.Clicked = click("LookOnly", lambda ev: self._run("look"))
         on.InstallAll.Clicked = click("InstallAll", lambda ev: self._install_all())
@@ -131,7 +143,7 @@ class GradeWindow(object):
 
     def _fill_tree(self):
         """NOLGIA's shared film looks, NOLGIA's own looks, then Resolve's own LUTs and the person's, then the makers'
-        free LUTs."""
+        free LUTs. No network call: the film looks are what _load_film read."""
         tree = self.items["Looks"]
         tree.Clear()
         row = tree.NewItem()
@@ -140,10 +152,9 @@ class GradeWindow(object):
         row.Text[2] = "Colour management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
-        shadowed = self._add_film_rows()
+        self._add_film_rows()
+        self.own_rows = {}
         for look in looks.LOOKS:
-            if look.slug in shadowed:
-                continue  # one name is one picture: the shared look of that name is listed above
             row = tree.NewItem()
             row.Text[0] = look.family
             row.Text[1] = look.name
@@ -151,7 +162,22 @@ class GradeWindow(object):
             row.ToolTip[2] = look.description
             tree.AddTopLevelItem(row)
             self.rows.append(("look", look.slug))
+            self.own_rows[look.slug] = row
+        self._hide_own()
         self._add_lut_rows()
+
+    def camera(self):
+        return CAMERAS[max(0, int(self.items["Camera"].CurrentIndex))][0]
+
+    def _hide_own(self):
+        """One name, one picture (NOL-2139 point 5): NOLGIA's own look of the same stock as a shared one is left out
+        for a new pick only where the shared one takes a strength on the camera picked in the Camera menu (with Auto,
+        nothing is left out: the camera is each clip's, read when the grade runs). Everywhere else both are offered.
+        A grade already made keeps what it holds: this only changes the list."""
+        hidden = (filmlooks.hidden_own(self.film_set, looks.LOOKS, self.camera())
+                  if self.film_state == "listed" and self.film_set is not None else set())
+        for slug, row in self.own_rows.items():
+            row.Hidden = slug in hidden
 
     def _film_api(self):
         controller = getattr(self.panel, "controller", None)
@@ -161,10 +187,58 @@ class GradeWindow(object):
         except Exception:
             return None
 
+    def _load_film(self):
+        """NOLGIA's list of film looks, read when the window opens (and again on the next open after it failed, or
+        after a sign in). The list is read on a thread of its own, like the NOLGIA window's other network work, and
+        handed to Resolve's main thread through the controller's events, which the NOLGIA window's timer drains; the
+        group shows FILM_GETTING meanwhile, and the rest of the window can be used. With no controller (the tests'
+        window) it is read in place."""
+        api = self._film_api()
+        if api is None:
+            if self.film_state != "signed-out":
+                self.film_state, self.film_set, self.film_note = "signed-out", None, None
+                self._fill_tree()
+            return
+        if self.film_state in ("listed", "loading"):
+            return
+        self.film_state, self.film_note = "loading", None
+        self._fill_tree()
+        log = self.panel.log
+
+        def read():
+            try:
+                return filmlooks.Fetcher(api, None, log).read_list()
+            except filmlooks.FilmLookError as err:
+                return err
+
+        events = getattr(getattr(self.panel, "controller", None), "events", None)
+        if events is None:
+            self._film_done(read())
+            return
+
+        def work():
+            result = read()
+            events.put(lambda: self._film_done(result))
+
+        self.film_thread = threading.Thread(target=work, name="nolgia-film-looks", daemon=True)
+        self.film_thread.start()
+
+    def _film_done(self, result):
+        """On Resolve's main thread: the list came (or why not); the tree is filled again with it."""
+        picked = self.win is not None and self.items["Looks"].CurrentItem() is not None
+        if isinstance(result, filmlooks.FilmLookError):
+            self.film_state, self.film_set, self.film_note = "failed", None, str(result)
+        else:
+            self.film_state, self.film_set, self.film_note = "listed", result, None
+        if self.win is None:
+            return
+        self._fill_tree()
+        if picked:
+            self._status("NOLGIA film looks are in the list now: pick the look again.")
+
     def _add_film_rows(self):
-        """The group "NOLGIA film looks": the looks as NOLGIA's list names them, read when the window is filled.
-        Signed out, or when the list cannot be read, one row in the group says why and what to do. Returns the slugs
-        of NOLGIA's own looks that carry a shared look's name (left out below)."""
+        """The group "NOLGIA film looks": the looks as NOLGIA's list names them. While the list comes, one row says so
+        (FILM_GETTING); signed out, or when the list could not be read, one row says why and what to do."""
         tree = self.items["Looks"]
 
         def add(name, what, kind, value):
@@ -176,19 +250,16 @@ class GradeWindow(object):
             tree.AddTopLevelItem(row)
             self.rows.append((kind, value))
 
-        api = self._film_api()
-        if api is None:
-            add(FILM_SIGN_IN, FILM_SIGN_IN_TEXT, "film-info", FILM_SIGN_IN_TEXT)
-            return set()
-        try:
-            film_set = filmlooks.Fetcher(api, None, self.panel.log).read_list()
-        except filmlooks.FilmLookError as err:
-            text = "%s Close Grade and open it again to try again." % err
+        if self.film_state == "listed" and self.film_set is not None:
+            for look in self.film_set.looks():
+                add(look["name"], self.film_set.row_text(look), "film", {"id": look["id"], "name": look["name"]})
+        elif self.film_state == "loading":
+            add(FILM_GETTING, FILM_GETTING_TEXT, "film-info", "%s %s" % (FILM_GETTING, FILM_GETTING_TEXT))
+        elif self.film_state == "failed":
+            text = "%s Close Grade and open it again to try again." % self.film_note
             add(FILM_UNLISTED, text, "film-info", text)
-            return set()
-        for look in film_set.looks():
-            add(look["name"], film_set.row_text(look), "film", {"id": look["id"], "name": look["name"]})
-        return filmlooks.shadowed(film_set, looks.LOOKS)
+        else:
+            add(FILM_SIGN_IN, FILM_SIGN_IN_TEXT, "film-info", FILM_SIGN_IN_TEXT)
 
     def _add_lut_rows(self, entries=None):
         """Resolve's own LUTs and the person's, under their own names, then the makers' free LUTs to download."""
@@ -229,7 +300,7 @@ class GradeWindow(object):
             if family == filmlooks.GROUP:
                 if kind == "film" and value["name"] == name:
                     return kind, value
-                if kind == "film-info" and name in (FILM_SIGN_IN, FILM_UNLISTED):
+                if kind == "film-info" and name in (FILM_SIGN_IN, FILM_UNLISTED, FILM_GETTING):
                     return kind, value
                 continue
             if kind == "look" and looks.BY_SLUG[value].name == name:
@@ -275,7 +346,7 @@ class GradeWindow(object):
         if isinstance(look, dict) and "film_info" in look:
             raise CommandError(look["film_info"])
         if isinstance(look, dict) and "film" in look:
-            out["look"] = look["film"]  # the list's word: the grade reads the list again and lays the camera's file
+            out["film_look"] = look["film"]  # that shared look only, by the list's id, as this window's list has it
         elif isinstance(look, dict):
             out["lut"] = look["lut"]
         elif look:
@@ -314,6 +385,15 @@ class GradeWindow(object):
     def _status(self, text):
         self.items["GradeStatus"].Text = text
 
+    def _say(self, line):
+        """A grade is about to wait on the network on Resolve's main thread (a film look file's link and download):
+        the line in the status, laid out before the call."""
+        self._status(line)
+        try:
+            self.win.RecalcLayout()
+        except Exception:
+            pass
+
     def _run(self, action):
         ops = self.panel.controller.ops
         activity = self.panel.controller.activity
@@ -332,7 +412,7 @@ class GradeWindow(object):
             pass
         started = time.time()
         try:
-            result = engine.Grader(ops, self.panel.log).run(args)
+            result = engine.Grader(ops, self.panel.log, film_set=self.film_set, say=self._say).run(args)
         except CommandError as err:
             activity.update(record, "failed", str(err)[:200])
             self._status(str(err))
@@ -372,7 +452,11 @@ def film_words(result):
     if whole and len(whole) == len(clips):
         what = "%s, whole" % film["name"]
     elif whole:
-        what = "%s, whole on log clips and %d%% on Rec.709" % (film["name"], pct)
+        # Where NOLGIA's list gives it no strength (a stock on a log clip; with the list before 2026-12-04 on a
+        # Rec.709 clip too) it is whole, and at the strength set on the other clips.
+        ns = [c.get("clip") for c in whole]
+        what = "%s, whole on clip%s %s and %d%% on the others" % (
+            film["name"], "" if len(ns) == 1 else "s", ", ".join(str(n) for n in ns), pct)
     else:
         what = "%s at %d%%" % (film["name"], pct)
     got = film.get("downloaded_bytes") or 0

@@ -124,15 +124,43 @@ def camera_of_cst_in(lut_path):
     return None
 
 
+def look_on_node(lut_path):
+    """Which look a LOOK node holds, from its LUT path as Resolve gives it: one of NOLGIA's shared film looks
+    ({library: "NOLGIA film looks", name, camera, strength}), one of NOLGIA's own ({library: "NOLGIA's own looks", slug,
+    name, strength}), or None (another LUT, or none). strength is the percent the file name says, or "whole"."""
+    path = (lut_path or "").replace("\\", "/").strip()
+    parts = path.split("/")
+    if len(parts) < 3 or SUBFOLDER not in parts:
+        return None
+    parts = parts[parts.index(SUBFOLDER) + 1:]
+    stem, ext = os.path.splitext(parts[-1])
+    pct = None
+    words = stem.rsplit(" ", 1)
+    if len(words) == 2 and words[1].endswith("%") and words[1][:-1].isdigit():
+        stem, pct = words[0], int(words[1][:-1])
+    if len(parts) == 3 and parts[0] == "NOLGIA film looks" and ext.lower() == ".dctl" and " for " in stem:
+        name, camera = stem.rsplit(" for ", 1)
+        return {"library": "NOLGIA film looks", "name": name, "camera": camera,
+                "strength": "whole" if pct is None else pct}
+    if len(parts) == 3 and parts[0] in ("Looks", "Looks ACEScct"):
+        for look in L.LOOKS:
+            if look.family == parts[1] and L.file_stem(look) == stem:
+                return {"library": "NOLGIA's own looks", "slug": look.slug, "name": look.name,
+                        "strength": 100 if pct is None else pct}
+    return None
+
+
 def install_film_look(lut_root, set_folder, layout, cube_paths, strength=1.0):
     """The LOOK node's DCTL for one of NOLGIA's shared film looks on one camera (filmlooks.Layout); returns the path
     the node takes. cube_paths: the full paths of the layout's .cube files, in order, already fetched and checked.
 
     It is the route a person's own LUT takes (dctl.lut_at_strength): the picture goes from DaVinci Wide Gamut /
     Intermediate to what the first file takes in (the clip's camera log, the exact inverse of CST IN, or Rec.709 on
-    CST OUT's own rendering), through the files, and back through CST OUT's exact inverse. A stock from a camera's
-    log is laid whole: one DCTL, no Strength slider, no steps. The others mix their last file with the picture it
-    was laid on, at the strength, with the 10% steps in the same folder as every NOLGIA look has."""
+    CST OUT's own rendering), through the files, and back through CST OUT's exact inverse. Where NOLGIA's list gives
+    the look no strength on that camera (layout.whole: a stock from a camera's log, and with the list before
+    2026-12-04 a stock on Rec.709) it is laid whole: one DCTL, no Strength slider, no steps. The others mix their last
+    file with the picture it was laid on, at the strength, with the 10% steps in the same folder as every NOLGIA look
+    has."""
     from .userluts import path_is_safe
     for path in cube_paths:
         if not path_is_safe(path):
@@ -141,21 +169,22 @@ def install_film_look(lut_root, set_folder, layout, cube_paths, strength=1.0):
     base = "%s for %s" % (safe_name(look), safe_name(layout.camera_input))
     first = cube_paths[0] if layout.first else None
     folder = os.path.join(lut_root, SUBFOLDER, *set_folder.split("/"))
+    files = ("the camera's own log (the exact inverse of CST IN), NOLGIA's conversion of it to Rec.709, then the grade"
+             if first else "the picture on NOLGIA's Rec.709 rendering, then the look's file" if layout.camera == "rec709"
+             else "the clip back to the camera's own log (the exact inverse of CST IN), then the file NOLGIA made for "
+                  "that camera")
     if layout.whole:
-        what = ("NOLGIA's film look %s for %s, whole: the clip back to the camera's own log (the exact inverse of CST "
-                "IN), the file NOLGIA made for that camera, then CST OUT's exact inverse. It takes no strength."
-                % (look, layout.camera_input))
+        what = ("NOLGIA's film look %s for %s, whole: %s, then CST OUT's exact inverse. NOLGIA's list gives it no "
+                "strength here." % (look, layout.camera_input, files))
         name = base + ".dctl"
         _write_if_changed(os.path.join(folder, name),
-                          dctl.lut_at_strength(cube_paths[-1], layout.camera, 1.0, base, whole=True, what=what))
+                          dctl.lut_at_strength(cube_paths[-1], layout.camera, 1.0, base, first=first, whole=True,
+                                               what=what))
         return rel(set_folder + "/" + name)
     pct = int(round(strength * 100))
     for step in sorted(set(STRENGTH_STEPS + (100,)) | ({pct} if 0 < pct <= 100 else set())):
         what = ("NOLGIA's film look %s for %s at %d%%: %s, mixed with the picture it is laid on at the strength, then "
-                "CST OUT's exact inverse." % (look, layout.camera_input, step,
-                                              "the camera's own log, NOLGIA's conversion of it to Rec.709, then the "
-                                              "grade" if first else "the picture on NOLGIA's Rec.709 rendering, then "
-                                              "the look's file"))
+                "CST OUT's exact inverse." % (look, layout.camera_input, step, files))
         _write_if_changed(os.path.join(folder, "%s %d%%.dctl" % (base, step)),
                           dctl.lut_at_strength(cube_paths[-1], layout.camera, step / 100.0, base, first=first,
                                                mix="display", what=what))

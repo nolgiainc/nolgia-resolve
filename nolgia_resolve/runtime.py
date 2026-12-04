@@ -528,6 +528,8 @@ class Controller:
             return ops_module.prepare_import(command, api, self.snapshot, self.log)
         if command.kind == "dit":
             return ops_module.prepare_dit(command)
+        if command.kind == "grade":
+            return ops_module.prepare_grade(command, self.film_looks_api, self.log)
         return None
 
     def _on_approvals_changed(self):

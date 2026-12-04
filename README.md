@@ -200,18 +200,34 @@ quote is refused by name (see Known limits).
 
 **NOLGIA film looks** sit at the top of the list, above NOLGIA's own looks:
 NOLGIA's shared set, the same looks under the same names in every NOLGIA
-editor, read from NOLGIA's list with your sign in. Signed out, the group shows
-one row saying to sign in. Each look has its files made for each camera, and a
-grade on a log clip needs the camera's own conversion, so the clip's camera
-(CST IN) decides which files go on the LOOK node:
+editor, read from NOLGIA's list with your sign in. The list is read when the
+Grade window opens, on a thread of its own: meanwhile the group shows one row,
+"Getting NOLGIA film looks…", and the rest of the window can be used. Signed
+out, the group shows one row saying to sign in; when NOLGIA cannot be reached
+it says why (after at most 10 s), and the next opening of Grade tries again.
+Each look has its files made for each camera, and a grade on a log clip needs
+the camera's own conversion, so the clip's camera (CST IN) decides which files
+go on the LOOK node, and NOLGIA's list says where a strength goes:
 
 - A film stock on a log clip: the stock's file made for that camera, alone and
   whole. It takes no strength, so a grade at less than 100% is refused for
   those clips (grade them at 100%, or leave them out with `clips`).
 - A film stock on a Rec.709 clip: the stock's Rec.709 file, at the strength
-  set (10% to 100%).
+  set (10% to 100%) where NOLGIA's list gives it one (it does since December
+  4, 2026), else whole.
 - A grade: the camera's conversion to Rec.709 (none on a Rec.709 clip), then
   the grade, at the strength set; the strength mixes the grade only.
+
+Each row says where its look takes a strength. NOLGIA's own library has the
+same stock as two shared looks: Kodak Vision3 250D 5207 (NOLGIA) and Kodak
+Vision3 500T 5219 (NOLGIA), beside the shared Kodak Vision3 250D and 500T.
+When the Camera menu names a camera where the shared look takes a strength,
+only the shared look is offered for a new pick; with Auto, and on a camera
+where the shared look is laid whole, both are, so the own look, which takes a
+strength everywhere, is never taken away. A grade already made keeps the look
+it holds: the LOOK node's LUT says which (`NOLGIA Grade > Looks > Negative` for
+NOLGIA's own, `NOLGIA Grade > NOLGIA film looks > Set <n>` for a shared one,
+with the camera in its name).
 
 A camera the set has no file for (Sony S-Log2, RED Log3G10, Blackmagic Film
 Gen 4 and ACEScct are in the set but have no CST IN here; Fujifilm F-Log2 C has
@@ -221,7 +237,10 @@ clips and changes nothing. Nothing ever stands in for a missing file.
 Each file is fetched from NOLGIA the first time a pick needs it: about 0.75 to
 1.3 MB packed (two files for a grade on a log clip), checked against the list's
 size and SHA-256, unpacked and written as a `.cube` of about 7.4 MB, then never
-fetched again while it is there with the list's hash. The download is over
+fetched again while it is there with the list's hash. Before each file the
+status line says "Getting NOLGIA film looks:", the file's name and its size; a
+call waits at most 10 s for an answer and a download at most 30 s, then stops
+with a sentence and changes nothing. The download is over
 HTTPS only, from the address NOLGIA's link names, without your sign in; a
 redirect to any other address is refused. The files go in `NOLGIA Grade\NOLGIA
 film looks\Set <n>\` in the LUT folder below (on Windows,

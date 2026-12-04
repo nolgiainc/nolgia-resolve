@@ -982,6 +982,30 @@ class PauseTest(unittest.TestCase):
             ops_module.grading_engine.Grader = old
         self.assertEqual(seen, [box["prepared"]])
 
+    def test_the_agent_s_grade_in_resolve_reads_the_list_on_the_worker_and_says_each_file_in_the_nolgia_window(self):
+        import fake_resolve
+        import fake_ui
+        from nolgia_resolve import panel as panel_module
+        from nolgia_resolve.runtime import Controller
+        h = Stand(self, S.StandInSet())
+        config = tempfile.mkdtemp(prefix="northpaw-config-")
+        self.addCleanup(shutil.rmtree, config, True)
+        env = {"NOLGIA_API_URL": h.stand.api_url, "NOLGIA_CONFIG_DIR": config, "NOLGIA_TOKEN": S.TOKEN,
+               "NOLGIA_KEEPER": "0"}
+        ctl = Controller(fake_resolve.sample(), has_window=True, env=env, log=lambda message: None)
+        self.addCleanup(ctl.shutdown)
+        command = type("Command", (), {"kind": "grade", "args": engine.validate_args({"look": "northpaw-dawn"})})()
+        prepared = ctl._prepare(command, None)  # the worker thread's hook (core.worker: before Resolve runs it)
+        self.assertEqual([l["id"] for l in prepared["film_set"].looks()], ["northpaw-dawn", "northpaw-ember"])
+        fusion, bmd = fake_ui.Fusion(), fake_ui.Bmd()
+        panel = panel_module.Panel(None, fusion, bmd, controller=ctl)
+        win = panel.build()
+        relayouts = win.relayouts
+        ctl.ops.film_looks_say("Getting NOLGIA film looks: NOLGIA NORTHPAW Dawn 200D Rec.709.cube (1 KB)\u2026")
+        self.assertEqual(win.Find("Status").Text,
+                         "Getting NOLGIA film looks: NOLGIA NORTHPAW Dawn 200D Rec.709.cube (1 KB)\u2026")
+        self.assertGreater(win.relayouts, relayouts)
+
     def test_a_dead_network_ends_in_a_sentence(self):
         h = Stand(self, S.StandInSet())
         self.addCleanup(setattr, filmlooks, "NET_TIMEOUT", filmlooks.NET_TIMEOUT)

@@ -113,6 +113,9 @@ class Ops:
         self.changed = False
         # NOLGIA's API with the sign in, for NOLGIA's shared film looks (runtime.Controller sets it); None signed out.
         self.film_looks_api = lambda: None
+        # Shows one line in the NOLGIA window before a grade fetches a film look file on the main thread (the panel
+        # sets it); None without a window.
+        self.film_looks_say = None
         self._raw_still_ext = None
         # Resolve 21.1.1 exports no still in a fresh session until the Color
         # page has been shown once; True once an export worked.
@@ -760,7 +763,9 @@ class Ops:
         )
 
     def do_grade(self, args, prepared, command):
-        return grading_engine.Grader(self, self.log).run(args)
+        # prepared: NOLGIA's list of film looks, read on the worker thread (prepare_grade), so this main thread does
+        # not wait on it.
+        return grading_engine.Grader(self, self.log, prepared=prepared).run(args)
 
     def do_grade_lut(self, args, prepared, command):
         """grade with a LUT on this computer: the kind NOLGIA's API sends when `lut`, `lut_input` or `folders` is
@@ -1116,6 +1121,24 @@ class Ops:
 
 
 MAX_PROJECT_ASSETS = 200
+
+
+def prepare_grade(command, film_api, log=lambda m: None):
+    """Worker thread: NOLGIA's list of film looks, when a grade may need it (a look word that is not NOLGIA's own,
+    or `looks`), so Resolve's main thread never waits on the list. No Resolve here, and no file is fetched: which
+    files a grade needs depends on its clips' cameras, which only the main thread can read, after the person's OK.
+    Returns {"film_set"} or {"film_error": the sentence}, or None when there is nothing to read or no sign in."""
+    from .grading import filmlooks
+    args = command.args
+    if args.get("action") != "looks" and not args.get("film_look"):
+        return None
+    api = film_api()
+    if api is None:
+        return None
+    try:
+        return {"film_set": filmlooks.Fetcher(api, None, log).read_list()}
+    except filmlooks.FilmLookError as err:
+        return {"film_error": str(err)}
 
 
 def prepare_dit(command):

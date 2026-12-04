@@ -25,12 +25,18 @@ written from that table hashes to the header's SHA-256 and to the list's cube_sh
 disk, byte for byte as the Final Cut app writes it, so a file already there is checked by its hash alone.
 
 THE RULE (NOL-2039) comes from the list's plans, never from code here: a camera and a look come to the files to
-apply, in order. This plugin maps its own camera (the clip's CST IN) to the list's camera in CAMERAS, and lays what
-the plan names (library.install_film_look, through dctl.lut_at_strength, the route a person's own LUT takes):
+apply, in order, and whether a strength mixes the last of them (has_strength, strength_file; NOL-2139). This plugin
+maps its own camera (the clip's CST IN) to the list's camera in CAMERAS, and lays what the plan names
+(library.install_film_look, through dctl.lut_at_strength, the route a person's own LUT takes):
 
   * a film stock from a camera's log: that camera's file, alone and whole (no strength);
-  * a film stock on a Rec.709 clip: the stock's Rec.709 file, at a strength;
+  * a film stock on a Rec.709 clip: the stock's Rec.709 file, at a strength where the plan has one, else whole (the
+    list before 2026-12-04 gave it none; the list since gives it one);
   * a grade: the camera's conversion (none on Rec.709), then the grade, at a strength that mixes the grade only.
+
+NOLGIA's own library has looks of the same stock as two shared ones ("Kodak Vision3 250D 5207 (NOLGIA)" and the
+shared "Kodak Vision3 250D"). A new pick leaves the own one out for the shared one only where the shared one takes a
+strength on the grade's camera (hidden_own); elsewhere both are offered, and a grade already made keeps what it holds.
 
 Hosts: the list and the links come from NOLGIA's API with the sign in (core.api.ApiClient sends the token only
 there); a file comes from the link the API gave, over HTTPS only, from that link's own host, with no token, and a
@@ -42,6 +48,7 @@ import http.client
 import os
 import re
 import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,8 +63,12 @@ PACK_MAGIC = b"NLUT"
 PACK_VERSION = 1
 HEADER_BYTES = 40
 MAX_FILE_BYTES = 64 << 20
-LIST_TIMEOUT = 20.0
-FILE_TIMEOUT = 120.0
+# The list and the first fetch of a file run on Resolve's main thread when a person grades (an Agent's list is read
+# on the worker thread first: ops.prepare_grade), so every wait has an end a person can live with, and the window
+# says what it waits for before each call (GETTING).
+NET_TIMEOUT = 10.0    # seconds: the list, a file's link, and each step of a download wait at most this for an answer
+FILE_SECONDS = 30.0   # seconds: one file's download in all, then it is stopped
+GETTING = "Getting NOLGIA film looks\u2026"
 
 # The plugin's camera (the clip's CST IN: engine.CAMERA_CHOICES) to the camera input of NOLGIA's list, the one place
 # the two meet. The list's word for each of these is the plugin's own. Not here, so they get no film look from log:
@@ -77,10 +88,26 @@ SIGNED_OUT_AGAIN = ("NOLGIA did not take this sign in for its film looks: click 
 
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+-]*\.cube$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_STOCK_CODE = re.compile(r"^[0-9]{4}$")
 
 
 class FilmLookError(Exception):
     """A shared film look could not be listed, fetched or laid. The message is written for the person."""
+
+
+def size_words(n):
+    """A file's size as the window says it: "1.2 MB", or KB under 0.1 MB."""
+    return "%.1f MB" % (n / 1e6) if n >= 100000 else "%d KB" % max(1, (n + 999) // 1000)
+
+
+def getting_file(entry):
+    """What the window says before one file is fetched: its name and its size."""
+    return "%s: %s (%s)\u2026" % (GETTING[:-1], entry["file"], size_words(entry["nlut_bytes"]))
+
+
+def _waited(reason):
+    """A network error's words, a timeout said as the wait it was."""
+    return "no answer in %g s" % NET_TIMEOUT if "timed out" in str(reason).lower() else reason
 
 
 def tls_context():
@@ -183,11 +210,32 @@ def _plain(name):
     return " ".join(name.lower().replace("(nolgia)", " ").split())
 
 
+def _stock_words(name):
+    """A look's name as the stock it is: lower case, without "(NOLGIA)", hyphens as spaces, and without a stock's
+    four-digit code at the end ("Kodak Vision3 250D 5207 (NOLGIA)" and "kodak-vision3-250d" are the same stock)."""
+    words = _plain(str(name or "").replace("-", " ").replace("_", " ")).split()
+    if len(words) > 2 and _STOCK_CODE.match(words[-1]):
+        words = words[:-1]
+    return words
+
+
+def _same_stock(a, b):
+    return bool(_stock_words(a)) and _stock_words(a) == _stock_words(b)
+
+
+def _names_stock(word, name):
+    """Whether a word names the stock a look is: the same words, or those without the maker's first word when at
+    least two stay ("Vision3 250D" names "Kodak Vision3 250D"; "Print" does not name "Classic Print")."""
+    want, have = _stock_words(word), _stock_words(name)
+    return bool(want) and (want == have or (len(have) > 2 and want == have[1:]))
+
+
 class Layout(object):
     """What one camera and one look come to on the LOOK node.
 
     files: the list's entries in the order they apply; first: the camera's conversion before a grade, or None; whole:
-    a stock from a camera's log, laid whole with no strength; camera: the plugin's camera (what the first file takes
+    laid whole with no strength, where the list's plan has none (has_strength false: a stock from a camera's log, and
+    with the list before 2026-12-04 a stock on Rec.709 too); camera: the plugin's camera (what the first file takes
     in: "rec709" or a log, the clip's CST IN); camera_input: the list's name for it ("Sony S-Log3", "Rec.709")."""
 
     def __init__(self, look, camera, camera_input, files, whole):
@@ -242,7 +290,11 @@ class FilmSet(object):
         self.plans = {}
         for plan in data["plans"]:
             files = [self.by_sha[sha] for sha in plan["files"]]
-            self.plans[(plan["camera"], plan["look"])] = {"files": files, "has_strength": bool(plan["has_strength"])}
+            mixed = plan.get("strength_file")
+            if mixed is not None and mixed not in plan["files"]:
+                raise ValueError("a plan's strength_file is not one of its files")
+            self.plans[(plan["camera"], plan["look"])] = {"files": files, "has_strength": plan["has_strength"] is True,
+                                                          "strength_file": self.by_sha[mixed] if mixed else None}
 
     # .......................................................... reading it
 
@@ -257,6 +309,12 @@ class FilmSet(object):
             if key in (look["id"].lower(), " ".join(look["name"].lower().split())):
                 return look
         return None
+
+    def stock(self, word):
+        """The one look a looser word names ("Vision3 250D" for "Kodak Vision3 250D"), or None (none, or more than
+        one)."""
+        found = [look for look in self.looks() if _names_stock(word, look["name"]) or _names_stock(word, look["id"])]
+        return found[0] if len(found) == 1 else None
 
     def covered(self):
         """(the list's cameras this plugin can name, those it cannot), by the names the list gives."""
@@ -280,23 +338,58 @@ class FilmSet(object):
             raise FilmLookError("NOLGIA's list gives no file for %s on %s" % (look["name"], self.camera_by_id[listed]["name"]))
         files = plan["files"]
         kinds = [f["kind"] for f in files]
-        if look["kind"] == "stock" and kinds == ["stock"] and files[0]["camera"] == listed:
-            whole = listed != "rec709"
-        elif look["kind"] == "grade" and listed == "rec709" and kinds == ["grade"]:
-            whole = False
-        elif (look["kind"] == "grade" and kinds == ["conversion", "grade"] and files[0]["camera"] == listed
-              and files[1]["camera"] == "rec709"):
-            whole = False
-        else:
-            raise FilmLookError("NOLGIA's list lays %s on %s as %s, which this plugin does not know: update NOLGIA for "
-                                "DaVinci Resolve" % (look["name"], self.camera_by_id[listed]["name"], ", then ".join(kinds)))
+        unknown = ("NOLGIA's list lays %s on %s as %s, which this plugin does not know: update NOLGIA for DaVinci "
+                   "Resolve" % (look["name"], self.camera_by_id[listed]["name"], ", then ".join(kinds)))
+        if not ((look["kind"] == "stock" and kinds == ["stock"] and files[0]["camera"] == listed)
+                or (look["kind"] == "grade" and listed == "rec709" and kinds == ["grade"])
+                or (look["kind"] == "grade" and kinds == ["conversion", "grade"] and files[0]["camera"] == listed
+                    and files[1]["camera"] == "rec709")):
+            raise FilmLookError(unknown)
+        # The strength is the list's (has_strength, NOL-2139). This plugin mixes the last file with the picture it is
+        # laid on; a plan that mixes another file, or a stock straight from a camera's log at a strength (a mix with
+        # a log picture is another picture, and the DCTL route lays such a stock whole only), is not one it knows.
+        whole = not plan["has_strength"]
+        if not whole and ((plan["strength_file"] or files[-1]) is not files[-1]
+                          or (look["kind"] == "stock" and listed != "rec709")):
+            raise FilmLookError(unknown + " (a strength on %s)" % (plan["strength_file"] or files[-1])["file"])
         return Layout(look, camera, self.camera_by_id[listed]["input"], files, whole)
 
+    def takes_strength(self, camera, look_id):
+        """Whether the list gives a look a strength on the plugin's camera, as this plugin can lay it."""
+        try:
+            return not self.layout(camera, look_id).whole
+        except FilmLookError:
+            return False
+
+    def _laid(self, look):
+        """[(the list's camera id, whole)] for each camera of the list this plugin covers and can lay the look on."""
+        plugin = dict((listed, mine) for mine, listed in CAMERAS.items())
+        out = []
+        for c in self.cameras:
+            if c["id"] in plugin:
+                try:
+                    out.append((c["id"], self.layout(plugin[c["id"]], look["id"]).whole))
+                except FilmLookError:
+                    pass
+        return out
+
+    def strength_on(self, look):
+        """The list's cameras this plugin covers where the look takes a strength, in the list's order."""
+        return [camera for camera, whole in self._laid(look) if not whole]
+
     def strength_words(self, look):
-        if look["kind"] == "stock":
-            return ("whole on a log clip (the stock's file made for that camera); %d to %d%% on a Rec.709 clip"
-                    % (self.strength_min, self.strength_max))
-        return "%d to %d%%, mixing the grade only" % (self.strength_min, self.strength_max)
+        """Where the look takes a strength, from the list's plans."""
+        span = "%d to %d%%" % (self.strength_min, self.strength_max)
+        laid = self._laid(look)
+        on = [camera for camera, whole in laid if not whole]
+        if not on:
+            return "whole on every clip: NOLGIA's list gives it no strength"
+        if len(on) == len(laid):
+            return span + (", mixing the grade only" if look["kind"] == "grade" else "")
+        if on == ["rec709"]:
+            return "whole on a log clip (the file made for that camera); %s on a Rec.709 clip" % span
+        names = dict((c["id"], c["name"]) for c in self.cameras)
+        return "%s on %s; whole on the other cameras" % (span, ", ".join(names[c] for c in on))
 
     def sizes(self, look):
         """{kind: [the packed sizes of the files a pick of the look can need]}."""
@@ -310,12 +403,13 @@ class FilmSet(object):
         """What the Grade window says about a look: the list's line, how it is laid, what a first use downloads."""
         sizes = self.sizes(look)
         mb = lambda n: "%.1f MB" % (n / 1e6)
+        on = self.strength_on(look)
         if look["kind"] == "stock":
-            how = ("On a log clip: its file made for that camera, whole. On a Rec.709 clip: its Rec.709 file, at the "
-                   "strength set.")
+            how = ("On a log clip: its file made for that camera, whole. On a Rec.709 clip: its Rec.709 file, %s."
+                   % ("at the strength set" if "rec709" in on else "whole"))
             first = "First use downloads about %s a camera from NOLGIA." % mb(max(sizes["look"] or [0]))
         else:
-            how = "Laid after the camera's own conversion, at the strength set."
+            how = "Laid after the camera's own conversion, %s." % ("at the strength set" if on else "whole")
             first = ("First use downloads about %s from NOLGIA, and about %s more for a log camera's conversion."
                      % (mb(max(sizes["look"] or [0])), mb(max(sizes.get("conversion") or [0]))))
         detail = look["detail"].rstrip(".")
@@ -326,7 +420,7 @@ class FilmSet(object):
         covered, not_covered = self.covered()
         return {
             "film_looks": [{"id": l["id"], "name": l["name"], "kind": l["kind"], "detail": l["detail"],
-                            "strength": self.strength_words(l),
+                            "strength": self.strength_words(l), "strength_on": self.strength_on(l),
                             "first_use_bytes": dict((k, {"min": min(v), "max": max(v)}) for k, v in self.sizes(l).items()
                                                     if v)}
                            for l in self.looks()],
@@ -336,22 +430,41 @@ class FilmSet(object):
             "film_looks_note": ("NOLGIA's own film looks, the same names in every NOLGIA editor. Give one as `look`, "
                                 "by its id or its name. Each clip gets the file made for its camera, fetched from "
                                 "NOLGIA on first use into NOLGIA Grade in Resolve's LUT folder: a film stock on a log "
-                                "clip is laid whole, alone; on a Rec.709 clip it takes a strength; a grade is laid "
-                                "after the camera's own conversion and takes a strength. A camera in not_covered gets "
-                                "no film look from its log."),
+                                "clip is laid whole, alone; a grade is laid after the camera's own conversion. A look "
+                                "takes a strength only on the cameras in its strength_on (NOLGIA's list says which); "
+                                "elsewhere it is laid whole. A camera in not_covered gets no film look from its log."),
         }
 
 
-def shadowed(film_set, own_looks):
-    """The slugs of NOLGIA's own looks that carry a shared look's name or word: one name is one picture, so a new
-    pick of that name gets the shared file (a saved grade keeps the file it points at)."""
-    names = set(_plain(l["name"]) for l in film_set.looks())
-    words = set(l["id"].lower() for l in film_set.looks())
-    return set(own.slug for own in own_looks if _plain(own.name) in names or own.slug.lower() in words)
+def own_of(word, own_looks):
+    """NOLGIA's own look of the stock a word or a shared look's name names, or None (none, or more than one)."""
+    found = [own for own in own_looks if _names_stock(word, own.name)]
+    return found[0] if len(found) == 1 else None
 
 
-# The list read last in this session: a pick by a shared look's exact name or word goes to the shared look (never to
-# NOLGIA's own look of the same name) once the plugin has read the list.
+def same_stock(film_set, own_looks):
+    """[(own look, shared look)]: NOLGIA's own looks of the same stock as a shared one (one name, one picture)."""
+    out = []
+    for own in own_looks:
+        shared = [look for look in film_set.looks() if _same_stock(own.name, look["name"])]
+        if len(shared) == 1:
+            out.append((own, shared[0]))
+    return out
+
+
+def hidden_own(film_set, own_looks, camera):
+    """The slugs of NOLGIA's own looks a new pick leaves out for the shared look of the same stock: only where the
+    list gives that shared look a strength on the grade's camera (NOL-2139 point 5), so no own look is left out where
+    it can do more. A camera not known yet ("auto", None) leaves nothing out; a grade already made keeps what it
+    holds whatever this says."""
+    if camera in (None, "", "auto"):
+        return set()
+    return set(own.slug for own, shared in same_stock(film_set, own_looks)
+               if film_set.takes_strength(camera, shared["id"]))
+
+
+# The list read last in this session: once it has been read, a shared look's exact name or word is known as one when
+# the grade's arguments are read (engine.validate_args), and the approval can name it.
 _LAST = []
 
 
@@ -393,6 +506,10 @@ def _sha256_of(path):
     return digest.hexdigest()
 
 
+class _TooSlow(Exception):
+    """A download that passed FILE_SECONDS."""
+
+
 class _SameAddress(urllib.request.HTTPRedirectHandler):
     """A redirect is followed only to the same HTTPS host and port as the link NOLGIA's API gave."""
 
@@ -408,18 +525,23 @@ class _SameAddress(urllib.request.HTTPRedirectHandler):
 
 
 class Fetcher(object):
-    """Reads the list and fetches the files a pick needs, once, into NOLGIA's folder in Resolve's LUT folder."""
+    """Reads the list and fetches the files a pick needs, once, into NOLGIA's folder in Resolve's LUT folder.
 
-    def __init__(self, api, lut_root, log=None):
+    say: called with one line before each network call (GETTING, then each file's name and size), so a window on
+    Resolve's main thread can show it before the wait."""
+
+    def __init__(self, api, lut_root, log=None, say=None):
         self.api = api
         self.lut_root = lut_root
         self.log = log or (lambda message: None)
+        self.say = say or (lambda line: None)
 
     def read_list(self):
         if self.api is None or not getattr(self.api, "token", None):
             raise FilmLookError(SIGN_IN)
+        self.say(GETTING)
         try:
-            data = self.api.request("GET", "/film-looks", timeout=LIST_TIMEOUT).json()
+            data = self.api.request("GET", "/film-looks", timeout=NET_TIMEOUT).json()
         except Unauthorized:
             raise FilmLookError(SIGNED_OUT_AGAIN)
         except ApiError as err:
@@ -427,7 +549,7 @@ class Fetcher(object):
                                 % (err.status, ": " + err.detail if err.detail else ""))
         except NetworkError as err:
             raise FilmLookError("NOLGIA could not be reached to list its film looks (%s). Check the connection, then "
-                                "try again." % err)
+                                "try again." % _waited(err))
         except ValueError:
             raise FilmLookError("NOLGIA's list of film looks could not be read. Try again in a minute.")
         if not isinstance(data, dict):
@@ -446,6 +568,7 @@ class Fetcher(object):
         path = os.path.join(self.folder(film_set), entry["file"])
         if _sha256_of(path) == entry["cube_sha256"]:
             return path, 0
+        self.say(getting_file(entry))
         data = self._download(entry)
         text = open_file(entry, data)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -468,7 +591,7 @@ class Fetcher(object):
     def _link(self, entry):
         name = entry["file"]
         try:
-            link = self.api.request("GET", "/film-looks/files/%s" % entry["nlut_sha256"], timeout=LIST_TIMEOUT).json()
+            link = self.api.request("GET", "/film-looks/files/%s" % entry["nlut_sha256"], timeout=NET_TIMEOUT).json()
         except Unauthorized:
             raise FilmLookError(SIGNED_OUT_AGAIN) from None
         except ApiError as err:
@@ -484,7 +607,7 @@ class Fetcher(object):
                                 % (name, err.status)) from None
         except NetworkError as err:
             raise FilmLookError("NOLGIA could not be reached for %s (%s). Check the connection, then try again."
-                                % (name, err)) from None
+                                % (name, _waited(err))) from None
         except ValueError:
             raise FilmLookError("NOLGIA's answer for %s could not be read. Try again in a minute." % name) from None
         return link if isinstance(link, dict) else {}
@@ -503,9 +626,23 @@ class Fetcher(object):
         opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls_context()), _SameAddress())
         request = urllib.request.Request(url, headers={"User-Agent": getattr(self.api, "user_agent", "NOLGIA"),
                                                        "Accept": "application/octet-stream"})
+        deadline = time.monotonic() + FILE_SECONDS
         try:
-            with opener.open(request, timeout=FILE_TIMEOUT) as response:
-                return response.read(entry["nlut_bytes"] + 1)
+            with opener.open(request, timeout=NET_TIMEOUT) as response:
+                # In pieces, as they come (read1), so a slow download is stopped at FILE_SECONDS, not after it.
+                limit, got, pieces = entry["nlut_bytes"] + 1, 0, []
+                while got < limit:
+                    if time.monotonic() > deadline:
+                        raise _TooSlow()
+                    piece = response.read1(min(1 << 16, limit - got))
+                    if not piece:
+                        break
+                    pieces.append(piece)
+                    got += len(piece)
+                return b"".join(pieces)
+        except _TooSlow:
+            raise FilmLookError("%s: the download took longer than %g s, so it was stopped. Check the connection, then "
+                                "try again." % (name, FILE_SECONDS)) from None
         except FilmLookError as err:
             raise FilmLookError("%s: %s, so it was not fetched." % (name, err)) from None
         except urllib.error.HTTPError as err:
@@ -513,4 +650,4 @@ class Fetcher(object):
                                 % (name, err.code)) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as err:
             raise FilmLookError("%s: the download did not finish (%s). Check the connection, then try again."
-                                % (name, _reason(err))) from None
+                                % (name, _waited(_reason(err)))) from None
