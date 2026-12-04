@@ -111,6 +111,8 @@ class Ops:
         # saved or opened (Resolve's API cannot say whether it has unsaved
         # changes, so this is what the plugin knows).
         self.changed = False
+        # NOLGIA's API with the sign in, for NOLGIA's shared film looks (runtime.Controller sets it); None signed out.
+        self.film_looks_api = lambda: None
         self._raw_still_ext = None
         # Resolve 21.1.1 exports no still in a fresh session until the Color
         # page has been shown once; True once an export worked.

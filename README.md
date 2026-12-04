@@ -198,6 +198,43 @@ say otherwise with `lut_input`). A LUT for a log NOLGIA cannot convert yet is
 left out of the list, and one whose path has a bracket, comma, semicolon or
 quote is refused by name (see Known limits).
 
+**NOLGIA film looks** sit at the top of the list, above NOLGIA's own looks:
+NOLGIA's shared set, the same looks under the same names in every NOLGIA
+editor, read from NOLGIA's list with your sign in. Signed out, the group shows
+one row saying to sign in. Each look has its files made for each camera, and a
+grade on a log clip needs the camera's own conversion, so the clip's camera
+(CST IN) decides which files go on the LOOK node:
+
+- A film stock on a log clip: the stock's file made for that camera, alone and
+  whole. It takes no strength, so a grade at less than 100% is refused for
+  those clips (grade them at 100%, or leave them out with `clips`).
+- A film stock on a Rec.709 clip: the stock's Rec.709 file, at the strength
+  set (10% to 100%).
+- A grade: the camera's conversion to Rec.709 (none on a Rec.709 clip), then
+  the grade, at the strength set; the strength mixes the grade only.
+
+A camera the set has no file for (Sony S-Log2, RED Log3G10, Blackmagic Film
+Gen 4 and ACEScct are in the set but have no CST IN here; Fujifilm F-Log2 C has
+a CST IN here but no file in the set) gets no film look: the grade says which
+clips and changes nothing. Nothing ever stands in for a missing file.
+
+Each file is fetched from NOLGIA the first time a pick needs it: about 0.75 to
+1.3 MB packed (two files for a grade on a log clip), checked against the list's
+size and SHA-256, unpacked and written as a `.cube` of about 7.4 MB, then never
+fetched again while it is there with the list's hash. The download is over
+HTTPS only, from the address NOLGIA's link names, without your sign in; a
+redirect to any other address is refused. The files go in `NOLGIA Grade\NOLGIA
+film looks\Set <n>\` in the LUT folder below (on Windows,
+`C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\LUT\NOLGIA Grade\NOLGIA film looks\Set 1\`;
+on macOS NOLGIA writes them under
+`/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/`, or the
+LUT folder in your home when that one cannot be written; not yet tried there),
+with the LOOK node's DCTLs beside them. They are NOLGIA's files for use in
+NOLGIA's editors and are never part of this download or repository. A project
+that is colour managed (DaVinci YRGB Color Managed or ACES) gets no film look
+from the set: its files take a camera log or Rec.709, which NOLGIA's own CST IN
+and CST OUT give them.
+
 ## Settings
 
 Settings in the NOLGIA window:
@@ -261,7 +298,7 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `save` | none | saves the open project: `{project, saved}` |
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
-| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
+| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a look (one of NOLGIA film looks by its id or name, fetched on first use, or NOLGIA's own library) or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
 
 **LUTs.** NOLGIA's film-look color presets come from the API it uses
 (`GET /color-presets`, public). `import_asset` installs a LUT into a `NOLGIA`

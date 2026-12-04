@@ -417,20 +417,45 @@ LUT_GAMUT = {"cineon": "rec709", "slog3": "sgamut3cine", "logc3": "awg3", "logc4
              "nlog": "rec2020"}
 
 
-def lut_at_strength(lut_path, space, strength, name):
+def lut_at_strength(lut_path, space, strength, name, first=None, mix="working", whole=False, what=None):
     """A DCTL that puts someone's own LUT on the LOOK node at a strength.
 
     space is what the LUT takes in: dwg (a look in the working space), acescct, rec709 (a Rec.709 look on
     NOLGIA's display rendering), cineon or a camera log (a print or camera LUT that ends on a Rec.709
     display). A LUT that ends on a display is taken back through the exact inverse of CST OUT, so LOOK then
-    CST OUT shows it as it was made, and the strength mixes it in the working space."""
+    CST OUT shows it as it was made, and the strength mixes it in the working space.
+
+    NOLGIA's shared film looks (filmlooks.py) take the same route, for a camera log or rec709 space:
+      * first: a LUT applied before lut_path (a camera's conversion to Rec.709, then a grade made for Rec.709);
+      * mix="display": the strength mixes the Rec.709 picture the LUT takes in with what it gives, as NOLGIA's
+        other editors mix a look (for first, the conversion's picture: the strength mixes the grade only);
+      * whole: the LUT whole, with no Strength slider (a film stock straight from a camera's log);
+      * what: the header's second line."""
     pct = int(round(strength * 100))
     path = lut_path.replace("\\", "/")
-    head = HEADER.format(name="%s %d%%" % (name, pct),
-                         what="The LUT at %s, at %d%%: it takes DaVinci Wide Gamut / Intermediate to the LUT's input "
-                              "(%s) and back. NOLGIA points at your own file and never copies it." % (path, pct, space))
-    parts = [head, "DEFINE_LUT(lut, %s)\n" % path,
-             "DEFINE_UI_PARAMS(strength, Strength, DCTLUI_SLIDER_FLOAT, %.2f, 0.0, 1.0, 0.01)\n\n" % strength]
+    head = HEADER.format(name=name if whole else "%s %d%%" % (name, pct),
+                         what=what or "The LUT at %s, at %d%%: it takes DaVinci Wide Gamut / Intermediate to the LUT's "
+                                      "input (%s) and back. NOLGIA points at your own file and never copies it."
+                                      % (path, pct, space))
+    parts = [head]
+    if first:
+        parts.append("DEFINE_LUT(first, %s)\n" % first.replace("\\", "/"))
+    parts.append("DEFINE_LUT(lut, %s)\n" % path)
+    if not whole:
+        parts.append("DEFINE_UI_PARAMS(strength, Strength, DCTLUI_SLIDER_FLOAT, %.2f, 0.0, 1.0, 0.01)\n\n" % strength)
+    shared = bool(first) or whole or mix == "display"
+    if shared and space in ("dwg", "acescct", "cineon"):
+        raise ValueError("a film look's file takes a camera log or Rec.709, not %s" % space)
+    if shared and space != "rec709" and not first and not whole:
+        raise ValueError("a film stock straight from a camera's log is laid whole")
+    if shared and not whole and mix != "display":
+        raise ValueError("a film look's strength mixes the Rec.709 picture its file is laid on (mix=\"display\")")
+
+    def mixed(base):
+        if whole or mix != "display":
+            return ""
+        return ("    c = make_float3({b}.x + (c.x - {b}.x) * strength, {b}.y + (c.y - {b}.y) * strength, "
+                "{b}.z + (c.z - {b}.z) * strength);\n").format(b=base)
     if space == "dwg":
         body = "    float3 o = APPLY_LUT(r, g, b, lut);\n"
     elif space == "acescct":
@@ -455,12 +480,31 @@ def lut_at_strength(lut_path, space, strength, name):
                 "    }}\n").format(mx=f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("qr", "qg", "qb")) + \
                "\n    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n"
         lin = "    float lr = di_decode(r), lg = di_decode(g), lb = di_decode(b);\n"
-        if space == "rec709":
+        if space == "rec709" and shared:
+            # The picture on NOLGIA's Rec.709 rendering (CST OUT's own maths), kept to mix the look's file with.
+            to = (lin + _matrix_lines(C.DWG_TO_709, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n"
+                  + "    float a = _fmaxf(vr, _fmaxf(vg, vb));\n"
+                  + "    if (a > 0.0f) { vr = a - gc((a - vr) / a) * a; vg = a - gc((a - vg) / a) * a; vb = a - gc((a - vb) / a) * a; }\n"
+                  + "    float3 d0 = make_float3(_fminf(1.0f, _powf(tone(vr), 1.0f / 2.4f)), _fminf(1.0f, _powf(tone(vg), 1.0f / 2.4f)),\n"
+                  + "                            _fminf(1.0f, _powf(tone(vb), 1.0f / 2.4f)));\n"
+                  + "    float3 c = APPLY_LUT(d0.x, d0.y, d0.z, lut);\n" + mixed("d0"))
+        elif space == "rec709":
             to = (lin + _matrix_lines(C.DWG_TO_709, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n"
                   + "    float a = _fmaxf(vr, _fmaxf(vg, vb));\n"
                   + "    if (a > 0.0f) { vr = a - gc((a - vr) / a) * a; vg = a - gc((a - vg) / a) * a; vb = a - gc((a - vb) / a) * a; }\n"
                   + "    float3 c = APPLY_LUT(_fminf(1.0f, _powf(tone(vr), 1.0f / 2.4f)), _fminf(1.0f, _powf(tone(vg), 1.0f / 2.4f)),\n"
                   + "                         _fminf(1.0f, _powf(tone(vb), 1.0f / 2.4f)), lut);\n")
+        elif shared:
+            # The camera's own log, the exact inverse of CST IN, so an untouched clip reaches the file as recorded.
+            parts.append(ENCODERS["flog2" if space == "flog2c" else space])
+            m = C.gamut_matrix("dwg", LUT_GAMUT[space])
+            to = lin + _matrix_lines(m, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n"
+            if first:
+                to += ("    float3 c0 = APPLY_LUT(lut_encode(vr), lut_encode(vg), lut_encode(vb), first);\n"
+                       "    float3 c = APPLY_LUT(c0.x, c0.y, c0.z, lut);\n" + mixed("c0"))
+            else:
+                to += ("    float3 c0 = make_float3(lut_encode(vr), lut_encode(vg), lut_encode(vb));\n"
+                       "    float3 c = APPLY_LUT(c0.x, c0.y, c0.z, lut);\n" + mixed("c0"))
         else:
             parts.append(ENCODERS["flog2" if space == "flog2c" else space])
             m = C.gamut_matrix("dwg", LUT_GAMUT[space])
@@ -472,11 +516,15 @@ def lut_at_strength(lut_path, space, strength, name):
             to = (lin + _matrix_lines(m, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n" + compress
                   + "    float3 c = APPLY_LUT(lut_encode(vr), lut_encode(vg), lut_encode(vb), lut);\n")
         body = to + back
+    if shared:
+        # The strength is already in c (display) or there is none (whole): CST OUT then shows exactly that picture.
+        ret = "    return o;\n"
+    else:
+        ret = "    return make_float3(r + (o.x - r) * strength, g + (o.y - g) * strength, b + (o.z - b) * strength);\n"
     parts.append("""
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
 {
     float r = p_R, g = p_G, b = p_B;
-""" + body + """    return make_float3(r + (o.x - r) * strength, g + (o.y - g) * strength, b + (o.z - b) * strength);
-}
+""" + body + ret + """}
 """)
     return "\n".join(parts)

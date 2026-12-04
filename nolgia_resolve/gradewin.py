@@ -13,9 +13,13 @@ import uuid
 
 from .core.commands import CommandError
 from .grading import colour as C
-from .grading import engine, looks, userluts
+from .grading import engine, filmlooks, looks, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
+FILM_SIGN_IN = "Sign in to use them"
+FILM_SIGN_IN_TEXT = ("NOLGIA's film looks come with a NOLGIA sign in: click Sign in in the NOLGIA window, then open "
+                     "Grade again to see them here.")
+FILM_UNLISTED = "Not listed right now"
 NO_FOCUS = {"NoFocus": True}
 CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
@@ -126,7 +130,8 @@ class GradeWindow(object):
         self.items["StrengthValue"].Text = "%d%%" % int(self.items["Strength"].Value)
 
     def _fill_tree(self):
-        """NOLGIA's looks, then Resolve's own LUTs and the person's, then the makers' free LUTs."""
+        """NOLGIA's shared film looks, NOLGIA's own looks, then Resolve's own LUTs and the person's, then the makers'
+        free LUTs."""
         tree = self.items["Looks"]
         tree.Clear()
         row = tree.NewItem()
@@ -135,7 +140,10 @@ class GradeWindow(object):
         row.Text[2] = "Colour management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
+        shadowed = self._add_film_rows()
         for look in looks.LOOKS:
+            if look.slug in shadowed:
+                continue  # one name is one picture: the shared look of that name is listed above
             row = tree.NewItem()
             row.Text[0] = look.family
             row.Text[1] = look.name
@@ -144,6 +152,43 @@ class GradeWindow(object):
             tree.AddTopLevelItem(row)
             self.rows.append(("look", look.slug))
         self._add_lut_rows()
+
+    def _film_api(self):
+        controller = getattr(self.panel, "controller", None)
+        hook = getattr(getattr(controller, "ops", None), "film_looks_api", None)
+        try:
+            return hook() if callable(hook) else None
+        except Exception:
+            return None
+
+    def _add_film_rows(self):
+        """The group "NOLGIA film looks": the looks as NOLGIA's list names them, read when the window is filled.
+        Signed out, or when the list cannot be read, one row in the group says why and what to do. Returns the slugs
+        of NOLGIA's own looks that carry a shared look's name (left out below)."""
+        tree = self.items["Looks"]
+
+        def add(name, what, kind, value):
+            row = tree.NewItem()
+            row.Text[0] = filmlooks.GROUP
+            row.Text[1] = name
+            row.Text[2] = what
+            row.ToolTip[2] = what
+            tree.AddTopLevelItem(row)
+            self.rows.append((kind, value))
+
+        api = self._film_api()
+        if api is None:
+            add(FILM_SIGN_IN, FILM_SIGN_IN_TEXT, "film-info", FILM_SIGN_IN_TEXT)
+            return set()
+        try:
+            film_set = filmlooks.Fetcher(api, None, self.panel.log).read_list()
+        except filmlooks.FilmLookError as err:
+            text = "%s Close Grade and open it again to try again." % err
+            add(FILM_UNLISTED, text, "film-info", text)
+            return set()
+        for look in film_set.looks():
+            add(look["name"], film_set.row_text(look), "film", {"id": look["id"], "name": look["name"]})
+        return filmlooks.shadowed(film_set, looks.LOOKS)
 
     def _add_lut_rows(self, entries=None):
         """Resolve's own LUTs and the person's, under their own names, then the makers' free LUTs to download."""
@@ -181,6 +226,12 @@ class GradeWindow(object):
         if name == NO_LOOK:
             return ("none", None)
         for kind, value in self.rows:
+            if family == filmlooks.GROUP:
+                if kind == "film" and value["name"] == name:
+                    return kind, value
+                if kind == "film-info" and name in (FILM_SIGN_IN, FILM_UNLISTED):
+                    return kind, value
+                continue
             if kind == "look" and looks.BY_SLUG[value].name == name:
                 return kind, value
             if kind == "lut" and value["name"] == name and value["group"] == family:
@@ -200,6 +251,10 @@ class GradeWindow(object):
             return value
         if kind == "lut":
             return {"lut": value["path"]}
+        if kind == "film":
+            return {"film": value["id"]}
+        if kind == "film-info":
+            return {"film_info": value}
         return {"official": value}
 
     def args(self, action):
@@ -217,7 +272,11 @@ class GradeWindow(object):
         if isinstance(look, dict) and "official" in look:
             raise CommandError("%s is a maker's free download: Open download page, save it, add its folder, then "
                                "pick it under Your LUTs." % look["official"]["name"])
-        if isinstance(look, dict):
+        if isinstance(look, dict) and "film_info" in look:
+            raise CommandError(look["film_info"])
+        if isinstance(look, dict) and "film" in look:
+            out["look"] = look["film"]  # the list's word: the grade reads the list again and lays the camera's file
+        elif isinstance(look, dict):
             out["lut"] = look["lut"]
         elif look:
             out["look"] = look
@@ -304,6 +363,24 @@ class GradeWindow(object):
                      "Looks." % len(paths))
 
 
+def film_words(result):
+    """A shared film look in the status line: its name, whole or at a strength, and what was downloaded."""
+    film = result["film_look"]
+    clips = result.get("clips") or result.get("changed") or []
+    whole = [c for c in clips if (c.get("film_look") or {}).get("strength") == "whole"]
+    pct = round((result.get("strength") or 1) * 100)
+    if whole and len(whole) == len(clips):
+        what = "%s, whole" % film["name"]
+    elif whole:
+        what = "%s, whole on log clips and %d%% on Rec.709" % (film["name"], pct)
+    else:
+        what = "%s at %d%%" % (film["name"], pct)
+    got = film.get("downloaded_bytes") or 0
+    if got:
+        what += " (fetched %.1f MB from NOLGIA)" % (got / 1e6)
+    return what
+
+
 def summary(result, action, seconds):
     if action == "look":
         n = len(result.get("changed") or [])
@@ -311,6 +388,8 @@ def summary(result, action, seconds):
         what = "%s at %d%%" % (look.name, round((result.get("strength") or 1) * 100)) if look else "no look"
         if result.get("user_lut"):
             what = "%s at %d%%" % (result["user_lut"]["name"], round((result.get("strength") or 1) * 100))
+        if result.get("film_look"):
+            what = film_words(result)
         text = "Set %s on %d clip%s." % (what, n, "" if n == 1 else "s")
         if result.get("skipped"):
             text += " Skipped %d: %s." % (len(result["skipped"]), result["skipped"][0].get("why"))
@@ -320,7 +399,9 @@ def summary(result, action, seconds):
     parts = ["Graded %d clip%s in %.0f s" % (len(clips), "" if len(clips) == 1 else "s", seconds)]
     if result.get("hero"):
         parts.append("matched to clip %d" % result["hero"])
-    if look:
+    if result.get("film_look"):
+        parts.append(film_words(result))
+    elif look:
         parts.append("%s at %d%%" % (look.name, round((result.get("strength") or 1) * 100)))
     elif result.get("lut"):
         parts.append("%s at %d%%" % (result["lut"]["name"], round((result.get("strength") or 1) * 100)))

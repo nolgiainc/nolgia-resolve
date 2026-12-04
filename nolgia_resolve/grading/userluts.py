@@ -289,8 +289,9 @@ def cube_function(path):
     return f
 
 
-def wrap_python(lut, space, strength):
-    """The strength DCTL in Python: DWG/DI in and out (lut: a function on the LUT's own input)."""
+def wrap_python(lut, space, strength, first=None, mix="working", whole=False):
+    """The strength DCTL in Python: DWG/DI in and out (lut: a function on the LUT's own input). first, mix and whole
+    as dctl.lut_at_strength takes them for NOLGIA's shared film looks (first: a function too)."""
     from . import colour as C
     enc = {"cineon": C.cineon_encode}
     gam = {"cineon": "rec709"}
@@ -311,6 +312,12 @@ def wrap_python(lut, space, strength):
                 if space == "cineon":
                     lin = [max(v, 0.0) for v in C.gamut_compress(lin)]
                 code = [enc[space](v) for v in lin]
+            if first or whole or mix == "display":
+                base = first(code) if first else code
+                c = lut(base)
+                if not whole:
+                    c = [x + (y - x) * strength for x, y in zip(base, c)]
+                return C.display_to_dwg(c)
             o = C.display_to_dwg(lut(code))
         return [a + (b - a) * strength for a, b in zip(rgb, o)]
     return f
