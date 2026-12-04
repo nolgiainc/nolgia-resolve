@@ -528,7 +528,7 @@ class Controller:
             return ops_module.prepare_import(command, api, self.snapshot, self.log)
         if command.kind == "dit":
             return ops_module.prepare_dit(command)
-        if command.kind == "grade":
+        if command.kind == "grade" or command.kind.startswith("grade_"):  # grade_lut, and any later grade kind
             return ops_module.prepare_grade(command, self.film_looks_api, self.log)
         return None
 
