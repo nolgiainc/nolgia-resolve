@@ -482,6 +482,7 @@ class Grader(object):
         self.given_film = film_set
         self.prepared = prepared or {}
         self.say = say or getattr(ops, "film_looks_say", None) or (lambda line: None)
+        self.own_used = None  # NOLGIA's own look laid in place of a shared one (film_look_paths), for look_note
 
     # .......................................................... helpers
 
