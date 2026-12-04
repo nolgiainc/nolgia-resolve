@@ -222,7 +222,8 @@ costs no NOLGIA credits.
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
-| `look` | a look's slug or name from the library, or `none` |
+| `look` | one of NOLGIA film looks by its id or name as `looks` lists it under `film_looks` (`kodak-vision3-250d`, or the name), a look's slug or name from NOLGIA's own library, or `none`; a word that names a film stock both have (`Vision3 250D`) is decided when the grade runs (below) |
+| `film_look` | instead of `look`: one of NOLGIA film looks by its id, that look only (the Grade window sends it) |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
 | `lut_input` | what that LUT takes in: `auto` (default: read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |
 | `folders` | more folders of the person's LUTs to look in, up to 20 (0.3.1); the Grade window's **Add folder** remembers them |
@@ -419,6 +420,89 @@ NOLGIA graded, found by its label, leaving every other node as it is; `none`
 switches the node off. Result: `{look, user_lut, strength, lut, changed,
 skipped}`.
 
+**NOLGIA film looks (`look` with a film look's id or name, or `film_look`).**
+NOLGIA's shared set, the same looks and names in every NOLGIA editor, read
+from `GET /film-looks` with the sign in. A look of NOLGIA's own library by its
+slug or name is always that look, so a grade made with it applies as it was.
+Any other word, and a name both have, is decided when the grade runs, against
+the list: the film look with that id or name, or the one film stock the word
+names (`Vision3 250D` names `Kodak Vision3 250D`). NOLGIA's own library has
+the same stock as two shared looks (Kodak Vision3 250D 5207 (NOLGIA) and
+Kodak Vision3 500T 5219 (NOLGIA)); a word that names such a stock gets the
+shared look, and NOLGIA's own instead when signed out, when the list has no
+such look, or when a strength under 100% is asked where the shared look takes
+none on a clip's camera. The result then has `look` (the own look's slug) and
+`look_note`, the sentence saying which look went on and why. `film_look` (the
+Grade window's pick) is that shared look only: it never changes to another.
+
+The list's plan for the clip's camera and the look decides what the LOOK node
+gets, in this order, and whether it takes a strength: the plan's
+`has_strength` (with `strength_file`, the file the strength mixes, always the
+last here) and the list's `strength_min` and `strength_max`. The plugin has no
+rule of its own for it, so it is right with either list:
+
+| Clip | LOOK node | Strength: the list before 2026-12-04 | Strength: the list now |
+|---|---|---|---|
+| a camera log, a film stock | the camera log (the exact inverse of CST IN), the stock's file made for that camera | none: whole | none: whole |
+| Rec.709, a film stock | the picture on NOLGIA's Rec.709 rendering, the stock's Rec.709 file | none: whole | 10% to 100%, mixing the file with that picture |
+| a camera log, a grade | the camera log, the camera's conversion to Rec.709, the grade | 10% to 100%, mixing the grade with the conversion's picture | the same |
+| Rec.709, a grade | the picture on NOLGIA's Rec.709 rendering, the grade | 10% to 100% | the same |
+
+Where the plan has no strength, `strength` below 100% is refused for those
+clips, by name ("… is laid whole on clip 2 in Rec.709: NOLGIA's list gives it
+no strength there …"), unless a look word let NOLGIA's own look of that stock
+go on instead (above). A plan this plugin cannot lay (a strength on a file
+other than the last, or a strength on a film stock from a camera's log) is
+refused as one to update NOLGIA for DaVinci Resolve for.
+
+Then CST OUT's exact inverse, so CST OUT shows the files' picture: the full
+order is CST IN, the corrections, LOOK, CST OUT, as for every look. The camera
+is the one `camera` or detection gives `apply`; `look` reads it from each
+clip's CST IN, and skips a clip whose CST IN NOLGIA did not set. Refused, by
+name, before any clip changes or any file is fetched: signed out; a colour
+managed or ACES project; a word the list has no look for; a clip whose camera
+has no file in the set (`looks` lists `film_look_cameras.not_covered`; the
+plugin's Fujifilm F-Log2 C is not in the set either); a strength below 100%
+where the list gives none; a strength below the list's lowest (10%); a file
+NOLGIA has not stored yet (409); a file that fails its checks; a network that
+does not answer.
+
+Waiting on the network: an Agent's grade reads the list on the plugin's worker
+thread before it runs (the same `prepare` step `import` uses to fetch files),
+so Resolve's main thread does not wait on it; the Grade window reads it on a
+thread of its own when it opens (its group shows "Getting NOLGIA film looks…"
+meanwhile) and grades with the list it shows. A file is fetched on Resolve's
+main thread, as the grade needs it: before each, the window (the Grade
+window's status line, or the NOLGIA window's for an Agent's grade) shows
+"Getting NOLGIA film looks: <file> (<size>)…". Every call waits at most 10 s
+for an answer, and a file's download at most 30 s in all; then it ends in a
+sentence ("… (no answer in 10 s). Check the connection, then try again." or
+"<file>: the download took longer than 30 s, so it was stopped. …") and
+nothing was changed.
+
+Each file is fetched once: `GET /film-looks/files/{nlut_sha256}` gives a
+short-lived link, never logged, stored or shown; the packed file (about 0.75 to
+1.3 MB) comes from that link over HTTPS only, without the sign in, and a
+redirect to another host, port or scheme is refused. It must have the list's
+size and SHA-256, unpack to one table, and its `.cube` text must hash to the
+header's and the list's `cube_sha256`. That text (about 7.4 MB at 65 points)
+is written to `NOLGIA Grade/NOLGIA film looks/Set <n>/<file>` (a `.part` then a
+rename) beside the LOOK node's DCTLs (`<look> for <camera input>.dctl` when
+whole, `<look> for <camera input> <n>%.dctl` at the 10% steps otherwise). A
+file already there with the list's `cube_sha256` is not fetched again.
+
+The result of `apply` and `look` adds `film_look`: `{id, name, kind, set,
+folder, files: [{file, bytes, fetched}], downloaded_bytes}`, and each clip
+`film_look: {files, strength}` with the files in order and `strength` either
+`"whole"` or the number.
+
+Which look a grade holds: the LOOK node's LUT. In the Color page, NOLGIA's own
+look sits under `NOLGIA Grade > Looks > <family>` (`Kodak Vision3 250D 5207
+NOLGIA 60%`), a shared one under `NOLGIA Grade > NOLGIA film looks > Set <n>`
+(`Kodak Vision3 250D for Sony S-Log3`, the camera in the name). `inspect` says
+the same per clip as `look`. A grade already made keeps the file its LOOK node
+points at; nothing NOLGIA does later moves it to the other look.
+
 **A LUT on this computer (`lut`, 0.3.1).** The command kind `grade_lut` is
 `grade` with the same arguments; NOLGIA's API sends `grade_lut` when `lut`,
 `lut_input` or `folders` is given, so a 0.3.0 plugin (which does not have the
@@ -444,13 +528,29 @@ not for ACEScct. DCI-P3 versions of the Film Looks are not listed.
 names) and `your_luts` (the person's own: any other LUT in Resolve's LUT
 folders and in `folders`), each `{id, name, group, folder, input, output,
 path}`; and `official_free_luts`: the makers' own free LUT pages (Fujifilm,
-ARRI, Panasonic, RED, Nikon), links only, with `official_note`.
+ARRI, Panasonic, RED, Nikon), links only, with `official_note`. Signed in,
+`film_looks` (`{id, name, kind, detail, strength, first_use_bytes}`, from the
+list, in its order), `film_looks_group` (`NOLGIA film looks`),
+`film_look_set`, `film_look_cameras` (`covered` and `not_covered`, by the
+list's camera names) and `film_looks_note`. Each film look's `strength_on`
+lists the list's cameras where it takes a strength, and `strength` says it in
+words. `film_looks_same_stock` pairs NOLGIA's own look with the shared look of
+the same stock (`{own, own_name, film_look, name, strength_on}`, with
+`film_looks_same_stock_note`). With `camera`, the own look of such a pair is
+left out of `looks` where the shared look takes a strength on that camera (it
+does as much there); everywhere else both are listed, so no look that takes a
+strength is ever taken away. Signed out or unreachable, `film_looks` is empty
+and `film_looks_note` says why; `looks` itself never fails for it.
 
 **`inspect`.** Per clip: the camera log found and how, the current color
-version and its nodes (label, LUT, tools); and the project's colour science.
+version and its nodes (label, LUT, tools), and `look`: which look its LOOK
+node holds (`{library: "NOLGIA film looks", name, camera, strength}` or
+`{library: "NOLGIA's own looks", slug, name, strength}`, or null for another
+LUT or none); and the project's colour science.
 
 The files live in `NOLGIA Grade` in Resolve's LUT folder (`CST IN`, `CST OUT`,
 `Corrections`, `Looks/<family>`, `Looks ACEScct/<family>`), written by the
 plugin when first needed: each look as a 33 point `.cube` and its strengths as
 small `.dctl` files at 10% steps; `LUTs at strength` holds the DCTLs that point
-at LUTs on this computer.
+at LUTs on this computer; `NOLGIA film looks/Set <n>` holds NOLGIA film looks'
+files, fetched on first use, and their DCTLs.

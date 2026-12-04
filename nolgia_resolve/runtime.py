@@ -111,6 +111,7 @@ class Controller:
         self.has_window = has_window
         self.open_url = open_url or _open_url
         self.ops = ops_module.Ops(resolve, self.log, can_ask=self.can_ask)
+        self.ops.film_looks_api = self.film_looks_api
         self.activity = ActivityLog()
         self.executor = MainThreadExecutor(
             run=self._run_ticket,
@@ -172,6 +173,16 @@ class Controller:
 
     def base_url(self):
         return _base_url(self.env)
+
+    def film_looks_api(self):
+        """A client for NOLGIA's film looks with this window's sign in (the grade reads the list and asks for each
+        file's link with it), or None when signed out."""
+        token = self.token()
+        if not token:
+            return None
+        return ApiClient(self.base_url(), token,
+                         user_agent="nolgia-resolve/%s (DaVinci Resolve %s; %s)" % (
+                             PLUGIN_VERSION, self.ops.app_version() or "unknown", platform.system()))
 
     def token(self):
         if self.env_token:
@@ -517,6 +528,8 @@ class Controller:
             return ops_module.prepare_import(command, api, self.snapshot, self.log)
         if command.kind == "dit":
             return ops_module.prepare_dit(command)
+        if command.kind == "grade" or command.kind.startswith("grade_"):  # grade_lut, and any later grade kind
+            return ops_module.prepare_grade(command, self.film_looks_api, self.log)
         return None
 
     def _on_approvals_changed(self):

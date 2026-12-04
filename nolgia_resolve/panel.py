@@ -236,6 +236,9 @@ class Panel:
         self.disp = bmd.UIDispatcher(self.ui)
         self.controller = controller or Controller(resolve, has_window=True, log=log)
         self.controller.on_approval = self._approvals_changed
+        ops = getattr(self.controller, "ops", None)
+        if ops is not None:
+            ops.film_looks_say = self._film_say
         self.log = self.controller.log
         self.win = None
         self.request_win = None
@@ -1122,6 +1125,17 @@ class Panel:
                 self.win.Geometry = [x, y, width, MIN_HEIGHT]
         except Exception:
             self._height_check_off = True
+            return
+        self._relayout()
+
+    def _film_say(self, line):
+        """An Agent's grade is about to fetch a NOLGIA film look file on Resolve's main thread: the line goes in the
+        status line and the window is laid out before the call (the next refresh puts the status back)."""
+        if self.win is None or self._closed:
+            return
+        try:
+            self.items["Status"].Text = line
+        except Exception:
             return
         self._relayout()
 

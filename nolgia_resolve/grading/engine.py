@@ -43,6 +43,7 @@ import time
 from ..core.commands import CommandError
 from . import colour as C
 from . import drx
+from . import filmlooks
 from . import library
 from . import looks as L
 from . import measure as M
@@ -237,20 +238,34 @@ def validate_args(args):
         raise CommandError("`exposure` is one of: %s." % ", ".join(EXPOSURE_MODES))
     out["exposure"] = exposure
     look = args.get("look")
-    if look not in (None, ""):
+    picked = args.get("film_look")
+    out["film_look"], out["film_only"] = None, False
+    if picked not in (None, ""):
+        # The Grade window's pick of one of NOLGIA's shared film looks, by the list's id: that look only.
+        if look not in (None, ""):
+            raise CommandError("Give `look` or `film_look`, not both.")
+        out["look"], out["film_look"], out["film_only"] = None, str(picked).strip(), True
+    elif look not in (None, ""):
         look = str(look).strip()
         if look.lower() in ("none", "off"):
             out["look"] = "none"
         else:
+            # NOLGIA's own look by its slug or name is that look (a grade made with it applies as it was). Any other
+            # word may be one of NOLGIA's shared film looks: the grade reads the list and decides there, before any
+            # clip changes, between the shared look and NOLGIA's own of the same stock (Grader.film_look_paths). So
+            # does a name both have, once the list has been read.
+            shared = filmlooks.last()
+            hit = shared.look(look) if shared is not None else None
             found = L.find(look)
-            if found is None:
-                raise CommandError("There is no look called %r. Ask with action \"looks\" for the list." % look)
-            out["look"] = found.slug
+            if found is not None and hit is None:
+                out["look"] = found.slug
+            else:
+                out["look"], out["film_look"] = None, hit["id"] if hit else look
     else:
         out["look"] = None
     lut = args.get("lut")
     out["lut"] = str(lut).strip() if lut not in (None, "") else None
-    if out["lut"] and out["look"] not in (None, "none"):
+    if out["lut"] and (out["look"] not in (None, "none") or out["film_look"]):
         raise CommandError("Give `look` (NOLGIA's library) or `lut` (a LUT on this computer), not both.")
     lut_input = str(args.get("lut_input") or "auto").strip().lower()
     if lut_input not in userluts.INPUTS:
@@ -290,7 +305,7 @@ def validate_args(args):
         raise CommandError(T.GRAIN_REFUSED)
     out["recipe"] = recipe
     out["recipe_filled"] = filled
-    if action == "look" and out["look"] is None and not out["lut"]:
+    if action == "look" and out["look"] is None and not out["lut"] and not out["film_look"]:
         raise CommandError("action \"look\" needs `look` (a look from the library, or \"none\") or `lut`.")
     return out
 
@@ -345,7 +360,21 @@ def describe(args, caller="NOLGIA Agent"):
         if args.get("lut") and args.get("hold_top", True):
             lines.append("If the LUT is a film print look (it takes Cineon log), Rec.709 clips come in with the top "
                          "of the range held, so a clipped highlight cannot turn pure yellow under the print.")
-    if args["look"] and args["look"] != "none":
+    if args.get("film_look"):
+        shared = filmlooks.last()
+        word = args["film_look"]
+        found = (shared.look(word) or (None if args.get("film_only") else shared.stock(word))) if shared else None
+        pct = round(args["strength"] * 100)
+        lines.append("Look: %s from %s%s. Each clip gets the file made for its camera, fetched from NOLGIA on first "
+                     "use into NOLGIA Grade in DaVinci Resolve's LUT folder; where NOLGIA's list gives it no strength "
+                     "on a clip's camera (always a film stock on a log clip) it is laid whole."
+                     % (found["name"] if found else word, filmlooks.GROUP, " at %d%%" % pct if pct < 100 else ""))
+        own = None if args.get("film_only") else filmlooks.own_of(found["name"] if found else word, L.LOOKS)
+        if own is not None:
+            lines.append("Signed out, or at %d%% where the shared one takes no strength, NOLGIA's own %s goes on "
+                         "instead, and the result says so." % (pct, own.name) if pct < 100 else
+                         "Signed out, NOLGIA's own %s goes on instead, and the result says so." % own.name)
+    elif args["look"] and args["look"] != "none":
         look = L.BY_SLUG[args["look"]]
         lines.append("Look: %s at %d%% (NOLGIA's own film look library)." % (look.name, round(args["strength"] * 100)))
     elif args.get("lut"):
@@ -442,10 +471,18 @@ def detect_camera(item):
 # ------------------------------------------------------------------ the grader
 
 class Grader(object):
-    def __init__(self, ops, log=lambda message: None):
+    def __init__(self, ops, log=lambda message: None, film_set=None, say=None, prepared=None):
+        """film_set: NOLGIA's list of film looks as the Grade window showed it, so the grade does not read it again;
+        prepared: what ops.prepare_grade read for an Agent's grade on the worker thread ({film_set} or {film_error});
+        say: shows one line before each network call on Resolve's main thread (the Grade window's status line; by
+        default ops.film_looks_say, the NOLGIA window's)."""
         self.ops = ops
         self.resolve = ops.resolve
         self.log = log
+        self.given_film = film_set
+        self.prepared = prepared or {}
+        self.say = say or getattr(ops, "film_looks_say", None) or (lambda line: None)
+        self.own_used = None  # NOLGIA's own look laid in place of a shared one (film_look_paths), for look_note
 
     # .......................................................... helpers
 
@@ -575,7 +612,8 @@ class Grader(object):
             "SAT": drx.Node("SAT", saturation=args.get("saturation", 1.0)),
             # The skin DCTL works in DWG/DI: an ACES project's nodes are in ACEScct, so SKIN stays empty there.
             "SKIN": drx.Node("SKIN", lut=library.rel(library.SKIN_FILE) if args.get("skin", True) and science != "aces" else None),
-            "LOOK": drx.Node("LOOK", lut=look_path),
+            # A shared film look's file is the clip's camera's (film_look_paths: {camera: path}).
+            "LOOK": drx.Node("LOOK", lut=look_path.get(camera) if isinstance(look_path, dict) else look_path),
             "CST OUT": drx.Node("CST OUT", lut=cst_out),
         }
         # The optional steps the same way: a node with its DCTL when asked for, else empty (and empty in ACES).
@@ -616,8 +654,10 @@ class Grader(object):
             if os.path.isdir(folder):
                 resolve_own = sorted(f for f in os.listdir(folder) if f.lower().endswith(".cube"))
                 break
-        return {
-            "looks": [l.as_dict() for l in L.LOOKS],
+        film = self.film_listing((args or {}).get("camera"))
+        hidden = film.pop("_hidden", set())
+        out = {
+            "looks": [l.as_dict() for l in L.LOOKS if l.slug not in hidden],
             "families": L.FAMILIES,
             "names_note": L.NON_AFFILIATION,
             "strength": "0 to 1 (or a percent); the LOOK node holds the look at that strength, and the same folder has "
@@ -635,6 +675,168 @@ class Grader(object):
             "official_free_luts": userluts.OFFICIAL,
             "official_note": userluts.OFFICIAL_NOTE,
         }
+        out.update(film)
+        return out
+
+    def film_api(self):
+        """A client for NOLGIA's API with this window's sign in, or None when signed out (Ops.film_looks_api)."""
+        hook = getattr(self.ops, "film_looks_api", None)
+        try:
+            return hook() if callable(hook) else None
+        except Exception:
+            return None
+
+    def film_list(self, api):
+        """NOLGIA's list of film looks for this grade: the one the Grade window showed, or the one read on the worker
+        thread for an Agent's grade (ops.prepare_grade), else read now, on Resolve's main thread, after saying so."""
+        if self.given_film is not None:
+            filmlooks.remember(self.given_film)
+            return self.given_film
+        if self.prepared.get("film_set") is not None:
+            return self.prepared["film_set"]
+        if self.prepared.get("film_error"):
+            raise filmlooks.FilmLookError(self.prepared["film_error"])
+        return filmlooks.Fetcher(api, None, self.log, say=self.say).read_list()
+
+    def film_listing(self, camera=None):
+        """NOLGIA's shared film looks for the `looks` answer, from the list (never names typed in this code); signed
+        out or unreachable, an empty list and a sentence saying why. It never fails `looks`. NOLGIA's own looks of
+        the same stock as a shared one are named in film_looks_same_stock; those a new pick on `camera` leaves out
+        (the shared one takes a strength there) are in "_hidden"."""
+        api = self.film_api()
+        if api is None:
+            return {"film_looks": [], "film_looks_group": filmlooks.GROUP, "film_looks_note": filmlooks.SIGN_IN}
+        try:
+            film_set = self.film_list(api)
+        except filmlooks.FilmLookError as err:
+            return {"film_looks": [], "film_looks_group": filmlooks.GROUP, "film_looks_note": str(err)}
+        out = film_set.listing()
+        pairs = filmlooks.same_stock(film_set, L.LOOKS)
+        out["_hidden"] = filmlooks.hidden_own(film_set, L.LOOKS, camera)
+        if pairs:
+            out["film_looks_same_stock"] = [{"own": own.slug, "own_name": own.name, "film_look": shared["id"],
+                                             "name": shared["name"], "strength_on": film_set.strength_on(shared)}
+                                            for own, shared in pairs]
+            out["film_looks_same_stock_note"] = (
+                "NOLGIA's own look and the shared film look of the same stock: a new pick gets the shared one on the "
+                "cameras in its strength_on (there it does as much, strength included) and both are offered on every "
+                "other camera; a look word that names the stock gets the shared one, or NOLGIA's own when signed out "
+                "or when a strength under 100% is asked where the shared one takes none (the result's look_note says "
+                "so). NOLGIA's own by its slug or name is always that look, and a grade already made keeps what it "
+                "holds.")
+        return out
+
+    def film_look_paths(self, root, args, science, cameras):
+        """{camera: the LOOK node's path} for one of NOLGIA's shared film looks, cameras {clip: the plugin's camera}.
+
+        The list decides which files each camera gets and where a strength goes (filmlooks.FilmSet.layout); every
+        refusal comes before any file is fetched or any clip changes, and nothing ever falls back to another file: a
+        colour managed project, a look the list does not have, a camera the list has no file for, a strength where the
+        list gives none. A look word that is not the Grade window's pick (film_only) and names a stock NOLGIA's own
+        library has too gets NOLGIA's own instead when signed out, or when a strength under 100% is asked where the
+        shared one takes none (own_instead returns its path, a string, and the result's look_note says why)."""
+        word = args["film_look"]
+        own = None if args.get("film_only") else filmlooks.own_of(word, L.LOOKS)
+        api = self.film_api()
+        if api is None and own is not None:
+            return self.own_instead(root, args, science, own, "Signed out of NOLGIA, and NOLGIA film looks come with a "
+                                    "NOLGIA sign in, so NOLGIA's own %s was laid" % own.name)
+        if science != "yrgb":
+            raise CommandError("NOLGIA's film looks go on the LOOK node only in a project that is not colour managed "
+                               "(DaVinci YRGB): their files take a camera's log or Rec.709, which NOLGIA's own CST IN "
+                               "and CST OUT give them. Nothing was changed.")
+        if api is None:
+            if L.find(word) is None and word.lower() not in ("none", "off"):
+                raise CommandError("There is no look called %r in NOLGIA's own library, and %s" % (
+                    word, filmlooks.SIGN_IN[0].lower() + filmlooks.SIGN_IN[1:]))
+            raise CommandError(filmlooks.SIGN_IN)
+        try:
+            film_set = self.film_list(api)
+        except filmlooks.FilmLookError as err:
+            raise CommandError(_unchanged(str(err)))
+        look = film_set.look(word) or (None if args.get("film_only") else film_set.stock(word))
+        if look is None:
+            if own is not None:
+                return self.own_instead(root, args, science, own, "NOLGIA film looks have no look called %r, so "
+                                        "NOLGIA's own %s was laid" % (word, own.name))
+            raise CommandError("There is no look called %r. Ask with action \"looks\" for the list." % word)
+        alt = filmlooks.own_of(look["name"], L.LOOKS)  # NOLGIA's own of the same stock, named in a refusal
+        own = None if args.get("film_only") else alt    # ... and laid in its place for a look word (not a pick)
+        clips_of = {}
+        for n in sorted(cameras):
+            clips_of.setdefault(cameras[n], []).append(n)
+        name = lambda cam: C.CAMERAS[cam][0] if cam in C.CAMERAS else "Rec.709"
+        said = lambda ns, cam: "%s %s in %s" % ("clip" if len(ns) == 1 else "clips", ", ".join(str(n) for n in ns),
+                                                name(cam))
+        layouts, missing = {}, []
+        for cam, ns in clips_of.items():
+            try:
+                layouts[cam] = film_set.layout(cam, look["id"])
+            except filmlooks.FilmLookError as err:
+                missing.append("%s: %s" % (said(ns, cam), err))
+        if missing:
+            raise CommandError("%s cannot be laid on %s. A film stock goes on a log clip only through the file made "
+                               "for that camera, and a grade only after that camera's own conversion; nothing stands "
+                               "in for either. Grade those clips with another look%s, or leave them out with `clips`. "
+                               "Nothing was changed." % (look["name"], "; ".join(missing),
+                                                         " (NOLGIA's own %s goes on any camera)" % alt.name if alt else ""))
+        whole = [(cam, said(clips_of[cam], cam)) for cam, lay in sorted(layouts.items()) if lay.whole]
+        if whole and args["strength"] < 0.995:
+            where = "; ".join(words for _cam, words in whole)
+            if own is not None:
+                return self.own_instead(root, args, science, own, "%s in %s takes no strength on %s (NOLGIA's list "
+                                        "lays it whole there), so NOLGIA's own %s was laid at %d%%" % (
+                                            look["name"], filmlooks.GROUP, where, own.name,
+                                            round(args["strength"] * 100)))
+            log = [cam for cam, _words in whole if cam != "rec709"]
+            raise CommandError("%s is laid whole on %s: NOLGIA's list gives it no strength there%s. Grade at 100%%, or "
+                               "give `clips` with only the clips it takes a strength on%s. Nothing was changed." % (
+                                   look["name"], where,
+                                   " (a film stock's file made for a camera's log is that camera's own picture)"
+                                   if log and look["kind"] == "stock" else "",
+                                   ", or pick NOLGIA's own %s, which takes a strength there" % alt.name if alt else ""))
+        if len(whole) < len(layouts) and args["strength"] * 100 < film_set.strength_min - 0.5:
+            raise CommandError("%s goes from %d%% to %d%%. Nothing was changed." % (
+                look["name"], film_set.strength_min, film_set.strength_max))
+        fetched, files = {}, []
+        fetcher = filmlooks.Fetcher(api, root, self.log, say=self.say)
+        for cam in sorted(layouts):
+            for entry in layouts[cam].files:
+                if entry["file"] in fetched:
+                    continue
+                try:
+                    fetched[entry["file"]] = fetcher.ensure(film_set, entry)
+                except filmlooks.FilmLookError as err:
+                    raise CommandError(_unchanged(str(err)))
+                files.append({"file": entry["file"], "bytes": entry["nlut_bytes"],
+                              "fetched": bool(fetched[entry["file"]][1])})
+        folder = filmlooks.set_folder(film_set)
+        paths = {}
+        for cam, lay in layouts.items():
+            try:
+                paths[cam] = library.install_film_look(root, folder, lay, [fetched[e["file"]][0] for e in lay.files],
+                                                       args["strength"])
+            except ValueError as err:
+                raise CommandError("%s cannot go on the LOOK node: %s. Set NOLGIA_LUT_DIR to a LUT folder without "
+                                   "brackets, commas or quotes in its path. Nothing was changed." % (look["name"], err))
+        self.film_layouts = layouts
+        self.film_used = {"id": look["id"], "name": look["name"], "kind": look["kind"], "set": film_set.version,
+                          "folder": os.path.join(root, library.SUBFOLDER, *folder.split("/")), "files": files,
+                          "downloaded_bytes": sum(got for _path, got in fetched.values())}
+        return paths
+
+    def own_instead(self, root, args, science, own, why):
+        """NOLGIA's own look of the stock a look word named, in place of the shared one (film_look_paths says when),
+        with the sentence the result carries as look_note."""
+        self.own_used = {"slug": own.slug, "note": why + "."}
+        return library.install_look(root, own, args["strength"], "acescct" if science == "aces" else "dwg")
+
+    def film_clip(self, camera, strength):
+        """A clip's own line about the shared film look it got: its files, and its strength or "whole"."""
+        lay = getattr(self, "film_layouts", {}).get(camera)
+        if lay is None:
+            return None
+        return {"files": [e["file"] for e in lay.files], "strength": "whole" if lay.whole else strength}
 
     def ops_lut_dirs(self):
         from .. import paths
@@ -648,8 +850,10 @@ class Grader(object):
         for n, item in self.clips(tl, args["clips"]):
             camera, why = detect_camera(item)
             version = call(item, "GetCurrentVersion", default={}) or {}
+            nodes = self.read_graph(item)
+            look = next((library.look_on_node(d["lut"]) for d in nodes if d["label"] == "LOOK"), None)
             out.append({"clip": n, "name": call(item, "GetName"), "camera": camera, "camera_found_by": why,
-                        "version": version.get("versionName"), "nodes": self.read_graph(item)})
+                        "version": version.get("versionName"), "nodes": nodes, "look": look})
         return {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
                 "managed": science != "yrgb", "clips": out}
 
@@ -679,7 +883,12 @@ class Grader(object):
                                "the list, give its full path, or add its folder with `folders`." % args["lut"])
         return entry
 
-    def look_path(self, root, args, science):
+    def look_path(self, root, args, science, cameras=None):
+        """The LOOK node's path; for one of NOLGIA's shared film looks, {camera: path} for cameras {clip: camera} (or
+        the path of NOLGIA's own look of that stock, when film_look_paths lays it instead: own_used)."""
+        self.own_used = None
+        if args.get("film_look"):
+            return self.film_look_paths(root, args, science, cameras or {})
         if args.get("lut"):
             entry = self.lut_entry(args)
             if not userluts.path_is_safe(entry["path"]):
@@ -709,26 +918,56 @@ class Grader(object):
         tl = self.ops.timeline(project)
         science, _ = self.project_science(project)
         root = self.lut_root()
-        path = self.look_path(root, args, science)
+        clips = self.clips(tl, args["clips"])
+        cameras = {}
+        if args.get("film_look"):
+            # A shared film look's file follows the clip's camera, read from the CST IN the grade put on it.
+            for n, item in clips:
+                g = call(item, "GetNodeGraph")
+                count = int(call(g, "GetNumNodes", default=0) or 0)
+                cst = next((i for i in range(1, count + 1) if call(g, "GetNodeLabel", i, default="") == "CST IN"), None)
+                camera = library.camera_of_cst_in(call(g, "GetLUT", cst, default="")) if cst else None
+                if camera:
+                    cameras[n] = camera
+        path = self.look_path(root, args, science, cameras)
         call(project, "RefreshLUTList")
         done, skipped = [], []
-        for n, item in self.clips(tl, args["clips"]):
+        for n, item in clips:
             g = call(item, "GetNodeGraph")
             count = int(call(g, "GetNumNodes", default=0) or 0)
             node = next((i for i in range(1, count + 1) if call(g, "GetNodeLabel", i, default="") == "LOOK"), None)
             if node is None:
                 skipped.append({"clip": n, "name": call(item, "GetName"), "why": "no node labelled LOOK (grade it first)"})
                 continue
-            if path is None:
+            if isinstance(path, dict) and n not in cameras:
+                skipped.append({"clip": n, "name": call(item, "GetName"),
+                                "why": "its CST IN holds no camera NOLGIA's grade put there, so its film look file "
+                                       "cannot be chosen (grade it with NOLGIA first)"})
+                continue
+            target = path[cameras[n]] if isinstance(path, dict) else path
+            if target is None:
                 ok = call(g, "SetNodeEnabled", node, False, default=False)
             else:
                 call(g, "SetNodeEnabled", node, True)
-                ok = call(g, "SetLUT", node, path, default=False)
+                ok = call(g, "SetLUT", node, target, default=False)
             (done if ok else skipped).append({"clip": n, "name": call(item, "GetName"), "node": node} if ok else
                                              {"clip": n, "name": call(item, "GetName"), "why": "SetLUT returned false"})
+            if ok and isinstance(path, dict):
+                done[-1]["film_look"] = self.film_clip(cameras[n], args["strength"])
         self.ops.changed = True
-        return {"look": args["look"], "user_lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
-                "strength": args["strength"], "lut": path, "changed": done, "skipped": skipped}
+        out = {"look": self.chosen_look(args),
+               "user_lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
+               "strength": args["strength"], "lut": path, "changed": done, "skipped": skipped}
+        if isinstance(path, dict):
+            out["film_look"] = self.film_used
+        if self.own_used:
+            out["look_note"] = self.own_used["note"]
+        return out
+
+    def chosen_look(self, args):
+        """The slug of NOLGIA's own look the LOOK node got (the one asked for, or the one laid in place of a shared
+        film look), else args' look (None or "none")."""
+        return self.own_used["slug"] if getattr(self, "own_used", None) else args["look"]
 
     def apply(self, args):
         started = time.time()
@@ -760,7 +999,7 @@ class Grader(object):
                    ", ".join(CAMERA_CHOICES)), result={"needs_camera": unknown, "choices": list(CAMERA_CHOICES)})
         root = self.lut_root()
         library.install_base(root)
-        look_path = self.look_path(root, args, science)
+        look_path = self.look_path(root, args, science, dict((n, c or "rec709") for n, (c, _) in cameras.items()))
         steps = self.film_steps(root, args, science)
         call(project, "RefreshLUTList")
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
@@ -828,6 +1067,8 @@ class Grader(object):
             for n, item in clips:
                 results[n]["finished_picture"] = finished[n]
                 results[n]["nodes"] = [{"node": d["node"], "label": d["label"], "lut": d["lut"]} for d in self.read_graph(item)]
+                if isinstance(look_path, dict):
+                    results[n]["film_look"] = self.film_clip(cameras[n][0] or "rec709", args["strength"])
         finally:
             if before_tc:
                 self.ops.set_playhead(tl, before_tc)
@@ -835,10 +1076,16 @@ class Grader(object):
         self.ops.changed = True
         out = {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
                "clips": [results[n] for n, _ in clips], "hero": args["match"], "seconds": round(time.time() - started, 1),
-               "look": args["look"], "strength": args["strength"] if (args["look"] not in (None, "none") or args.get("lut")) else None,
+               "look": self.chosen_look(args),
+               "strength": args["strength"] if (args["look"] not in (None, "none") or args.get("lut")
+                                                or args.get("film_look")) else None,
                "lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
                "lut_folder": os.path.join(root, library.SUBFOLDER), "cost": "free: it ran in DaVinci Resolve",
                "finished_picture": finished_summary}
+        if isinstance(look_path, dict):
+            out["film_look"] = self.film_used
+        if self.own_used:
+            out["look_note"] = self.own_used["note"]
         on = [label for label in LABELS if steps.get(label)]
         if on or steps.get("held") or args.get("exposure_trim"):
             out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
@@ -1104,6 +1351,11 @@ class Grader(object):
                 results[n]["second_pass"] = True
                 moved[n] = (bal, exp)
         return moved
+
+
+def _unchanged(text):
+    """A refusal's words, ending in "Nothing was changed." once."""
+    return text if "Nothing was changed" in text else text + " Nothing was changed."
 
 
 def fit_result(out):

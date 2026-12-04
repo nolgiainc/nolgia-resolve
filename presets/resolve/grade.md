@@ -31,7 +31,13 @@ clip's Versions menu. The grading itself costs no NOLGIA credits.
    little with the rest.
 3. The look and its strength. Offer two or three from the library by name,
    with one line each from its description (`grade` with `action: "looks"`);
-   default strength 100%, or what the person said ("60%"). When they name a
+   default strength 100%, or what the person said ("60%"). Offer NOLGIA film
+   looks first when `looks` lists them (`film_looks`, the same names as in
+   NOLGIA's other editors): give `look` with the id. Offer a strength only on
+   the cameras in the look's `strength_on` (a film stock on a log clip is laid
+   whole, and NOLGIA's list says where else); when the answer has
+   `look_note`, NOLGIA's own look of that stock went on instead: say so in
+   its words. When they name a
    LUT they have (Resolve's own Kodak 2383 or Fujifilm 3513DI Film Looks, a
    camera maker's LUT, their own show LUT), use it instead: give `lut` with
    its id, name or path from `installed_with_resolve` or `your_luts` (NOLGIA
