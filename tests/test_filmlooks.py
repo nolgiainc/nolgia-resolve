@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 NOLGIA Inc
-"""NOLGIA's shared film looks in the grade (NOL-2047 point 1).
+"""NOLGIA's shared film looks in the grade (NOL-2047 point 1; round two: NOL-2139 point 3).
 
 The packed file's reader, the fetch on first use, the library's group and the Agent's word, and where a shared file
 sits in the node tree for each case of the rule (NOL-2039, binding):
@@ -10,22 +10,31 @@ sits in the node tree for each case of the rule (NOL-2039, binding):
   * a grade: laid after the camera's correction (the set's conversion for a log clip), at a strength;
   * never one in place of the other; correction first; every look starts at 100.
 
+Round two: a strength is offered and laid exactly where the list's plan says so (has_strength), tested with the list
+before 2026-12-04 and the list now; NOLGIA's own look of the same stock gives way to the shared one for a new pick only
+where the shared one takes a strength on the grade's camera; the window and the grade say what they wait for before
+each network call, and every wait has an end.
+
 Every table here is made up (NORTHPAW), packed by the stand-in, served on 127.0.0.1. No real film look file is
 fetched or written, and production is never called.
 """
 
 import hashlib
 import os
+import queue
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 
 import support  # noqa: F401  (puts the plugin on sys.path)
 import filmlooks_standin as S
 from test_grading import FakeItem, FakeOps, node
 
+from nolgia_resolve import ops as ops_module
 from nolgia_resolve.core.api import ApiClient
-from nolgia_resolve.core.commands import CommandError
+from nolgia_resolve.core.commands import ActivityLog, CommandError
 from nolgia_resolve.grading import colour as C
 from nolgia_resolve.grading import drx, engine, filmlooks, library, looks, userluts
 
@@ -455,15 +464,21 @@ class GradeTest(unittest.TestCase):
 # ------------------------------------------------------------------ the library: the group, the names, the word
 
 class Panel(object):
-    def __init__(self, api=None):
+    """The NOLGIA window as the Grade window sees it. With events, the controller's queue that the window's timer
+    drains on Resolve's main thread (runtime.Controller.events)."""
+
+    def __init__(self, api=None, events=None, ops=None):
         import fake_ui
         self.ui = fake_ui.UIManager()
         self.disp = fake_ui.Dispatcher(self.ui)
         self.log = lambda message: None
-        if api is not None:
-            ops = type("Ops", (), {})()
-            ops.film_looks_api = api
-            self.controller = type("Controller", (), {"ops": ops})()
+        if api is not None or ops is not None:
+            if ops is None:
+                ops = type("Ops", (), {})()
+            ops.film_looks_api = api or (lambda: None)
+            self.controller = type("Controller", (), {"ops": ops, "activity": ActivityLog()})()
+            if events is not None:
+                self.controller.events = events
 
     def _guard(self, fn):
         return fn
@@ -541,27 +556,458 @@ class SignedInLibraryTest(unittest.TestCase):
         for word in ("northpaw-ember", "NORTHPAW Ember", "northpaw ember".upper()):
             self.assertEqual(engine.validate_args({"look": word})["film_look"], "northpaw-ember", word)
 
-    def test_one_name_is_one_picture(self):
-        # A made-up set whose stock carries a name NOLGIA's own library has: a new pick gets the shared file, a
-        # saved grade keeps the file it points at.
+    def test_an_own_look_of_the_same_name_stays_where_the_shared_one_takes_no_strength(self):
+        # Round one left NOLGIA's own look out wherever a shared look had its name. Now it gives way only where the
+        # shared one takes a strength on the grade's camera (NOL-2139 point 5): here a made-up stock with an own
+        # look's name, on the list now (a stock takes a strength on Rec.709 only).
         own = looks.BY_SLUG["golden-hour"]
-        named = [dict(l, name=own.name) if l["id"] == "northpaw-dawn" else l for l in S.LOOKS]
+        named = [dict(l, name=own.name, files_as=l["name"]) if l["id"] == "northpaw-dawn" else l for l in S.LOOKS]
         api = self.start(S.StandInSet(looks=named))
-        root = tempfile.mkdtemp(prefix="northpaw-")
-        self.addCleanup(shutil.rmtree, root, True)
-        saved = library.install_look(root, own, 1.0, "dwg", 5)
-        with open(os.path.join(root, saved.replace("/", os.sep)), "rb") as handle:
-            before = handle.read()
         from nolgia_resolve.gradewin import GradeWindow
         window = GradeWindow(Panel(api))
         window.show()
-        rows = [(row.Text[0], row.Text[1]) for row in window.items["Looks"].rows]
-        self.assertIn((filmlooks.GROUP, own.name), rows)
-        self.assertNotIn((own.family, own.name), rows)
-        self.assertEqual(engine.validate_args({"look": own.name})["film_look"], "northpaw-dawn")
-        self.assertEqual(engine.validate_args({"look": "golden-hour"})["look"], "golden-hour")  # the slug: a saved pick
-        with open(os.path.join(root, saved.replace("/", os.sep)), "rb") as handle:
-            self.assertEqual(handle.read(), before)
+        self.assertIn((filmlooks.GROUP, own.name), shown_rows(window))
+        self.assertIn((own.family, own.name), shown_rows(window))  # the Camera menu says Auto: no camera to judge by
+        pick_camera(window, "rec709")
+        self.assertNotIn((own.family, own.name), shown_rows(window))
+        pick_camera(window, "slog3")
+        self.assertIn((own.family, own.name), shown_rows(window))
+        self.assertEqual(engine.validate_args({"look": "golden-hour"})["look"], "golden-hour")  # the slug: always its own
+
+
+# ------------------------------------------------------------------ round two
+
+def shown_rows(window):
+    """The Grade window's rows a person sees: (family, name), the ones left out (Hidden) not counted."""
+    return [(row.Text[0], row.Text[1]) for row in window.items["Looks"].rows if not getattr(row, "Hidden", False)]
+
+
+def pick_camera(window, key):
+    from nolgia_resolve import gradewin
+    window.items["Camera"].CurrentIndex = [k for k, _label in gradewin.CAMERAS].index(key)
+    window.win.fire("Camera", "CurrentIndexChanged")
+
+
+def pick_row(window, family, name):
+    tree = window.items["Looks"]
+    tree.__dict__["current"] = next(i for i, row in enumerate(tree.rows) if (row.Text[0], row.Text[1]) == (family, name))
+
+
+class Stand(object):
+    """One test's stand-in: NOLGIA's API and storage for a made-up set, its certificate trusted, a LUT folder of its
+    own, and a timeline of two clips: 1 in Sony S-Log3, 2 in Rec.709."""
+
+    def __init__(self, case, film_set):
+        case.assertIsNotNone(CERTS, NEEDS_TLS)
+        self.case, self.set = case, film_set
+        self.stand = S.StandIn(film_set, CERTS).start()
+        case.addCleanup(self.stand.stop)
+        old = filmlooks.tls_context
+        filmlooks.tls_context = self.stand.client_context
+        case.addCleanup(setattr, filmlooks, "tls_context", old)
+        case.addCleanup(filmlooks.forget)
+        self.root = tempfile.mkdtemp(prefix="northpaw-grade-")
+        case.addCleanup(shutil.rmtree, self.root, True)
+        self.items = [FakeItem("A_SLOG3.mov", 0, 48, (1.0, 1.0, 1.0), 0.0),
+                      FakeItem("R_REC709.mov", 48, 96, (1.0, 1.0, 1.0), 0.0)]
+        self.ops = FakeOps(self.root, self.items)
+        self.ops.film_looks_api = self.api
+        self.said = []
+
+    def api(self):
+        return ApiClient(self.stand.api_url, S.TOKEN)
+
+    def say(self, line):
+        self.said.append(line)
+        self.stand.calls.append(("say", line))
+
+    def grade(self, **args):
+        args.setdefault("correct", False)
+        return engine.Grader(self.ops, say=self.say).run(engine.validate_args(args))
+
+    def look_rel(self, clip):
+        return node(self.items[clip - 1], "LOOK")["params"][drx.LUT_PATH]
+
+    def text(self, rel):
+        return read_rel(self.root, rel)
+
+    def refused(self, words, **args):
+        before = [(list(i.versions), [dict(n, params=dict(n["params"])) for n in i.nodes]) for i in self.items]
+        with self.case.assertRaises(CommandError) as caught:
+            self.grade(**args)
+        text = str(caught.exception)
+        for word in words:
+            self.case.assertIn(word, text)
+        self.case.assertIn("Nothing was changed", text)
+        self.case.assertEqual([(list(i.versions), i.nodes) for i in self.items], before)  # no clip changed
+        return text
+
+
+def both_lists(case, looks_=None):
+    """(which list, its Stand) for the list before 2026-12-04 and the list now, each as a subTest."""
+    for which in (S.LIST_BEFORE, S.LIST_NOW):
+        with case.subTest(which):
+            yield which, Stand(case, S.StandInSet(looks=looks_, which=which))
+
+
+OWN_250D = looks.BY_SLUG["kodak-vision3-250d-5207"]
+OWN_500T = looks.BY_SLUG["kodak-vision3-500t-5219"]
+
+
+def shared_name(own):
+    """The shared set's name for the stock an own look is: its name without "(NOLGIA)" and the stock's code."""
+    return " ".join(own.name.replace("(NOLGIA)", "").split()[:-1])
+
+
+def vision3_looks():
+    """A made-up set whose two stocks carry the shared set's two Vision3 names (their tables and files are NORTHPAW)."""
+    return [S.LOOKS[0],
+            dict(S.LOOKS[1], id="kodak-vision3-250d", name=shared_name(OWN_250D), files_as="NORTHPAW Dawn 200D"),
+            dict(S.DUSK, id="kodak-vision3-500t", name=shared_name(OWN_500T), files_as="NORTHPAW Dusk 500T"),
+            S.LOOKS[2]]
+
+
+@unittest.skipUnless(S.shutil.which("openssl"), NEEDS_TLS)
+class StrengthFromTheListTest(unittest.TestCase):
+    """Point 1: a strength exactly where the list's plan has has_strength, refused elsewhere with a plain sentence;
+    the same plugin with the list before 2026-12-04 and the list now."""
+
+    def test_the_four_cases_read_the_plan(self):
+        for which, h in both_lists(self):
+            fs = filmlooks.Fetcher(h.api(), h.root).read_list()
+            now = which == S.LIST_NOW
+            self.assertTrue(fs.layout("slog3", "northpaw-dawn").whole)               # a stock from log: whole in both
+            self.assertEqual(fs.layout("rec709", "northpaw-dawn").whole, not now)    # a stock on Rec.709: as listed
+            self.assertFalse(fs.layout("slog3", "northpaw-ember").whole)             # a grade: a strength in both
+            self.assertFalse(fs.layout("rec709", "northpaw-ember").whole)
+            self.assertEqual(fs.strength_on(fs.look("northpaw-dawn")), ["rec709"] if now else [])
+            self.assertEqual(fs.strength_on(fs.look("northpaw-ember")), ["rec709", "slog3", "vlog"])
+
+    def test_a_stock_on_rec709_takes_a_strength_only_where_the_list_gives_one(self):
+        lut_name = "NOLGIA NORTHPAW Dawn 200D Rec.709.cube"
+        for which, h in both_lists(self):
+            if which == S.LIST_BEFORE:
+                text = h.refused(["NORTHPAW Dawn 200D", "laid whole", "clip 2 in Rec.709", "no strength"],
+                                 look="northpaw-dawn", clips=[2], strength=60)
+                self.assertNotIn("log", text)  # the list says so, not a rule about log
+                self.assertEqual(h.stand.storage_requests, [])
+                out = h.grade(look="northpaw-dawn", clips=[2])
+                rel = h.look_rel(2)
+                self.assertEqual(rel, "NOLGIA Grade\\NOLGIA film looks\\Set 7\\NORTHPAW Dawn 200D for Rec.709.dctl")
+                self.assertNotIn("DEFINE_UI_PARAMS(strength", h.text(rel))
+                self.assertEqual(out["clips"][0]["film_look"]["strength"], "whole")
+                lut = cube_fn(h.root, lut_name)
+                twin = userluts.wrap_python(lut, "rec709", 1.0, whole=True)
+                for code in CODES:  # the file's own picture, whole
+                    for a, b in zip(C.dwg_to_display(twin(C.display_to_dwg(code))), lut(code)):
+                        self.assertAlmostEqual(a, b, delta=2e-5)
+            else:
+                out = h.grade(look="northpaw-dawn", clips=[2], strength=60)
+                rel = h.look_rel(2)
+                self.assertEqual(rel, "NOLGIA Grade\\NOLGIA film looks\\Set 7\\NORTHPAW Dawn 200D for Rec.709 60%.dctl")
+                self.assertIn("DEFINE_UI_PARAMS(strength, Strength, DCTLUI_SLIDER_FLOAT, 0.60", h.text(rel))
+                self.assertEqual(out["clips"][0]["film_look"]["strength"], 0.6)
+
+    def test_a_stock_from_log_is_whole_and_a_grade_takes_a_strength_with_either_list(self):
+        for which, h in both_lists(self):
+            h.refused(["NORTHPAW Dawn 200D", "laid whole", "clip 1 in Sony S-Log3"], look="northpaw-dawn", clips=[1],
+                      strength=60)
+            h.grade(look="northpaw-dawn", clips=[1])
+            self.assertTrue(h.look_rel(1).endswith("NORTHPAW Dawn 200D for Sony S-Log3.dctl"))
+            self.assertNotIn("DEFINE_UI_PARAMS(strength", h.text(h.look_rel(1)))
+            out = h.grade(look="northpaw-ember", strength=50)
+            for clip, camera in ((1, "Sony S-Log3"), (2, "Rec.709")):
+                rel = h.look_rel(clip)
+                self.assertTrue(rel.endswith("NORTHPAW Ember for %s 50%%.dctl" % camera), rel)
+                self.assertIn("DEFINE_UI_PARAMS(strength, Strength, DCTLUI_SLIDER_FLOAT, 0.50", h.text(rel))
+            self.assertEqual([c["film_look"]["strength"] for c in out["clips"]], [0.5, 0.5])
+
+    def test_the_words_say_where_it_takes_a_strength(self):
+        for which, h in both_lists(self):
+            now = which == S.LIST_NOW
+            listing = engine.Grader(h.ops).run(engine.validate_args({"action": "looks"}))
+            dawn, ember = listing["film_looks"]
+            self.assertEqual(dawn["strength_on"], ["rec709"] if now else [])
+            self.assertEqual(ember["strength_on"], ["rec709", "slog3", "vlog"])
+            self.assertIn("10 to 100% on a Rec.709 clip" if now else "whole on every clip", dawn["strength"])
+            self.assertIn("10 to 100%", ember["strength"])
+            fs = filmlooks.last()
+            self.assertIn("On a Rec.709 clip: its Rec.709 file, %s." % ("at the strength set" if now else "whole"),
+                          fs.row_text(fs.look("northpaw-dawn")))
+            self.assertIn("at the strength set", fs.row_text(fs.look("northpaw-ember")))
+
+    def test_a_plan_the_plugin_cannot_lay_is_refused_by_name(self):
+        data = S.StandInSet().listing()
+        conversion = data["plans"][0]["files"]  # rec709, none: no file
+        for plan in data["plans"]:
+            if (plan["camera"], plan["look"]) == ("slog3", "northpaw-ember"):
+                plan["strength_file"] = plan["files"][0]  # the conversion: this plugin mixes the last file only
+            if (plan["camera"], plan["look"]) == ("vlog", "northpaw-dawn"):
+                plan["has_strength"], plan["strength_file"] = True, plan["files"][0]  # a stock from log, weaker
+        self.assertEqual(conversion, [])
+        fs = filmlooks.FilmSet(data)
+        for camera, look in (("slog3", "northpaw-ember"), ("vlog", "northpaw-dawn")):
+            with self.assertRaises(filmlooks.FilmLookError) as caught:
+                fs.layout(camera, look)
+            self.assertIn("update NOLGIA for DaVinci Resolve", str(caught.exception))
+        self.assertFalse(fs.takes_strength("vlog", "northpaw-dawn"))
+        self.assertTrue(fs.layout("slog3", "northpaw-dawn").whole)
+
+
+@unittest.skipUnless(S.shutil.which("openssl"), NEEDS_TLS)
+class OneNameOnePictureTest(unittest.TestCase):
+    """Point 2: NOLGIA's own Vision3 250D and 500T and the shared set's two Vision3 stocks."""
+
+    def test_an_own_look_gives_way_only_where_the_shared_one_takes_a_strength(self):
+        for which in (S.LIST_BEFORE, S.LIST_NOW):
+            fs = filmlooks.FilmSet(S.StandInSet(looks=vision3_looks(), which=which).listing())
+            for camera in ("auto", None, "slog3", "vlog", "flog2c", "rec709"):
+                left_out = {OWN_250D.slug, OWN_500T.slug} if (which == S.LIST_NOW and camera == "rec709") else set()
+                self.assertEqual(filmlooks.hidden_own(fs, looks.LOOKS, camera), left_out, (which, camera))
+        self.assertIs(filmlooks.own_of(shared_name(OWN_250D), looks.LOOKS), OWN_250D)
+        self.assertIs(filmlooks.own_of("Vision3 250D", looks.LOOKS), OWN_250D)
+        self.assertIs(filmlooks.own_of("kodak-vision3-500t", looks.LOOKS), OWN_500T)
+        for word in ("Classic", "Print", "250D", "Warm", "Night Blue", "Kodak 2383"):
+            self.assertIsNone(filmlooks.own_of(word, looks.LOOKS), word)
+
+    def test_the_library_s_rows_signed_in(self):
+        from nolgia_resolve.gradewin import GradeWindow
+        for which, h in both_lists(self, vision3_looks()):
+            window = GradeWindow(Panel(h.api))
+            window.show()
+            group = [name for family, name in shown_rows(window) if family == filmlooks.GROUP]
+            self.assertEqual(group, [shared_name(OWN_250D), shared_name(OWN_500T), "NORTHPAW Ember"])
+            for camera in ("auto", "slog3", "vlog", "rec709", "flog2c", "auto"):
+                pick_camera(window, camera)
+                rows = shown_rows(window)
+                gone = which == S.LIST_NOW and camera == "rec709"
+                for own in (OWN_250D, OWN_500T):
+                    self.assertEqual((own.family, own.name) in rows, not gone, (which, camera, own.name))
+                self.assertEqual(len([r for r in rows if r[0] == filmlooks.GROUP]), 3)
+
+    def test_the_library_s_rows_signed_out(self):
+        from nolgia_resolve.gradewin import FILM_SIGN_IN, GradeWindow
+        window = GradeWindow(Panel())
+        window.show()
+        for camera in ("auto", "rec709", "slog3"):
+            pick_camera(window, camera)
+            rows = shown_rows(window)
+            self.assertEqual([name for family, name in rows if family == filmlooks.GROUP], [FILM_SIGN_IN])
+            for own in (OWN_250D, OWN_500T):
+                self.assertIn((own.family, own.name), rows)
+
+    def test_a_saved_grade_with_an_own_vision3_keeps_its_picture_and_still_applies(self):
+        for which, h in both_lists(self, vision3_looks()):
+            h.grade(look=OWN_250D.slug, clips=[2], strength=60)  # a grade made before: NOLGIA's own, on Rec.709
+            saved = h.look_rel(2)
+            self.assertEqual(saved, "NOLGIA Grade\\Looks\\Negative\\Kodak Vision3 250D 5207 NOLGIA 60%.dctl")
+            with open(os.path.join(h.root, saved.replace("\\", os.sep)), "rb") as handle:
+                before = handle.read()
+            # A new pick of the shared stock on the other clip, and the window open on Rec.709.
+            h.grade(look="kodak-vision3-250d", clips=[1])
+            from nolgia_resolve.gradewin import GradeWindow
+            window = GradeWindow(Panel(h.api))
+            window.show()
+            pick_camera(window, "rec709")
+            self.assertEqual(h.look_rel(2), saved)
+            with open(os.path.join(h.root, saved.replace("\\", os.sep)), "rb") as handle:
+                self.assertEqual(handle.read(), before)
+            # Which one each clip holds, as `inspect` says it.
+            seen = engine.Grader(h.ops).run(engine.validate_args({"action": "inspect"}))
+            self.assertEqual(seen["clips"][1]["look"], {"library": "NOLGIA's own looks", "slug": OWN_250D.slug,
+                                                        "name": OWN_250D.name, "strength": 60})
+            self.assertEqual(seen["clips"][0]["look"], {"library": filmlooks.GROUP, "name": shared_name(OWN_250D),
+                                                        "camera": "Sony S-Log3", "strength": "whole"})
+            # Asked for by its own name or slug it still applies, signed in with either list and signed out.
+            for api in (h.api, lambda: None):
+                h.ops.film_looks_api = api
+                for word in (OWN_250D.name, OWN_250D.slug):
+                    out = h.grade(look=word, clips=[2], strength=60, action="look")
+                    self.assertEqual((out["look"], h.look_rel(2)), (OWN_250D.slug, saved))
+                    self.assertNotIn("film_look", out)
+            h.ops.film_looks_api = h.api
+
+    def test_the_agent_s_word_for_a_vision3(self):
+        for which, h in both_lists(self, vision3_looks()):
+            now = which == S.LIST_NOW
+            # A Rec.709 clip at 60%: the shared one where the list gives it a strength there, else NOLGIA's own.
+            out = h.grade(look="Vision3 250D", clips=[2], strength=60)
+            if now:
+                self.assertEqual(out["film_look"]["name"], shared_name(OWN_250D))
+                self.assertNotIn("look_note", out)
+                self.assertTrue(h.look_rel(2).endswith("Kodak Vision3 250D for Rec.709 60%.dctl"))
+            else:
+                self.assertEqual(out["look"], OWN_250D.slug)
+                self.assertNotIn("film_look", out)
+                for word in (shared_name(OWN_250D), "no strength", "clip 2 in Rec.709", OWN_250D.name, "60%"):
+                    self.assertIn(word, out["look_note"])
+                self.assertTrue(h.look_rel(2).endswith("Kodak Vision3 250D 5207 NOLGIA 60%.dctl"))
+            # A log clip at 60%: the shared one takes none there with either list, so NOLGIA's own, and it says so.
+            out = h.grade(look="Vision3 250D", clips=[1], strength=60)
+            self.assertEqual(out["look"], OWN_250D.slug)
+            for word in ("no strength", "clip 1 in Sony S-Log3", OWN_250D.name):
+                self.assertIn(word, out["look_note"])
+            # At 100%: the shared one on both clips.
+            out = h.grade(look="vision3 500t")
+            self.assertEqual(out["film_look"]["name"], shared_name(OWN_500T))
+            self.assertEqual([c["film_look"]["strength"] for c in out["clips"]], ["whole", 1.0 if now else "whole"])
+            # Signed out: NOLGIA's own, and it says why.
+            h.ops.film_looks_api = lambda: None
+            out = h.grade(look="Vision3 250D", clips=[2])
+            self.assertEqual(out["look"], OWN_250D.slug)
+            self.assertIn("sign in", out["look_note"])
+            h.ops.film_looks_api = h.api
+            # The Grade window's pick of the shared one is that one only: refused where it takes no strength.
+            text = h.refused(["laid whole", "clip 1 in Sony S-Log3"], film_look="kodak-vision3-250d", clips=[1],
+                             strength=60)
+            self.assertIn(OWN_250D.name, text)  # the refusal names the own one that does take a strength there
+
+    def test_the_agent_s_list_of_looks(self):
+        for which, h in both_lists(self, vision3_looks()):
+            for camera in ("auto", "slog3", "rec709"):
+                listing = engine.Grader(h.ops).run(engine.validate_args({"action": "looks", "camera": camera}))
+                slugs = [l["slug"] for l in listing["looks"]]
+                gone = which == S.LIST_NOW and camera == "rec709"
+                for own in (OWN_250D, OWN_500T):
+                    self.assertEqual(own.slug in slugs, not gone, (which, camera))
+                pairs = dict((p["own"], p) for p in listing["film_looks_same_stock"])
+                self.assertEqual(pairs[OWN_250D.slug]["film_look"], "kodak-vision3-250d")
+                self.assertEqual(pairs[OWN_250D.slug]["strength_on"], ["rec709"] if which == S.LIST_NOW else [])
+                self.assertIn("film_looks_same_stock_note", listing)
+
+
+@unittest.skipUnless(S.shutil.which("openssl"), NEEDS_TLS)
+class PauseTest(unittest.TestCase):
+    """Point 3: the words before each network call on Resolve's main thread, the list off it where the plugin already
+    can, and an end to every wait."""
+
+    def test_the_numbers(self):
+        self.assertEqual((filmlooks.NET_TIMEOUT, filmlooks.FILE_SECONDS), (10.0, 30.0))
+        self.assertEqual(filmlooks.GETTING, "Getting NOLGIA film looks\u2026")
+        self.assertEqual(filmlooks.size_words(1234567), "1.2 MB")
+        self.assertEqual(filmlooks.size_words(800), "1 KB")
+
+    def test_the_words_come_before_each_call(self):
+        h = Stand(self, S.StandInSet())
+        h.grade(look="northpaw-ember")
+        calls = h.stand.calls
+        self.assertLess(calls.index(("say", filmlooks.GETTING)), calls.index(("api", "/v1/film-looks")))
+        fetched = [e for e in h.set.entries if e["file"] in ("NOLGIA Sony S-Log3 to Rec.709.cube",
+                                                            "NOLGIA Grade NORTHPAW Ember.cube")]
+        self.assertEqual(len(fetched), 2)
+        for entry in fetched:
+            line = "%s: %s (%s)\u2026" % (filmlooks.GETTING[:-1], entry["file"], filmlooks.size_words(entry["nlut_bytes"]))
+            self.assertLess(calls.index(("say", line)), calls.index(("api", "/v1/film-looks/files/" + entry["nlut_sha256"])))
+        del calls[:]
+        h.grade(look="northpaw-ember")  # the files are there: no file words, no file fetched
+        self.assertEqual([c for c in calls if c[0] == "storage" or (c[0] == "say" and c[1] != filmlooks.GETTING)], [])
+
+    def test_the_window_shows_its_words_while_the_list_comes(self):
+        from nolgia_resolve.gradewin import FILM_GETTING, GradeWindow
+        h = Stand(self, S.StandInSet())
+        h.stand.list_delay = 30  # the list does not come until the test lets it
+        events = queue.Queue()
+        window = GradeWindow(Panel(h.api, events=events))
+        window.show()
+        self.assertEqual(FILM_GETTING, filmlooks.GETTING)
+        group = [name for family, name in shown_rows(window) if family == filmlooks.GROUP]
+        self.assertEqual(group, [FILM_GETTING])
+        self.assertIn((looks.LOOKS[0].family, looks.LOOKS[0].name), shown_rows(window))  # the rest is there to use
+        h.stand.gate.set()
+        window.film_thread.join(10)
+        self.assertFalse(window.film_thread.is_alive())
+        self.assertEqual([name for family, name in shown_rows(window) if family == filmlooks.GROUP], [FILM_GETTING])
+        while not events.empty():  # the window's timer on Resolve's main thread
+            events.get_nowait()()
+        group = [name for family, name in shown_rows(window) if family == filmlooks.GROUP]
+        self.assertEqual(group, ["NORTHPAW Dawn 200D", "NORTHPAW Ember"])
+
+    def test_the_window_s_grade_says_each_file_before_it_is_fetched(self):
+        from nolgia_resolve.gradewin import GradeWindow
+        h = Stand(self, S.StandInSet())
+        window = GradeWindow(Panel(h.api, ops=h.ops))
+        window.show()
+        statuses = []
+        window._status = lambda text: (statuses.append(text), h.stand.calls.append(("say", text)))
+        pick_row(window, filmlooks.GROUP, "NORTHPAW Ember")
+        window.items["Correct"].Checked = False
+        listed = len([c for c in h.stand.calls if c == ("api", "/v1/film-looks")])
+        relayouts = window.win.relayouts
+        window._run("apply")
+        self.assertTrue(statuses[-1].startswith("Graded 2 clips"), statuses)
+        lines = [t for t in statuses if t.startswith(filmlooks.GETTING[:-1] + ":")]
+        self.assertEqual(len(lines), 2, statuses)
+        for line in lines:
+            entry = next(e for e in h.set.entries if e["file"] in line)
+            calls = h.stand.calls
+            self.assertLess(calls.index(("say", line)), calls.index(("api", "/v1/film-looks/files/" + entry["nlut_sha256"])))
+        self.assertGreater(window.win.relayouts, relayouts + 2)  # each line laid out before the call
+        # The grade used the list the window showed: no second read of the list on Resolve's main thread.
+        self.assertEqual(len([c for c in h.stand.calls if c == ("api", "/v1/film-looks")]), listed)
+
+    def test_the_agent_s_list_is_read_before_resolve_runs_the_grade(self):
+        h = Stand(self, S.StandInSet())
+        command = type("Command", (), {"kind": "grade",
+                                       "args": engine.validate_args({"look": "northpaw-ember", "correct": False})})()
+        box = {}
+        worker = threading.Thread(target=lambda: box.update(prepared=ops_module.prepare_grade(command, h.api, h.say)))
+        worker.start()  # the worker thread, as runtime.Controller._prepare runs it
+        worker.join(30)
+        self.assertIn("film_set", box["prepared"])
+        listed = len(h.stand.api_requests)
+        del h.stand.calls[:]
+        out = engine.Grader(h.ops, say=h.say, prepared=box["prepared"]).run(command.args)
+        self.assertEqual(out["film_look"]["name"], "NORTHPAW Ember")
+        self.assertNotIn(("api", "/v1/film-looks"), h.stand.calls)  # Resolve's main thread never waited on the list
+        self.assertNotIn(("say", filmlooks.GETTING), h.stand.calls)
+        self.assertGreater(len(h.stand.api_requests), listed)       # the links, one per file
+        self.assertIsNone(ops_module.prepare_grade(type("Command", (), {
+            "kind": "grade", "args": engine.validate_args({"look": "neutral-film"})})(), h.api, h.say))
+        # NOLGIA's own Ops hands what was prepared to the grade it runs on the main thread.
+        seen = []
+
+        class Grader(object):
+            def __init__(self, ops, log, prepared=None):
+                seen.append(prepared)
+
+            def run(self, args):
+                return {}
+
+        old = ops_module.grading_engine.Grader
+        ops_module.grading_engine.Grader = Grader
+        try:
+            fake = type("Ops", (), {"log": staticmethod(lambda message: None)})()
+            ops_module.Ops.do_grade(fake, command.args, box["prepared"], command)
+        finally:
+            ops_module.grading_engine.Grader = old
+        self.assertEqual(seen, [box["prepared"]])
+
+    def test_a_dead_network_ends_in_a_sentence(self):
+        h = Stand(self, S.StandInSet())
+        self.addCleanup(setattr, filmlooks, "NET_TIMEOUT", filmlooks.NET_TIMEOUT)
+        filmlooks.NET_TIMEOUT = 0.3
+        h.stand.list_delay = 30
+        started = time.monotonic()
+        text = h.refused(["no answer in 0.3 s", "Check the connection"], look="northpaw-ember")
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(h.said, [filmlooks.GETTING])
+        self.assertNotIn("Traceback", text)
+
+    def test_a_slow_download_is_stopped(self):
+        h = Stand(self, S.StandInSet())
+        self.addCleanup(setattr, filmlooks, "FILE_SECONDS", filmlooks.FILE_SECONDS)
+        filmlooks.FILE_SECONDS = 0.5
+        h.stand.trickle = 0.3  # the bytes come, 64 at a time
+        fs = filmlooks.Fetcher(h.api(), h.root).read_list()
+        entry = h.set.entry("NOLGIA Grade NORTHPAW Ember.cube")
+        self.assertGreater(entry["nlut_bytes"], 64 * 2)
+        started = time.monotonic()
+        with self.assertRaises(filmlooks.FilmLookError) as caught:
+            filmlooks.Fetcher(h.api(), h.root).ensure(fs, entry)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIn("took longer than 0.5 s", str(caught.exception))
+        self.assertIn(entry["file"], str(caught.exception))
+        self.assertEqual(files_under(h.root), [])  # nothing half-written
 
 
 if __name__ == "__main__":

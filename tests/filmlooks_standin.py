@@ -22,6 +22,12 @@ import threading
 import urllib.parse
 import zlib
 
+# The two lists NOLGIA's API has given (NOL-2139): before 2026-12-04 only a grade took a strength; since then a film
+# stock on Rec.709 takes one too. A stock from a camera's log takes none in either. The plugin reads which from each
+# plan's has_strength, so the tests run both with no change to the plugin between them.
+LIST_BEFORE = "the list before 2026-12-04"
+LIST_NOW = "the list now"
+
 TOKEN = "northpaw-token"
 SECRET = "X-Northpaw-Signature=northpaw-secret-"  # the signed part of a link, which must never be logged or shown
 
@@ -90,16 +96,28 @@ LOOKS = [
     {"id": "northpaw-dawn", "name": "NORTHPAW Dawn 200D", "kind": "stock", "detail": "Made-up daylight stock"},
     {"id": "northpaw-ember", "name": "NORTHPAW Ember", "kind": "grade", "detail": "Made-up warm grade"},
 ]
+# A second made-up stock, for a set with two stocks. A look may carry "files_as": the NORTHPAW name its made-up files
+# are named by when the test gives the look another name (it is not part of the list).
+DUSK = {"id": "northpaw-dusk", "name": "NORTHPAW Dusk 500T", "kind": "stock", "detail": "Made-up tungsten stock"}
 
 
-def file_names():
+def _label(look):
+    return look.get("files_as") or look["name"]
+
+
+def file_names(looks=None):
     """{(kind, camera id, look id): file name}, by the rule the API's list carries."""
+    looks = looks or LOOKS
     out = {}
     for cam in CAMERAS:
         if cam["id"] != "rec709":
             out[("conversion", cam["id"], None)] = "NOLGIA %s to Rec.709.cube" % cam["input"]
-        out[("stock", cam["id"], "northpaw-dawn")] = "NOLGIA NORTHPAW Dawn 200D %s.cube" % cam["input"]
-    out[("grade", "rec709", "northpaw-ember")] = "NOLGIA Grade NORTHPAW Ember.cube"
+        for look in looks:
+            if look["kind"] == "stock":
+                out[("stock", cam["id"], look["id"])] = "NOLGIA %s %s.cube" % (_label(look), cam["input"])
+    for look in looks:
+        if look["kind"] == "grade":
+            out[("grade", "rec709", look["id"])] = "NOLGIA Grade %s.cube" % _label(look)
     return out
 
 
@@ -112,11 +130,12 @@ def gains_for(index):
 class StandInSet(object):
     """The made-up set: the packed files (by nlut_sha256), their tables, and the list."""
 
-    def __init__(self, points=5, version=7, looks=None):
-        self.points, self.version = points, version
+    def __init__(self, points=5, version=7, looks=None, which=LIST_NOW):
+        assert which in (LIST_BEFORE, LIST_NOW)
+        self.points, self.version, self.which = points, version, which
         self.looks = looks or LOOKS
         self.blobs, self.tables, self.entries = {}, {}, []
-        names = file_names()
+        names = file_names(self.looks)
         for index, ((kind, camera, look), name) in enumerate(sorted(names.items(), key=lambda kv: kv[1])):
             if kind == "conversion":
                 values = identity(points) if camera == "vlog" else tinted(points, *gains_for(index))
@@ -137,11 +156,19 @@ class StandInSet(object):
     def entry(self, name):
         return next(e for e in self.entries if e["file"] == name)
 
+    def takes_strength(self, camera, look):
+        """The API's rule for has_strength (nolgia-api internal/filmlooks): a grade always; a stock on Rec.709 in the
+        list now; a stock from a camera's log never."""
+        if look["kind"] == "grade":
+            return True
+        return look["kind"] == "stock" and camera == "rec709" and self.which == LIST_NOW
+
     def plans(self):
         """The API's rule, as its list carries it: a stock is its one file for the camera; a grade is the camera's
-        conversion (none for Rec.709), then the grade; no look is the conversion alone."""
+        conversion (none for Rec.709), then the grade; no look is the conversion alone. A plan with a strength names
+        the file the strength mixes (strength_file): the last one."""
         out = []
-        names = file_names()
+        names = file_names(self.looks)
         for cam in CAMERAS:
             for look in self.looks:
                 if look["kind"] == "stock":
@@ -152,7 +179,7 @@ class StandInSet(object):
                         files.append(names[("grade", "rec709", look["id"])])
                 plan = {"camera": cam["id"], "look": look["id"],
                         "files": [self.entry(f)["nlut_sha256"] for f in files],
-                        "has_strength": look["kind"] == "grade"}
+                        "has_strength": self.takes_strength(cam["id"], look)}
                 if plan["has_strength"] and plan["files"]:
                     plan["strength_file"] = plan["files"][-1]
                 out.append(plan)
@@ -160,8 +187,9 @@ class StandInSet(object):
 
     def listing(self):
         return {"set_version": self.version, "pack_format": 1, "points": self.points, "strength_min": 10,
-                "strength_max": 100, "cameras": CAMERAS, "looks": self.looks, "files": self.entries,
-                "plans": self.plans()}
+                "strength_max": 100, "cameras": CAMERAS,
+                "looks": [dict((k, v) for k, v in look.items() if k != "files_as") for look in self.looks],
+                "files": self.entries, "plans": self.plans()}
 
 
 # ------------------------------------------------------------------ a certificate for 127.0.0.1, made per run
@@ -194,6 +222,13 @@ class _Quiet(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass  # a client that gave up (a timeout test) closes its end; that is not the test's failure
+
+
 class StandIn(object):
     """The API's two film look routes over HTTP, and a storage host over HTTPS, both on 127.0.0.1."""
 
@@ -208,6 +243,10 @@ class StandIn(object):
         self.link_scheme = "https"
         self.list_status = 200
         self.link_status = None     # an error status for every link request
+        self.list_delay = 0.0       # seconds the API waits before it answers the list (a slow or dead network)
+        self.trickle = 0.0          # seconds storage waits between 64-byte pieces of a file
+        self.calls = []             # in order: ("api", path), ("storage", path), and what a test adds ("say", line)
+        self.gate = threading.Event()  # set when the stand-in stops, so no answer waits on after its test
         self._links = 0
         self.servers = []
 
@@ -218,9 +257,12 @@ class StandIn(object):
             def do_GET(self):
                 auth = self.headers.get("Authorization")
                 stand.api_requests.append((self.path, auth))
+                stand.calls.append(("api", self.path))
                 if auth != "Bearer " + TOKEN:
                     return self.problem(401, "unauthorized", "Sign in again.")
                 if self.path == "/v1/film-looks":
+                    if stand.list_delay:
+                        stand.gate.wait(stand.list_delay)
                     if stand.list_status != 200:
                         return self.problem(stand.list_status, "unavailable", "The list is not available.")
                     return self.send(200, stand.set.listing())
@@ -256,6 +298,7 @@ class StandIn(object):
         class Storage(_Quiet):
             def do_GET(self):
                 stand.storage_requests.append((self.path, dict(self.headers.items())))
+                stand.calls.append(("storage", self.path.split("?")[0]))
                 sha = urllib.parse.urlsplit(self.path).path.rsplit("/", 1)[1].split(".")[0]
                 if sha in stand.redirect:
                     self.send_response(302)
@@ -273,14 +316,21 @@ class StandIn(object):
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(blob)))
                 self.end_headers()
-                self.wfile.write(blob)
+                if not stand.trickle:
+                    self.wfile.write(blob)
+                    return
+                for start in range(0, len(blob), 64):  # a slow network: the bytes come, but slowly
+                    if stand.gate.wait(stand.trickle):
+                        return
+                    self.wfile.write(blob[start:start + 64])
+                    self.wfile.flush()
 
-        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        storage = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Storage)
+        api = _Server(("127.0.0.1", 0), Api)
+        storage = _Server(("127.0.0.1", 0), Storage)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(self.certs["cert"], self.certs["key"])
         storage.socket = ctx.wrap_socket(storage.socket, server_side=True)
-        plain = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Storage)  # the same storage without TLS
+        plain = _Server(("127.0.0.1", 0), Storage)  # the same storage without TLS
         for server in (api, storage, plain):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.servers.append(server)
@@ -290,6 +340,7 @@ class StandIn(object):
         return self
 
     def stop(self):
+        self.gate.set()
         for server in self.servers:
             server.shutdown()
             server.server_close()
