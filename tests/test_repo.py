@@ -11,7 +11,7 @@ import support
 EM_DASH = chr(0x2014)
 PLUGIN = support.PLUGIN_DIR
 CUSTOMER_FILES = ["NOLGIA.py", "nolgia_resolve/__init__.py", "nolgia_resolve/panel.py", "nolgia_resolve/runtime.py",
-                  "nolgia_resolve/ops.py", "nolgia_resolve/core/commands.py"]
+                  "nolgia_resolve/ops.py", "nolgia_resolve/core/commands.py", "nolgia_resolve/wayforward.py"]
 
 
 def plugin_files():
