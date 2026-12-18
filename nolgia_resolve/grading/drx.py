@@ -14,6 +14,8 @@ checked by applying written files and reading the graph and the picture back):
   graph.8    one per link: 1 from node, 3 to node, 7 link id
   graph.9    the input; graph.10 the output (3.1 = node count + 1, 3.4 = last node)
   a grade's parameters are {1: id, 2: value} with value {1: float} | {2: int} | {5: text}
+  graph.7.10 a node's own settings, the same {1: id, 2: value}; a Resolve FX plugin on the node (OFX)
+             is five of them (OFX_* below), its parameters by name in OFX_PARAMS's field 21
 """
 
 import struct
@@ -30,6 +32,16 @@ LUT_KIND = 0x860000A0            # 6 = .cube, 8 = .dctl
 LUT_PATH = 0x860000A1            # relative to Resolve's LUT folder, backslashes
 
 OFFSET_CODE = 0.18333            # measured: Offset 0.1 moves every code value by 0.01833
+
+# A node's own settings (graph.7.10), as Resolve Studio 21.1.1 writes a node with a Resolve FX plugin on it.
+NODE_KIND = 0xC0000001           # {2: 2} on every corrector node
+OFX_PLUGIN = 0xC0000049          # the plugin's id, text
+OFX_INSTANCE = 0xC000005E        # "<context>_<a new UUID>_<node id>", text
+OFX_STATE = 0xC0000063           # {4: 0}
+OFX_PARAMS = 0xC0000087          # {21: OFX_MAGIC, plugin id, context, 1, then one {1: name, 2: value} per parameter}
+OFX_TAIL = 0xC00000D2            # {4: 0}
+OFX_MAGIC = 0x4F4659
+OFX_CONTEXT = "OfxImageEffectContextFilter"
 
 F32, INT, STR = "f", "i", "s"
 
@@ -151,10 +163,41 @@ def param(pid, kind, value):
     return (3, 2, [(1, 0, pid), (2, 2, inner)])
 
 
-class Node(object):
-    """One corrector node: a label and its parameters."""
+class Ofx(object):
+    """A Resolve FX (OFX) plugin on a node: its id and its parameters by name, each an int (a checkbox is 0 or 1)
+    or a text (a choice, by the name Resolve keeps it under). A parameter left out keeps the plugin's default."""
 
-    def __init__(self, label, offset=None, saturation=None, contrast=None, pivot=None, lut=None, key_gain=None):
+    def __init__(self, plugin, params):
+        self.plugin = plugin
+        self.params = dict(params)
+
+    def settings(self, node_id):
+        """The node's own settings (graph.7.10) after NODE_KIND."""
+        values = []
+        for name in sorted(self.params):  # Resolve writes them sorted by name
+            value = self.params[name]
+            if isinstance(value, bool) or isinstance(value, int):
+                inner = [(3, 0, int(value))]
+            elif isinstance(value, str):
+                inner = [(5, 2, value.encode("utf-8"))]
+            else:
+                raise ValueError("OFX parameter %s: only whole numbers and text are written" % name)
+            values.append((5, 2, [(1, 2, name.encode("utf-8")), (2, 2, inner)]))
+        block = [(1, 0, OFX_MAGIC), (2, 2, self.plugin.encode("utf-8")), (3, 2, OFX_CONTEXT.encode("utf-8")),
+                 (4, 0, 1)] + values
+        instance = "%s_%s_%d" % (OFX_CONTEXT, uuid.uuid4(), node_id)
+        return [(OFX_PLUGIN, [(5, 2, self.plugin.encode("utf-8"))]),
+                (OFX_INSTANCE, [(5, 2, instance.encode("utf-8"))]),
+                (OFX_STATE, [(4, 0, 0)]),
+                (OFX_PARAMS, [(21, 2, block)]),
+                (OFX_TAIL, [(4, 0, 0)])]
+
+
+class Node(object):
+    """One corrector node: a label and its parameters, and a Resolve FX plugin (ofx) when it has one."""
+
+    def __init__(self, label, offset=None, saturation=None, contrast=None, pivot=None, lut=None, key_gain=None,
+                 ofx=None):
         self.label = label
         self.offset = offset            # (r, g, b) Offset wheel values (OFFSET_CODE per unit)
         self.saturation = saturation    # 1.0 = no change
@@ -162,6 +205,7 @@ class Node(object):
         self.pivot = pivot
         self.lut = lut                  # path relative to the LUT folder, "/" or "\\"
         self.key_gain = key_gain
+        self.ofx = ofx                  # an Ofx
 
     def params(self):
         out = []
@@ -199,9 +243,10 @@ def graph_body(nodes, width=1920, height=1080):
         fields = [(1, 0, i), (2, 0, i), (4, 0, x), (5, 0, y)]
         if node.label:
             fields.append((6, 2, node.label.encode("utf-8")))
+        settings = [(NODE_KIND, [(2, 0, 2)])] + (node.ofx.settings(i) if node.ofx else [])
         fields += [(7, 0, 1), (8, 0, 44),
                    (9, 2, [(1, 2, [(1, 0, 1), (3, 0, 1), (6, 2, [(2, 2, grade)])]), (2, 2, bytes.fromhex("0304050612"))]),
-                   (10, 2, [(1, 2, [(1, 0, 0xC0000001), (2, 2, [(2, 0, 2)])])])]
+                   (10, 2, [(1, 2, [(1, 0, sid), (2, 2, value)]) for sid, value in settings])]
         g.append((7, 2, fields))
     n = len(nodes)
     for i in range(1, n):
