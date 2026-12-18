@@ -37,6 +37,7 @@ CUBE_POINTS = 33          # NOLGIA's looks are given to DaVinci Resolve as 33 po
 ROWS_PER_STEP = 6         # rows of a picture made in one step
 CUBE_LINES_PER_STEP = 6000
 CACHE_FILES = 3000        # pictures kept on disk; the oldest go first
+LOOKED_KEPT = 120         # looks whose answers on the frame are kept, for another strength (about 350 KB each)
 
 
 # ------------------------------------------------------------------ frames
@@ -509,7 +510,7 @@ class Painter(object):
     def __init__(self, cache, log=lambda message: None, size=SIZE):
         self.cache, self.log, self.size = cache, log, size
         self.queue = collections.deque()
-        self.looked = {}  # (frame key, source key): the look's answer for each pixel
+        self.looked = {}  # (frame key, source key): the look's answer for each pixel, flat r, g, b (array "d")
         self.failed = {}  # source key: why
         self.made = 0
         self.cached = 0
@@ -523,6 +524,11 @@ class Painter(object):
     def clear(self):
         self.queue.clear()
         self._current = None
+
+    def keep_frame(self, frame_key):
+        """Forget the looks' answers on every other frame (a new frame was read)."""
+        for lk in [lk for lk in self.looked if lk[0] != frame_key]:
+            del self.looked[lk]
 
     def add(self, tag, frame, source, strength=1.0):
         """(path or None): the picture's file when it is already made; else it is queued and step() answers it."""
@@ -577,18 +583,20 @@ class Painter(object):
         looked = self.looked.get(lk)
         w = frame.width
         if looked is None:
-            looked = []
+            looked = array.array("d")
             for y in range(0, frame.height, ROWS_PER_STEP):
-                looked.extend(source(p) for p in frame.pixels[y * w:min(frame.height, y + ROWS_PER_STEP) * w])
+                for p in frame.pixels[y * w:min(frame.height, y + ROWS_PER_STEP) * w]:
+                    looked.extend(source(p))
                 yield None
             self.looked[lk] = looked
-            if len(self.looked) > 400:
+            if len(self.looked) > LOOKED_KEPT:
                 self.looked.pop(next(iter(self.looked)))
         rows = []
         for y in range(frame.height):
             row = bytearray()
-            for p, q in zip(frame.pixels[y * w:(y + 1) * w], looked[y * w:(y + 1) * w]):
-                row.extend(display_pixel(p, q, strength))
+            at = y * w * 3
+            for x, p in enumerate(frame.pixels[y * w:(y + 1) * w]):
+                row.extend(display_pixel(p, looked[at + 3 * x:at + 3 * x + 3], strength))
             rows.append(bytes(row))
             if y % (ROWS_PER_STEP * 3) == 0:
                 yield None

@@ -223,6 +223,7 @@ class GradeWindow(object):
         if self.painter is None:
             self.painter = thumbs.Painter(self._cache(), self.panel.log)
         self.painter.clear()
+        self.painter.keep_frame(self.frame.key)
         self.painter.made = self.painter.cached = 0
         self.painter.seconds = 0.0
         self.painting_since = time.monotonic()

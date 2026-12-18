@@ -273,6 +273,12 @@ class PainterTest(Folder):
         self.assertEqual(painter.made, 3)
         # only the part of the cube the frame needs is worked out
         self.assertLess(sources[1].filled, 33 ** 3 // 4)
+        # the looks' answers are kept for the frame, and forgotten when another frame is read
+        self.assertIn((frame.key, sources[1].key), painter.looked)
+        painter.keep_frame(frame.key)
+        self.assertIn((frame.key, sources[1].key), painter.looked)
+        painter.keep_frame("another frame")
+        self.assertEqual(painter.looked, {})
         # the pictures are answered from the cache at once
         again = thumbs.Painter(cache)
         fresh = thumbs.look_source(looks.BY_SLUG["teal-orange"])
