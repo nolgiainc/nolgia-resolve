@@ -479,35 +479,40 @@ def state():
     return {"versions": item.GetVersionNameList(0), "current": (item.GetCurrentVersion() or {}).get("versionName"),
             "nodes": item.GetNodeGraph().GetNumNodes(), "stills": len(album.GetStills() or []) if album else None,
             "timelines": project.GetTimelineCount(), "page": resolve.GetCurrentPage()}
-before = state() if %(start)r else None
-if %(start)r:
-    gw.items["Strength"].Value = 30
+step = %(step)r
+state_before = state() if step == "open" else None
+if step == "open":
+    gw.items["Strength"].Value = 30  # DaVinci Resolve also sends ValueChanged for this, a moment later
     gw._on_strength(None)
     gw.preview_on_clip()
-    # the row's pick, as CurrentItemChanged gives it (a script cannot click a row)
+if step == "pick":
+    # the row's look, as CurrentItemChanged hands it over (a script cannot click a row): after the dial's own
+    # ValueChanged, which follows the list's pick (none) and so clears the look
     gw.preview.follow(looks.BY_SLUG[%(look)r].name, gw.sources[gw._source_key("look", %(look)r)], 0.3)
 p = gw.preview
-result = {"before": before, "state": state(), "busy": p.painter.busy, "after": p.shown.get("after"), "before": p.shown.get("before"),
+result = {"state_before": state_before, "state": state(), "busy": p.painter.busy, "after": p.shown.get("after"),
+          "before": p.shown.get("before"),
           "frame": [p.frame.width, p.frame.height], "what": p.frame.what, "line": p.items["PreviewLine"].Text,
           "after_text": p.items["After"].Text[:120]}
 """
 
         def preview_changes_nothing():
-            first = in_window(PREVIEW % {"start": True, "look": PREVIEW_LOOK})
-            end = time.time() + 120
-            got = first
-            while got["busy"] and time.time() < end:
+            first = in_window(PREVIEW % {"step": "open", "look": PREVIEW_LOOK})
+            time.sleep(2.0)
+            started = time.time()
+            got = in_window(PREVIEW % {"step": "pick", "look": PREVIEW_LOOK})
+            while got["busy"] and time.time() < started + 120:
                 time.sleep(0.5)
-                got = in_window(PREVIEW % {"start": False, "look": PREVIEW_LOOK})
-            got["seconds"] = round(120 - (end - time.time()), 1)
-            got["before"] = first["before"]
+                got = in_window(PREVIEW % {"step": "read", "look": PREVIEW_LOOK})
+            got["seconds_after_pick"] = round(time.time() - started, 1)
+            got["state_before"] = first["state_before"]
             numbers["preview"] = got
             print("  %s" % json.dumps(got), flush=True)
             assert not got["busy"] and got["after"] and got["before"], got
             assert "at 30%" in got["after_text"], got
             assert "clip 1, TEST NOLGIA chart slog3.tif" in got["line"], got
             assert {k: v for k, v in got["state"].items() if k != "page"} == \
-                {k: v for k, v in first["before"].items() if k != "page"}, (first["before"], got["state"])
+                {k: v for k, v in first["state_before"].items() if k != "page"}, (first["state_before"], got["state"])
             numbers["photo_preview"] = photograph("NOLGIA Preview", "preview-window")
 
         def preview_against_resolve():
