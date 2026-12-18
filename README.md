@@ -54,7 +54,8 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    - macOS: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility`
    - Linux: `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility`
 3. Start Resolve, open the Workspace > Scripts menu and choose NOLGIA. The
-   NOLGIA window opens.
+   NOLGIA window opens. Lost it? Choose NOLGIA again: the open window comes
+   back from the Dock or taskbar, onto your screen and in front.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what

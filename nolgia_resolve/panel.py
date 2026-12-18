@@ -233,10 +233,21 @@ def find_open_window(fusion):
 def bring_back_open(fusion, win, log=None):
     """NOLGIA chosen again while its window is open: this runs in the second
     run of NOLGIA.py, beside the window's own script. Brings the window back
-    where the person can use it (bringback.py) and says so in the log."""
-    from . import bringback
+    where the person can use it (bringback.py), and an open NOLGIA Grade
+    window with it (Windows only: elsewhere nothing tells an open Grade
+    window from a closed one), and says so in the log. A request window is
+    left to Show request, which turns its buttons on only after a second."""
+    from .gradewin import GRADE_ID, GRADE_TITLE
 
-    done = bringback.bring_back(win, TITLE)
+    desktop = bringback.system_desktop()
+    if bringback.is_open(GRADE_TITLE, desktop):
+        try:
+            grade = fusion.UIManager.FindWindow(GRADE_ID)
+        except Exception:
+            grade = None
+        if grade:
+            bringback.bring_back(grade, GRADE_TITLE, focus=False, desktop=desktop)
+    done = bringback.bring_back(win, TITLE, desktop=desktop)
     if log is None and current is not None:
         log = current.log
     if log is None:

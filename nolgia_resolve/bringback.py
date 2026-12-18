@@ -3,14 +3,31 @@
 """Bring a NOLGIA window back where the person can use it (NOL-2866).
 
 Choosing NOLGIA again in Workspace > Scripts while its window is open runs
-NOLGIA.py a second time. That run finds the open window (UIManager's
-FindWindow) and calls bring_back() on it: the window comes out of the Dock or
-taskbar, shows if it was hidden, moves back onto a screen when it sits off
-every screen (or mostly off), and comes to the front with the keyboard. The
-Grade button does the same for the NOLGIA Grade window, and a request window
-that shows again comes back the same way (without taking the keyboard).
+NOLGIA.py a second time, and that run finds the open window and calls
+bring_back() on it: the window comes out of the Dock or taskbar, shows if it
+was hidden, moves back onto a screen when it sits off every screen (or mostly
+off), and comes to the front with the keyboard. The Grade button does the
+same for the NOLGIA Grade window, and a request window that shows again
+comes back the same way (without taking the keyboard).
 
-UIMANAGER_PLACEHOLDER
+What UIManager does, measured in DaVinci Resolve Studio 21.1.1 on Windows 11
+(2026-12-18, a window minimized and moved with Win32 from outside):
+- Resolve runs each choice of a script in a new fuscript program, also while
+  the first one's window runs its RunLoop; FindWindow there returns the open
+  window, and the second run ends in under a second.
+- IsMinimized() says True for a minimized window. ShowNormal() takes it out
+  of the taskbar (so does setting WindowState to {"WindowNoState": True});
+  Show(), Raise(), ActivateWindow(), Hide() then Show(), SetFocus() and
+  setting Geometry leave it minimized.
+- A window hidden with Hide() reads Hidden False and Visible True; Show()
+  and ShowNormal() show it again.
+- Move() and Geometry place a window (in Qt's scaled pixels), but UIManager
+  says nothing about the screens, so whether a window is off screen is read
+  from Windows itself (Win32Desktop).
+Unproven on macOS: that ShowNormal() takes a window out of the Dock there,
+and that Raise() and ActivateWindow() bring it in front of Resolve. On macOS
+(and Linux) a window off every screen is not moved: nothing here can read
+where the screens are.
 """
 
 import os
@@ -31,17 +48,17 @@ def bring_back(win, title, focus=True, desktop=None):
     done = []
     desktop = desktop if desktop is not None else system_desktop()
     handle = _safe(lambda: desktop.find(title)) if desktop is not None else None
-    hidden = _hidden(win)
     minimized = _minimized(win)
     if minimized is None and handle is not None:
         minimized = _safe(lambda: desktop.is_minimized(handle))
-    if hidden:
+    if handle is not None and _safe(lambda: desktop.is_visible(handle)) is False:
         done.append("was hidden")
     if minimized:
         done.append("was minimized")
-        _unminimize(win)
-    _call(win, "Show")
-    if minimized and handle is not None and _safe(lambda: desktop.is_minimized(handle)):
+        _call(win, "ShowNormal")
+    else:
+        _call(win, "Show")
+    if handle is not None and _safe(lambda: desktop.is_minimized(handle)):
         _safe(lambda: desktop.restore(handle))
     if _safe(lambda: _place(desktop, handle)):
         done.append("moved onto a screen")
@@ -53,15 +70,23 @@ def bring_back(win, title, focus=True, desktop=None):
     return done
 
 
+def is_open(title, desktop=None):
+    """True when the window titled `title` is open (on show or minimized),
+    as Windows says; False when it is closed (hidden) or cannot be read.
+    UIManager cannot tell: a hidden window reads Hidden False there."""
+    desktop = desktop if desktop is not None else system_desktop()
+    if desktop is None:
+        return False
+    handle = _safe(lambda: desktop.find(title))
+    return handle is not None and bool(_safe(lambda: desktop.is_visible(handle)))
+
+
 def _safe(fn, default=None):
     """A desktop call that never stops the window showing."""
     try:
         return fn()
     except Exception:
         return default
-
-
-# ------------------------------------------------------------------ UIManager
 
 
 def _call(win, name, *args):
@@ -71,40 +96,13 @@ def _call(win, name, *args):
         return None
 
 
-def _hidden(win):
-    try:
-        return bool(win.Hidden)
-    except Exception:
-        return False
-
-
 def _minimized(win):
-    """True or False from UIManager, None when it cannot tell."""
-    return None
-
-
-def _unminimize(win):
-    pass
-
-
-def _geometry(win):
-    """[x, y, width, height] of the window from UIManager, or None."""
-    for read in (lambda: win.GetGeometry(), lambda: win.Geometry):
-        try:
-            geometry = read()
-        except Exception:
-            continue
-        try:
-            if isinstance(geometry, dict):
-                values = [geometry.get(i, geometry.get(float(i))) for i in (1, 2, 3, 4)]
-            else:
-                values = list(geometry)[:4]
-            values = [float(v) for v in values]
-            if len(values) == 4:
-                return values
-        except (TypeError, ValueError):
-            continue
-    return None
+    """True or False from UIManager's IsMinimized(), None when it cannot tell."""
+    try:
+        value = win.IsMinimized()
+    except Exception:
+        return None
+    return value if isinstance(value, bool) else None
 
 
 def _place(desktop, handle):
@@ -116,17 +114,19 @@ def _place(desktop, handle):
     areas = desktop.work_areas()
     if rect is None or not areas:
         return False
-    target = onto_screen(rect, areas)
+    target = onto_screen(rect, areas, home=_safe(desktop.home))
     if target is None:
         return False
     return bool(desktop.move(handle, target))
 
 
-def onto_screen(rect, areas):
+def onto_screen(rect, areas, home=None):
     """Where a window at `rect` (left, top, right, bottom) should go so it can
     be seen and grabbed, given the screens' work areas (same form); None when
-    it is fine where it is. It goes to the screen nearest its middle, as
-    close to where it was as fits, and no bigger than that screen."""
+    it is fine where it is. A window partly on a screen stays on the screen
+    nearest its middle; one off every screen goes to the screen of `home`
+    (Resolve's main window) when given. It moves as little as fits, and is
+    made no bigger than that screen."""
     left, top, right, bottom = rect
     width, height = right - left, bottom - top
     if width <= 0 or height <= 0:
@@ -137,7 +137,10 @@ def onto_screen(rect, areas):
     grabbable = any(_overlap_size(bar, area)[0] >= grab and _overlap_size(bar, area)[1] > 0 for area in areas)
     if seen >= MIN_ON_SCREEN * width * height and grabbable:
         return None
-    cx, cy = (left + right) / 2.0, (top + bottom) / 2.0
+    anchor = rect
+    if seen == 0 and home is not None and home[2] > home[0] and home[3] > home[1]:
+        anchor = home
+    cx, cy = (anchor[0] + anchor[2]) / 2.0, (anchor[1] + anchor[3]) / 2.0
     area = min(areas, key=lambda a: _distance(cx, cy, a))
     a_left, a_top, a_right, a_bottom = area
     new_w, new_h = min(width, a_right - a_left), min(height, a_bottom - a_top)
@@ -232,6 +235,36 @@ class Win32Desktop(object):
 
     def is_minimized(self, hwnd):
         return bool(self.user32.IsIconic(hwnd))
+
+    def is_visible(self, hwnd):
+        return bool(self.user32.IsWindowVisible(hwnd))
+
+    def home(self):
+        """The rect of Resolve's biggest window on show (its main window), or None."""
+        ctypes, wintypes, user32 = self.ctypes, self.wintypes, self.user32
+        own = ("NOLGIA", "NOLGIA Grade", "NOLGIA request")
+        best = []
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def visit(hwnd, _lparam):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value != self.pid or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            text = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, text, length + 1)
+            if text.value in own:
+                return True
+            rect = self.rect(hwnd)
+            if rect is not None:
+                best.append(((rect[2] - rect[0]) * (rect[3] - rect[1]), rect))
+            return True
+
+        user32.EnumWindows(proc(visit), 0)
+        return max(best)[1] if best else None
 
     def restore(self, hwnd):
         return bool(self.user32.ShowWindow(hwnd, self.SW_RESTORE))

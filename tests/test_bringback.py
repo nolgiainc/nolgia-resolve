@@ -36,6 +36,13 @@ class OntoScreen(unittest.TestCase):
     def test_a_window_bigger_than_the_screen_is_made_to_fit(self):
         self.assertEqual(bringback.onto_screen((-50, -50, 2050, 1250), [SCREEN]), (0, 0, 1920, 1040))
 
+    def test_a_window_off_every_screen_goes_to_resolve_s_screen(self):
+        self.assertEqual(bringback.onto_screen((-5000, -3000, -4560, -2140), [SCREEN, RIGHT], home=RIGHT),
+                         (1920, 0, 2360, 860))
+
+    def test_a_window_partly_on_a_screen_stays_on_that_screen(self):
+        self.assertEqual(bringback.onto_screen((1700, 900, 2140, 1760), [SCREEN], home=RIGHT), (1480, 180, 1920, 1040))
+
     def test_a_window_with_no_size_is_left_alone(self):
         self.assertIsNone(bringback.onto_screen((10, 10, 10, 10), [SCREEN]))
 
@@ -46,43 +53,67 @@ class BringBack(unittest.TestCase):
         self.disp = fake_ui.Dispatcher(self.ui)
         self.win = self.disp.AddWindow({"ID": "w", "WindowTitle": "NOLGIA", "Geometry": [120, 60, 440, 860]},
                                        self.ui.VGroup([self.ui.Label({"ID": "L"})]))
+        self.win.Show()
         self.desk = fake_ui.Desktop([SCREEN, RIGHT], {"NOLGIA": WIN})
 
     def test_a_normal_window_comes_to_the_front_and_stays_where_it_is(self):
-        self.win.Show()
         self.assertEqual(bringback.bring_back(self.win, "NOLGIA", desktop=self.desk), [])
         self.assertTrue(self.win.shown)
         self.assertEqual(self.desk.windows["NOLGIA"]["rect"], WIN)
-        self.assertEqual(self.desk.front, "NOLGIA")
+        self.assertEqual(self.desk.calls, [("front", "NOLGIA")])
+        self.assertGreaterEqual(self.win.raised, 1)
+        self.assertGreaterEqual(self.win.activated, 1)
+
+    def test_a_minimized_window_is_shown_normal_through_uimanager(self):
+        self.win.minimized = True
+        done = bringback.bring_back(self.win, "NOLGIA", desktop=None)  # macOS: no desktop calls
+        self.assertEqual(done, ["was minimized"])
+        self.assertFalse(self.win.minimized)
+        self.assertTrue(self.win.shown)
         self.assertGreaterEqual(self.win.raised, 1)
 
-    def test_a_minimized_window_is_restored_on_windows(self):
-        self.win.Show()
+    def test_a_minimized_window_is_restored_on_windows_too(self):
+        self.win.minimized = True
         self.desk.windows["NOLGIA"]["minimized"] = True
         done = bringback.bring_back(self.win, "NOLGIA", desktop=self.desk)
-        self.assertIn("was minimized", done)
+        self.assertEqual(done, ["was minimized"])
+        self.assertFalse(self.win.minimized)
         self.assertFalse(self.desk.windows["NOLGIA"]["minimized"])
         self.assertEqual(self.desk.windows["NOLGIA"]["rect"], WIN, "a restored window keeps its place")
         self.assertEqual(self.desk.front, "NOLGIA")
 
-    def test_a_window_off_every_screen_comes_back(self):
-        self.win.Show()
-        self.desk.windows["NOLGIA"]["rect"] = (-6000, -4000, -5560, -3140)
-        done = bringback.bring_back(self.win, "NOLGIA", desktop=self.desk)
-        self.assertEqual(done, ["moved onto a screen"])
-        self.assertEqual(self.desk.windows["NOLGIA"]["rect"], (0, 0, 440, 860))
+    def test_when_uimanager_cannot_say_windows_can(self):
+        def cannot():
+            raise TypeError("'NoneType' object is not callable")
+
+        self.win.IsMinimized = cannot
+        self.desk.windows["NOLGIA"]["minimized"] = True
+        self.assertEqual(bringback.bring_back(self.win, "NOLGIA", desktop=self.desk), ["was minimized"])
+        self.assertIn(("restore", "NOLGIA"), self.desk.calls)
 
     def test_a_hidden_window_is_shown(self):
         self.win.Hide()
-        self.win.Hidden = True
-        done = bringback.bring_back(self.win, "NOLGIA", desktop=self.desk)
-        self.assertIn("was hidden", done)
+        self.desk.windows["NOLGIA"]["visible"] = False
+        self.assertEqual(bringback.bring_back(self.win, "NOLGIA", desktop=self.desk), ["was hidden"])
         self.assertTrue(self.win.shown)
 
+    def test_a_window_off_every_screen_comes_to_resolve_s_screen(self):
+        self.desk.windows["NOLGIA"]["rect"] = (-6000, -4000, -5560, -3140)
+        self.desk.resolve = (1920, 0, 4480, 1400)
+        self.assertEqual(bringback.bring_back(self.win, "NOLGIA", desktop=self.desk), ["moved onto a screen"])
+        self.assertEqual(self.desk.windows["NOLGIA"]["rect"], (1920, 0, 2360, 860))
+
+    def test_a_window_off_every_screen_with_resolve_unknown_comes_to_the_nearest(self):
+        self.desk.windows["NOLGIA"]["rect"] = (-6000, -4000, -5560, -3140)
+        bringback.bring_back(self.win, "NOLGIA", desktop=self.desk)
+        self.assertEqual(self.desk.windows["NOLGIA"]["rect"], (0, 0, 440, 860))
+
     def test_without_focus_it_never_takes_the_keyboard(self):
-        self.win.Show()
+        self.win.minimized = True
         bringback.bring_back(self.win, "NOLGIA", focus=False, desktop=self.desk)
+        self.assertFalse(self.win.minimized)
         self.assertIsNone(self.desk.front)
+        self.assertEqual(self.win.activated, 0)
 
     def test_where_the_screens_cannot_be_read_it_still_shows_and_raises(self):
         self.win.Hide()
@@ -95,8 +126,16 @@ class BringBack(unittest.TestCase):
             def rect(self, handle):
                 raise OSError("no")
 
+            def is_visible(self, handle):
+                raise OSError("no")
+
         self.win.Hide()
         bringback.bring_back(self.win, "NOLGIA", desktop=Broken([SCREEN], {"NOLGIA": WIN}))
+        self.assertTrue(self.win.shown)
+
+    def test_a_window_not_found_on_the_desktop_still_shows(self):
+        self.win.Hide()
+        bringback.bring_back(self.win, "NOLGIA", desktop=fake_ui.Desktop([SCREEN], {}))
         self.assertTrue(self.win.shown)
 
 
