@@ -222,6 +222,7 @@ costs no NOLGIA credits.
 | `clips` | `all` (default), `selected`, `current`, or clip numbers `[1, 3]` (1 is the first clip in timeline order, as the Color page numbers them) |
 | `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
 | `transform` | `native` (default): CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve FX); `dctl`: NOLGIA's own DCTLs, as before. See "CST IN and CST OUT" below |
+| `output_gamma` | CST OUT's output gamma: `auto` (default: Rec.709-A when DaVinci Resolve runs on macOS, Gamma 2.4 on Windows and Linux), `gamma 2.4` or `rec709-a`. Also with `fx` when it writes CST OUT. See "CST OUT's output gamma" below |
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
@@ -271,7 +272,7 @@ node with its label, as SKIN is with `skin: false`:
 | 11 HALATION | `halation` (a DCTL that reads the pixels around) |
 | 12 GRAIN | always empty: the place for grain added by hand, before the look |
 | 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
-| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 Gamma 2.4: DaVinci Resolve's own Color Space Transform, set as Resolve's own DaVinci output transform; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
+| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709, Rec.709-A on macOS and Gamma 2.4 on Windows and Linux (`output_gamma`): DaVinci Resolve's own Color Space Transform, set as Resolve's own DaVinci output transform; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
 
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
@@ -300,7 +301,8 @@ working luminance:
 - CST OUT: DaVinci Wide Gamut and DaVinci Intermediate in, Rec.709 and Gamma
   2.4 out, tone mapping DaVinci from Max. Input 1000 nits, Apply Forward
   OOTF, no gamut mapping. This is exactly Resolve's own output transform
-  (0.00 levels apart on every patch).
+  (0.00 levels apart on every patch). On macOS the output gamma is Rec.709-A
+  (below).
 - A Rec.709 clip comes in through CST OUT's exact inverse (Apply Inverse
   OOTF, Max. Output 1000 nits): an untouched grade gives the clip back within
   0.35 levels, the precision of the stills.
@@ -324,6 +326,24 @@ Two cases keep NOLGIA's DCTL, each for a stated reason:
 - CST IN for a Rec.709 clip when CST OUT is the DCTL: the clip goes in through
   the inverse of the same rendering, so an untouched grade gives the clip
   back; under a film print look that is the variant with the top held.
+
+**CST OUT's output gamma (`output_gamma`).** It follows the system DaVinci
+Resolve runs on, as a colorist who tested the plugin sets it: Rec.709-A on
+macOS, Gamma 2.4 on Windows (and on Linux), unless `output_gamma` asks for one (`gamma 2.4` or `rec709-a`; the Grade window's
+**Output gamma**). Rec.709-A is the same light as Gamma 2.4, encoded with
+gamma 1.961 as Resolve's own Color Space Transform encodes it: each code
+value is the Gamma 2.4 one raised to 2.4 / 1.961. NOLGIA's display DCTL has a
+Rec.709-A file too (`CST OUT/DWG to Rec.709-A (NOLGIA display).dctl`), so a
+look that ends on a display picture gets the same output gamma as every other
+grade. A Rec.709 clip still comes in at Gamma 2.4, which is how its file is
+encoded; under a Rec.709-A CST OUT it comes back as the same light, encoded
+for Rec.709-A. The answer's `output_gamma` says which was used (`used`) and
+why (`chosen_by`: `asked`, or the default on the system), and the Grade
+window's status line says it too. The finished picture is read as the Gamma
+2.4 code values of the same light, which are the table's terms. In a colour
+managed project Resolve's own color management sets the output gamma and the
+answer's `note` says `output_gamma` was not used. The numbers are in
+`docs/resolve-fx.md`.
 
 `transform: "dctl"` gives NOLGIA's DCTLs for both nodes, as in 0.3.6. A clip
 graded before keeps its DCTL nodes: nothing but a new grade changes them, and

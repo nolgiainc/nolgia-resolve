@@ -55,8 +55,8 @@ WORKING_NITS = 1000.0
 
 # CST OUT's output gamma: the choice -> (Resolve's name, the label a person reads, the gamma it encodes with).
 # Rec.709-A is the output gamma DaVinci Resolve offers for a Mac: the same light as Gamma 2.4, encoded with gamma
-# 1.961 (colour.REC709A_GAMMA, measured in Resolve 21.1.1). A colorist on macOS picks it, on Windows and Linux
-# Gamma 2.4, so the default follows the system DaVinci Resolve runs on (default_output_gamma).
+# 1.961 (colour.REC709A_GAMMA, measured in Resolve 21.1.1). A colorist who tested the plugin picks it on macOS and
+# Gamma 2.4 on Windows, so the default follows the system DaVinci Resolve runs on (default_output_gamma).
 OUTPUT_GAMMAS = {
     "gamma 2.4": ("TWOPOINTFOUR_GAMMA", "Gamma 2.4", 2.4),
     "rec709-a": ("REC709_APPLE_GAMMA", "Rec.709-A", C.REC709A_GAMMA),
