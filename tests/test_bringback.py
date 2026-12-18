@@ -60,7 +60,7 @@ class BringBack(unittest.TestCase):
         self.assertEqual(bringback.bring_back(self.win, "NOLGIA", desktop=self.desk), [])
         self.assertTrue(self.win.shown)
         self.assertEqual(self.desk.windows["NOLGIA"]["rect"], WIN)
-        self.assertEqual(self.desk.calls, [("front", "NOLGIA")])
+        self.assertEqual(self.desk.calls, [("top", "NOLGIA"), ("front", "NOLGIA")])
         self.assertGreaterEqual(self.win.raised, 1)
         self.assertGreaterEqual(self.win.activated, 1)
 
@@ -113,6 +113,7 @@ class BringBack(unittest.TestCase):
         bringback.bring_back(self.win, "NOLGIA", focus=False, desktop=self.desk)
         self.assertFalse(self.win.minimized)
         self.assertIsNone(self.desk.front)
+        self.assertEqual(self.desk.top, "NOLGIA", "it still comes above the other windows")
         self.assertEqual(self.win.activated, 0)
 
     def test_where_the_screens_cannot_be_read_it_still_shows_and_raises(self):

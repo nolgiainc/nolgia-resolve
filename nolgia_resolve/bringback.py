@@ -63,6 +63,8 @@ def bring_back(win, title, focus=True, desktop=None):
     if _safe(lambda: _place(desktop, handle)):
         done.append("moved onto a screen")
     _call(win, "Raise")
+    if handle is not None:
+        _safe(lambda: desktop.to_top(handle))
     if focus:
         _call(win, "ActivateWindow")
         if handle is not None:
@@ -315,6 +317,16 @@ class Win32Desktop(object):
             return bool(self.user32.SetWindowPos(hwnd, 0, left, top, right - left, bottom - top, 0x0004 | 0x0010))
         finally:
             self._back(old)
+
+    def to_top(self, hwnd):
+        """Put the window above the other windows (not the always on top
+        ones) without taking the keyboard. Raise() alone left it under
+        Resolve's own window when another program had the foreground."""
+        try:
+            # HWND_TOP; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            return bool(self.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
+        except Exception:
+            return False
 
     def to_front(self, hwnd):
         try:

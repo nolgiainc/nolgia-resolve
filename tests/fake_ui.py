@@ -298,6 +298,7 @@ class Desktop:
                         for title, rect in (windows or {}).items()}
         self.calls = []
         self.front = None
+        self.top = None
         self.resolve = None  # the rect of Resolve's main window, when set
 
     def find(self, title):
@@ -329,6 +330,11 @@ class Desktop:
     def move(self, handle, rect):
         self.calls.append(("move", handle, tuple(rect)))
         self.windows[handle]["rect"] = tuple(rect)
+        return True
+
+    def to_top(self, handle):
+        self.calls.append(("top", handle))
+        self.top = handle
         return True
 
     def to_front(self, handle):

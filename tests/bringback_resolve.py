@@ -8,13 +8,16 @@ against the mock API.
 1. Builds the download into a scratch folder and runs its NOLGIA.py inside
    Resolve the way Workspace > Scripts > NOLGIA does (Fusion's RunScript in
    Resolve's fuscript program, as tests/inapp_resolve.py does). Nothing is
-   installed and no project is made or opened.
+   installed. A throwaway project ("TEST NOLGIA bringback <time>") is made
+   and opened first, so Resolve shows its editing window, and deleted at the
+   end.
 2. For each case, puts the NOLGIA window in that state from outside with
    Win32 (minimized with ShowWindow, moved off every screen with
    SetWindowPos, hidden, pushed behind Resolve's main window), runs NOLGIA.py
    again the same way, and reads the window back: IsIconic, IsWindowVisible,
    its rect and how much of it is on a monitor, and whether it is above
-   Resolve's main window.
+   Resolve's main window (Resolve's windows top first, with WS_EX_TOPMOST,
+   are printed with each reading).
 3. The same for the NOLGIA Grade window, which the Grade button opens
    (GradeWindow.show, called from code here) and NOLGIA chosen again brings
    back too.
@@ -113,7 +116,8 @@ def state(title):
     main = max(mains, key=lambda m: overlap(rect(m[0]), rect(m[0])), default=None)
     index = [x for x, t in order]
     fg = u.GetForegroundWindow()
-    return {"found": True, "iconic": bool(u.IsIconic(h)), "visible": bool(u.IsWindowVisible(h)), "rect": r,
+    top = lambda x: bool(u.GetWindowLongW(x, -20) & 0x8)  # WS_EX_TOPMOST
+    return {"order": [[t, top(x)] for x, t in order][:6],"found": True, "iconic": bool(u.IsIconic(h)), "visible": bool(u.IsWindowVisible(h)), "rect": r,
             "on_screen_pct": round(100.0 * sum(overlap(r, m) for m in monitors()) / area, 1),
             "above_resolve": bool(main) and h in index and index.index(h) < index.index(main[0]),
             "resolve_window": main[1] if main else None, "foreground": fg == h,
@@ -151,6 +155,28 @@ def main():
     with zipfile.ZipFile(e2e.build.build(os.path.join(work, "dist"))) as archive:
         archive.extractall(plugin)
     script = next(os.path.join(root, "NOLGIA.py") for root, _d, files in os.walk(plugin) if "NOLGIA.py" in files)
+    project = "TEST NOLGIA bringback " + stamp
+
+    def make_project():
+        res = e2e.helper(host, work, "setup", {"name": project})
+        assert res.get("ok"), res
+        print("  open project %r" % res.get("project"), flush=True)
+
+    if not checks.check("make and open a throwaway project", make_project):
+        e2e.helper(host, work, "teardown", {"name": project})
+        return e2e.finish(checks, work, opts, started)
+    try:
+        run(host, work, stamp, checks, script)
+    finally:
+        def delete_project():
+            res = e2e.helper(host, work, "teardown", {"name": project})
+            assert res.get("deleted"), res
+
+        checks.check("delete the throwaway project", delete_project)
+    return e2e.finish(checks, work, opts, started)
+
+
+def run(host, work, stamp, checks, script):
     server = MockBridgeServer(tokens=(TOKEN,), poll_wait_seconds=10).start()
     caller = Caller(server.root_url, TOKEN)
     config = os.path.join(work, "config")
@@ -210,7 +236,7 @@ def main():
 
     if not checks.check("the NOLGIA window opens in Resolve", opens):
         server.stop()
-        return e2e.finish(checks, work, opts, started)
+        return
 
     def case(title, action, bring_back):
         def run():
@@ -284,7 +310,6 @@ def main():
         if proc.poll() is None:
             proc.kill()
     server.stop()
-    return e2e.finish(checks, work, opts, started)
 
 
 if __name__ == "__main__":
