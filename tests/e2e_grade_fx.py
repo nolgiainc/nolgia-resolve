@@ -105,13 +105,12 @@ print("HELPER " + json.dumps(out, default=str), flush=True)
 
 # serve with the person's Grade clips click taken as given: there is no NOLGIA window in a -nogui run.
 SERVE = r'''
-import sys
-sys.path.insert(0, sys.argv[1])
-import NOLGIA
-package = NOLGIA.load()
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "nolgia_resolve.zip"))
+import nolgia_resolve
 from nolgia_resolve import ops
 ops.Ops.grade_approval = lambda self, command: None
-sys.exit(0 if package.serve() else 3)
+sys.exit(0 if nolgia_resolve.serve() else 3)
 '''
 
 
