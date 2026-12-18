@@ -292,6 +292,18 @@ class FxArgsTest(unittest.TestCase):
             validate("grade", {"action": "fx", "fx": "cst", "place": "cst_in"})
         self.assertTrue(callable(getattr(ops_module.Ops, "do_grade_fx", None)))
 
+    def test_it_waits_for_the_grade_clips_click(self):
+        class Command(object):
+            caller_label = "NOLGIA Agent"
+            args = engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_out"})
+
+        request = ops_module.Ops.grade_approval(None, Command())
+        self.assertIsNotNone(request)
+        self.assertEqual(request.approve_label, "Grade clips")
+        self.assertIn("Color Space Transform", request.title)
+        Command.args = engine.validate_args({"action": "inspect"})
+        self.assertIsNone(ops_module.Ops.grade_approval(None, Command()))
+
     def test_plain_settings(self):
         args = engine.validate_args({"action": "fx", "fx": "cst", "place": "after", "after": "SAT",
                                      "settings": {"input_color_space": "DaVinci Wide Gamut",
