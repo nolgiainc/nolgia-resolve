@@ -10,7 +10,8 @@ against the mock API.
    Resolve's fuscript program, as tests/inapp_resolve.py does). Nothing is
    installed. A throwaway project ("TEST NOLGIA bringback <time>") is made
    and opened first, so Resolve shows its editing window, and deleted at the
-   end.
+   end. Projects an earlier run of this kit left behind (same name start)
+   are deleted first; no other project is opened or changed.
 2. For each case, puts the NOLGIA window in that state from outside with
    Win32 (minimized with ShowWindow, moved off every screen with
    SetWindowPos, hidden, pushed behind Resolve's main window), runs NOLGIA.py
@@ -139,6 +140,68 @@ print("STATE " + json.dumps({"state": state(title), "monitors": monitors()}))
 '''
 
 
+# Makes, and deletes, this kit's throwaway projects. Only names that start
+# with PREFIX are ever deleted: earlier runs' leftovers first, then this run's.
+PREFIX = "TEST NOLGIA bringback "
+PROJECTS = r"""
+import json, sys, time
+import DaVinciResolveScript as dvr
+action, name, prefix = sys.argv[1], sys.argv[2], sys.argv[3]
+out = {"ok": False}
+resolve = dvr.scriptapp("Resolve")
+pm = resolve.GetProjectManager() if resolve else None
+
+
+def ours():
+    pm.GotoRootFolder()
+    return [p for p in (pm.GetProjectListInCurrentFolder() or []) if p.startswith(prefix)]
+
+
+def delete(names):
+    gone = []
+    for p in names:
+        current = pm.GetCurrentProject()
+        if current is not None and current.GetName() == p:
+            pm.CloseProject(current)
+        for _ in range(10):
+            pm.GotoRootFolder()
+            if pm.DeleteProject(p) or p not in ours():
+                gone.append(p)
+                break
+            time.sleep(1)
+    return gone
+
+
+if pm is None:
+    out["error"] = "no resolve"
+elif action == "open":
+    out["deleted_before"] = delete(ours())
+    current = pm.GetCurrentProject()
+    if current is not None and pm.GetProjectLastModifiedTime(current.GetName()) == "" and (
+            current.GetTimelineCount() or current.GetMediaPool().GetRootFolder().GetClipList()):
+        out["error"] = "the open project %r is unsaved and not empty" % current.GetName()
+    else:
+        pm.GotoRootFolder()
+        project = pm.CreateProject(name) or pm.LoadProject(name)
+        out["project"] = pm.GetCurrentProject().GetName() if pm.GetCurrentProject() else None
+        out["ok"] = out["project"] == name
+elif action == "delete":
+    out["deleted"] = delete([name])
+    out["left"] = ours()
+    out["ok"] = not out["left"]
+print("PROJECTS " + json.dumps(out), flush=True)
+"""
+
+
+def projects(host, work, action, name):
+    path = os.path.join(work, "projects.py")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(PROJECTS)
+    out = host.py([host.native(path), action, name, PREFIX], timeout=120).stdout
+    line = next((l for l in out.splitlines() if l.startswith("PROJECTS ")), None)
+    return json.loads(line[len("PROJECTS "):]) if line else {"ok": False, "error": out[-1500:]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--keep", action="store_true", help="keep the scratch folder")
@@ -155,23 +218,26 @@ def main():
     with zipfile.ZipFile(e2e.build.build(os.path.join(work, "dist"))) as archive:
         archive.extractall(plugin)
     script = next(os.path.join(root, "NOLGIA.py") for root, _d, files in os.walk(plugin) if "NOLGIA.py" in files)
-    project = "TEST NOLGIA bringback " + stamp
+    project = PREFIX + stamp
 
     def make_project():
-        res = e2e.helper(host, work, "setup", {"name": project})
+        res = projects(host, work, "open", project)
+        if res.get("deleted_before"):
+            print("  deleted an earlier run's throwaway projects: %s" % res["deleted_before"], flush=True)
         assert res.get("ok"), res
         print("  open project %r" % res.get("project"), flush=True)
 
-    if not checks.check("make and open a throwaway project", make_project):
-        e2e.helper(host, work, "teardown", {"name": project})
-        return e2e.finish(checks, work, opts, started)
-    try:
-        run(host, work, stamp, checks, script)
-    finally:
-        def delete_project():
-            res = e2e.helper(host, work, "teardown", {"name": project})
-            assert res.get("deleted"), res
+    def delete_project():
+        res = projects(host, work, "delete", project)
+        assert res.get("ok"), res
+        print("  deleted %s; none of this kit's projects left" % res.get("deleted"), flush=True)
 
+    if checks.check("make and open a throwaway project", make_project):
+        try:
+            run(host, work, stamp, checks, script)
+        finally:
+            checks.check("delete the throwaway project", delete_project)
+    else:
         checks.check("delete the throwaway project", delete_project)
     return e2e.finish(checks, work, opts, started)
 
