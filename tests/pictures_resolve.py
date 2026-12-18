@@ -184,6 +184,34 @@ def write_slog3_tiff(path, width=1920, height=1080):
         handle.write(struct.pack("<I", 0))
 
 
+def compare_files(picture_png, still_tif, frame_wh, box=None, scale=None):
+    """A row's picture (the PNG the window shows: the frame in the middle of the box, each pixel scale x scale)
+    against DaVinci Resolve's still of the clip graded with the same look, brought to the frame's size by the same
+    box filter: the differences in 8-bit levels, over every pixel and channel."""
+    from test_still import decode_png
+    from nolgia_resolve.grading import thumbs
+    box = box or thumbs.SIZE
+    scale = scale or thumbs.PNG_SCALE
+    with open(picture_png, "rb") as handle:
+        width, height, rows = decode_png(handle.read())
+    assert (width, height) == (box[0] * scale, box[1] * scale), (width, height)
+    fw, fh = frame_wh
+    left, top = (box[0] - fw) // 2, (box[1] - fh) // 2
+    theirs = thumbs.frame_from_tiff(still_tif, lambda c: list(c), fw, fh)
+    diffs = []
+    for y in range(fh):
+        row = rows[(top + y) * scale + scale // 2]
+        for x in range(fw):
+            at = ((left + x) * scale + scale // 2) * 3
+            t = theirs.pixels[y * fw + x]
+            for c in range(3):
+                diffs.append(abs(row[at + c] - min(255, max(0, int(round(t[c] * 255))))))
+    diffs.sort()
+    n = len(diffs)
+    return {"size": [fw, fh], "mean": round(sum(diffs) / float(n), 3), "p99": diffs[int(n * 0.99)], "max": diffs[-1],
+            "within_2": round(sum(1 for d in diffs if d <= 2) / float(n), 4)}
+
+
 # ------------------------------------------------------------------ Windows
 
 def windows_free_mb():
@@ -382,46 +410,33 @@ def main():
 
     if checks.check("a test clip on a timeline in a throwaway project", clip_on_timeline):
         checks.check("Refresh: every row has a picture of the clip under the playhead", from_clip)
-        COMPARE = r'''
-import os, shutil, tempfile
+        COMPARE = r"""
+import os
 from nolgia_resolve import panel
-from nolgia_resolve.grading import engine, thumbs
+from nolgia_resolve.grading import engine
 gw = panel.current.gradewin
 ops = panel.current.controller.ops
-slug, strength = %(slug)r, %(strength)r
-tag, source = next((i, s) for i, (row, s) in enumerate(gw.picture_rows) if s.key.startswith("look:" + slug + ":"))
-mine = thumbs.picture(gw.frame, source, strength)
-assert strength != 1.0 or gw.pictures.get(tag), "no picture in the row"
+slug, strength, still = %(slug)r, %(strength)r, %(still)r
+tag = next(i for i, (row, s) in enumerate(gw.picture_rows) if s.key.startswith("look:" + slug + ":"))
 item = timeline.GetCurrentVideoItem()
 before = {"versions": item.GetVersionNameList(0), "nodes": item.GetNodeGraph().GetNumNodes()}
 args = engine.validate_args({"action": "apply", "look": slug, "strength": strength, "correct": False, "skin": False,
                              "clips": "current", "camera": "auto"})
 res = engine.Grader(ops, panel.current.log).run(args)
-folder = tempfile.mkdtemp()
-try:
-    path = os.path.join(folder, "graded.tif")
-    assert ops._export_still(project, path), "no still"
-    theirs = thumbs.frame_from_tiff(path, lambda c: list(c), gw.frame.width, gw.frame.height)
-finally:
-    shutil.rmtree(folder, ignore_errors=True)
-diffs = []
-for y in range(mine.height):
-    row = mine.rows[y]
-    for x in range(mine.width):
-        t = theirs.pixels[y * mine.width + x]
-        for c in range(3):
-            diffs.append(abs(row[3 * x + c] - min(255, max(0, int(round(t[c] * 255))))))
-diffs.sort()
+exported = ops._export_still(project, still)
 item.LoadVersionByName(before["versions"][0], 0)
-result = {"look": slug, "strength": strength, "size": [mine.width, mine.height], "mean": round(sum(diffs) / len(diffs), 3),
-          "max": diffs[-1], "p99": diffs[int(len(diffs) * 0.99)], "within_2": round(sum(1 for d in diffs if d <= 2) / len(diffs), 4),
+result = {"look": slug, "strength": strength, "picture": gw.pictures.get(tag), "still": still if exported else None,
+          "frame": [gw.frame.width, gw.frame.height], "before": before,
           "graded_nodes": [n["label"] for n in res["clips"][0]["nodes"]], "camera": res["clips"][0]["camera"],
           "version": res["clips"][0]["version"]}
-'''
+"""
 
         for slug in COMPARED:
             def compare(slug=slug):
-                got = in_window(COMPARE % {"slug": slug, "strength": 1.0}, timeout=300)
+                still = os.path.join(work, "graded %s 100.tif" % slug)
+                got = in_window(COMPARE % {"slug": slug, "strength": 1.0, "still": host.native(still)}, timeout=300)
+                assert got["picture"] and got["still"], got
+                got.update(compare_files(host.local(got["picture"]), still, got["frame"]))
                 numbers.setdefault("compare", []).append(got)
                 print("  %s" % json.dumps(got), flush=True)
                 assert got["mean"] <= 2.0, got
