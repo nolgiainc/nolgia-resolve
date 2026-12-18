@@ -9,6 +9,8 @@ read from Resolve Studio 21.1.1 and checked by rendering a chart through it in R
 Resolve's own color management; docs/resolve-fx.md has the names and the numbers.
 """
 
+import sys
+
 from . import colour as C
 from . import drx
 
@@ -51,10 +53,19 @@ REC709_IN = (REC709, "TWOPOINTFOUR_GAMMA")
 # written so gives the very picture Resolve's own color management gives (0.00 levels apart on the test chart).
 WORKING_NITS = 1000.0
 
-# CST OUT's output gamma: the choice -> (Resolve's name, the label a person reads).
+# CST OUT's output gamma: the choice -> (Resolve's name, the label a person reads, the gamma it encodes with).
+# Rec.709-A is the output gamma DaVinci Resolve offers for a Mac: the same light as Gamma 2.4, encoded with gamma
+# 1.961 (colour.REC709A_GAMMA, measured in Resolve 21.1.1). A colorist on macOS picks it, on Windows and Linux
+# Gamma 2.4, so the default follows the system DaVinci Resolve runs on (default_output_gamma).
 OUTPUT_GAMMAS = {
-    "gamma 2.4": ("TWOPOINTFOUR_GAMMA", "Gamma 2.4"),
+    "gamma 2.4": ("TWOPOINTFOUR_GAMMA", "Gamma 2.4", 2.4),
+    "rec709-a": ("REC709_APPLE_GAMMA", "Rec.709-A", C.REC709A_GAMMA),
 }
+# A person's or an agent's word for one -> its key ("auto": by the system). Compared without case, spaces or
+# punctuation, so "Rec.709-A", "rec709-a" and "rec709_a" (action fx's name) are one.
+GAMMA_WORDS = {"auto": "auto", "automatic": "auto", "default": "auto", "system": "auto", "os": "auto",
+               "gamma24": "gamma 2.4", "24": "gamma 2.4", "g24": "gamma 2.4", "twopointfourgamma": "gamma 2.4",
+               "rec709a": "rec709-a", "rec709applegamma": "rec709-a", "709a": "rec709-a"}
 
 
 def node(label, in_space, in_gamma, out_space, out_gamma, tone=TONE_DAVINCI, gamut=GAMUT_NONE, **more):
@@ -84,6 +95,51 @@ def cst_in(camera, label="CST IN"):
 
 def cst_out(output_gamma="gamma 2.4", label="CST OUT"):
     """DaVinci Wide Gamut / Intermediate to Rec.709, as Resolve's own color management renders it: DaVinci tone
-    mapping from the working luminance, the forward OOTF, no gamut mapping."""
+    mapping from the working luminance, the forward OOTF, no gamut mapping; output_gamma a key of OUTPUT_GAMMAS."""
     return node(label, DWG, DI, REC709, OUTPUT_GAMMAS[output_gamma][0], doFwdOOTF=True,
                 isSrcLumMaxCustomEnabled=True, srcLumMax=WORKING_NITS)
+
+
+def running_on():
+    """sys.platform of the Python DaVinci Resolve runs the plugin in, which is the system Resolve runs on."""
+    return sys.platform
+
+
+def system_name(platform=None):
+    platform = running_on() if platform is None else platform
+    if platform == "darwin":
+        return "macOS"
+    if platform.startswith("win") or platform == "cygwin":
+        return "Windows"
+    if platform.startswith("linux"):
+        return "Linux"
+    return platform
+
+
+def default_output_gamma(platform=None):
+    """CST OUT's output gamma when none is asked for: Rec.709-A when DaVinci Resolve runs on macOS, Gamma 2.4 on
+    Windows and Linux (and any other system)."""
+    return "rec709-a" if (running_on() if platform is None else platform) == "darwin" else "gamma 2.4"
+
+
+def gamma_choice(value):
+    """A word for CST OUT's output gamma -> "auto", "gamma 2.4" or "rec709-a"; None when it is none of them. Nothing
+    given is "auto"."""
+    if value in (None, ""):
+        return "auto"
+    if not isinstance(value, str):
+        return None
+    return GAMMA_WORDS.get("".join(c for c in value.lower() if c.isalnum()))
+
+
+def output_gamma(asked="auto", platform=None):
+    """(the key CST OUT uses, why): the one asked for, else the default for the system DaVinci Resolve runs on."""
+    if asked not in (None, "", "auto"):
+        return asked, "asked"
+    return default_output_gamma(platform), "the default on %s, where DaVinci Resolve runs" % system_name(platform)
+
+
+def gamma_of_params(params):
+    """The key of a Color Space Transform's output gamma (its parameters), or None when it is not one of ours."""
+    name = (params or {}).get("outputGamma")
+    return next((k for k, v in OUTPUT_GAMMAS.items() if v[0] == name), None)

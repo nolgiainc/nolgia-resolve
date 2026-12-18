@@ -22,10 +22,12 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
     11 HALATION  (steps.py; empty unless asked)
     12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
     13 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
-    14 CST OUT   DWG/DI to Rec.709 gamma 2.4: Resolve FX Color Space Transform, tone mapping DaVinci, gamut
-                 mapping Saturation Compression; NOLGIA's display rendering (a DCTL) with `transform: "dctl"` and
-                 under a look that ends on a display (a print, a reversal, a LUT that ends on Rec.709), which
-                 comes back to DWG/DI through that rendering's exact inverse and shows as made only through it
+    14 CST OUT   DWG/DI to Rec.709: Resolve FX Color Space Transform, tone mapping DaVinci, no gamut mapping;
+                 NOLGIA's display rendering (a DCTL) with `transform: "dctl"` and under a look that ends on a
+                 display (a print, a reversal, a LUT that ends on Rec.709), which comes back to DWG/DI through that
+                 rendering's exact inverse and shows as made only through it. Output gamma Rec.709-A when
+                 DaVinci Resolve runs on macOS, Gamma 2.4 on Windows and Linux, unless `output_gamma` says
+                 (cst.output_gamma); the DCTL has a Rec.709-A file too
 
 Balance and exposure are measured from the clip's own frames, in scene light,
 after CST IN: the white of the least saturated bright pixels, and the key
@@ -243,6 +245,15 @@ def validate_args(args):
         raise CommandError("`transform` is \"native\" (CST IN and CST OUT are DaVinci Resolve's own Color Space "
                            "Transform) or \"dctl\" (NOLGIA's own DCTLs).")
     out["transform"] = TRANSFORMS[transform]
+    gamma = cst.gamma_choice(args.get("output_gamma"))
+    if gamma is None:
+        raise CommandError("`output_gamma` is CST OUT's output gamma: \"gamma 2.4\", \"rec709-a\" (Rec.709-A) or "
+                           "\"auto\" (the default: Rec.709-A when DaVinci Resolve runs on macOS, Gamma 2.4 on "
+                           "Windows and Linux).")
+    if gamma != "auto" and action not in ("apply", "fx"):
+        raise CommandError("`output_gamma` sets CST OUT's output gamma: it goes with action \"apply\" (a new "
+                           "grade) or \"fx\" (CST OUT on a grade already made).")
+    out["output_gamma"] = gamma
     out["correct"] = bool(args.get("correct", action == "apply"))
     match = args.get("match")
     if match not in (None, "", False):
@@ -349,6 +360,16 @@ def _fx_args(args):
             raise FX.FxError("`after` and `label` go with `place` after: cst_in and cst_out keep their own nodes "
                              "and labels.")
         settings = effect.check(args.get("settings"), place)
+        gamma = cst.gamma_choice(args.get("output_gamma"))
+        if gamma != "auto":
+            if place == "after":
+                raise FX.FxError("`output_gamma` sets CST OUT's output gamma. The new node's gamma is "
+                                 "settings.output_gamma.")
+            if place == "cst_in":
+                raise FX.FxError("`output_gamma` sets CST OUT's output gamma, and place cst_in leaves CST OUT as it "
+                                 "is: use place cst_out or cst_in_and_out.")
+            if "output_gamma" in settings and cst.gamma_choice(settings["output_gamma"]) != gamma:
+                raise FX.FxError("`output_gamma` and settings.output_gamma say two gammas for CST OUT: give one.")
     except FX.FxError as err:
         raise CommandError(str(err))
     return {"name": effect.name, "place": place, "after": after if place == "after" else None,
@@ -389,6 +410,13 @@ def describe_fx(args, caller="NOLGIA Agent"):
         if spec["place"] in ("cst_in", "cst_in_and_out") and not any(
                 k in spec["settings"] for k in ("input_color_space", "input_gamma")):
             lines.append("CST IN converts from the camera's log (%s)." % camera)
+        if spec["place"] in ("cst_out", "cst_in_and_out") and "output_gamma" not in spec["settings"]:
+            gamma, why = cst.output_gamma(args.get("output_gamma"))
+            if why == "asked" or spec["place"] == "cst_in_and_out":
+                lines.append("CST OUT's output gamma: %s (%s)." % (cst.OUTPUT_GAMMAS[gamma][1], why))
+            else:
+                lines.append("CST OUT's output gamma: the one it has if it is DaVinci Resolve's own %s already, else "
+                             "%s (%s)." % (effect.name, cst.OUTPUT_GAMMAS[gamma][1], why))
     lines.append("Each clip gets a new color version, \"NOLGIA grade\", holding its NOLGIA nodes as they are now "
                  "with this change; a clip with no NOLGIA grade gets NOLGIA's labelled nodes, empty but for CST IN and "
                  "CST OUT. Your own grade and the earlier versions stay in each clip's Versions menu.")
@@ -404,8 +432,9 @@ def describe(args, caller="NOLGIA Agent"):
     if args["action"] == "apply":
         cam = "found from each clip" if args["camera"] == "auto" else (
             C.CAMERAS[args["camera"]][0] if args["camera"] in C.CAMERAS else "Rec.709")
+        gamma, why = cst.output_gamma(args.get("output_gamma"))
         lines.append("Colour management: CST IN from the camera (%s) to DaVinci Wide Gamut / Intermediate, CST OUT "
-                     "to Rec.709." % cam)
+                     "to Rec.709, output gamma %s (%s)." % (cam, cst.OUTPUT_GAMMAS[gamma][1], why))
         if args.get("transform", "native") == "dctl":
             lines.append("CST IN and CST OUT are NOLGIA's own DCTLs, as asked.")
         else:
@@ -668,13 +697,17 @@ class Grader(object):
         reversal, a LUT that ends on Rec.709): such a look comes back to DWG/DI through the exact inverse of NOLGIA's
         display rendering (colour.display_to_dwg), so only that rendering's DCTL as CST OUT shows it as it was made;
         Resolve's CST with DaVinci tone mapping is another curve and would tone map the print a second time. A
-        Rec.709 clip's CST IN is the inverse of its CST OUT, so its picture comes back unchanged."""
+        Rec.709 clip's CST IN is the inverse of its CST OUT at Gamma 2.4, so its picture comes back unchanged; with
+        CST OUT at Rec.709-A it comes back as the same light, encoded for Rec.709-A. CST OUT's output gamma is
+        args' output_gamma, else the default for the system DaVinci Resolve runs on (cst.output_gamma)."""
         args = args or {}
         steps = steps or {}
         if science != "yrgb":
             return drx.Node("CST IN"), drx.Node("CST OUT"), None
         native = args.get("transform", "native") == "native"
         out_native = native and not steps.get("display_look")
+        gamma, gamma_why = cst.output_gamma(args.get("output_gamma"))
+        shown = cst.OUTPUT_GAMMAS[gamma][1]
         if camera == "rec709":
             in_native = out_native
         else:
@@ -688,12 +721,12 @@ class Grader(object):
             node_in = drx.Node("CST IN", lut=path)
             what_in = "DCTL: %s" % path
         if out_native:
-            node_out = cst.cst_out()
-            what_out = "Color Space Transform: DaVinci Wide Gamut / Intermediate to Rec.709, Gamma 2.4"
+            node_out = cst.cst_out(gamma)
+            what_out = "Color Space Transform: DaVinci Wide Gamut / Intermediate to Rec.709, %s" % shown
         else:
-            node_out = drx.Node("CST OUT", lut=library.rel(library.CST_OUT_FILE))
-            what_out = "DCTL: NOLGIA display rendering to Rec.709, Gamma 2.4"
-        info = {"cst_in": what_in, "cst_out": what_out}
+            node_out = drx.Node("CST OUT", lut=library.rel(library.CST_OUT_FILES[gamma]))
+            what_out = "DCTL: NOLGIA display rendering to Rec.709, %s" % shown
+        info = {"cst_in": what_in, "cst_out": what_out, "output_gamma": {"used": shown, "chosen_by": gamma_why}}
         if native and not out_native:
             info["cst_out_why"] = ("The look ends on a display picture and comes back to DaVinci Wide Gamut through the "
                                    "exact inverse of NOLGIA's display rendering, so CST OUT is that rendering, the one "
@@ -1062,9 +1095,12 @@ class Grader(object):
         version_now = (call(item, "GetCurrentVersion", default={}) or {}).get("versionName") or ""
         now = self.read_graph(item)
         labels = [d["label"] for d in now]
+        asked = args.get("output_gamma", "auto")
+        gamma = None  # (CST OUT's output gamma in words, how it was chosen) when this call writes CST OUT
         if labels.count("CST IN") == 1 and labels.count("CST OUT") == 1:
             nodes = self.grade_nodes(project, tl, facts, item, folder, labels)
             source = "the nodes of %s" % (version_now or "its current version")
+            fresh = False
         else:
             camera, why = (args["camera"], "given") if args.get("camera", "auto") != "auto" else detect_camera(item)
             if camera is None and place == "cst_in" and all(
@@ -1073,9 +1109,12 @@ class Grader(object):
             if camera is None:
                 raise CommandError("it has no NOLGIA grade, and NOLGIA could not tell which camera log it recorded "
                                    "in for a new one (%s). Say which with `camera`" % why)
-            nodes = self.tree(camera, science, args={"transform": "native", "skin": False})
+            nodes = self.tree(camera, science, args={"transform": "native", "skin": False, "output_gamma": asked})
             source = ("a new NOLGIA grade tree: the clip had no NOLGIA grade (its version was %s)"
                       % (version_now or "unnamed"))
+            fresh = True
+            key, why = cst.output_gamma(asked)
+            gamma = (cst.OUTPUT_GAMMAS[key][1], why)
         changes = []
         if place == "after":
             at = [i for i, node in enumerate(nodes) if node.label.lower() == spec["after"].lower()]
@@ -1096,9 +1135,21 @@ class Grader(object):
                     params, camera = self.fx_cst_in(item, args, settings, node)
                 else:
                     own = _ofx(node)
-                    base = (dict((k, v) for k, v in own.items() if k != "plugin")
-                            if own.get("plugin") == cst.PLUGIN and place == "cst_out" else cst.cst_out().ofx.params)
+                    key, why = cst.output_gamma(asked)
+                    if own.get("plugin") == cst.PLUGIN and place == "cst_out" and not fresh:
+                        # Its own settings stay, its output gamma too unless one is asked for.
+                        base = dict((k, v) for k, v in own.items() if k != "plugin")
+                        if why == "asked":
+                            base["outputGamma"] = cst.OUTPUT_GAMMAS[key][0]
+                        else:
+                            why = "kept: the output gamma CST OUT had"
+                    else:
+                        base = cst.cst_out(key).ofx.params
                     params = effect.params(settings, base)
+                    if "output_gamma" in settings:
+                        why = "asked"
+                    named = params.get("outputGamma")
+                    gamma = (FX.GAMMAS.words.get(FX.GAMMAS.plain.get(named), named), why)
                     look = next((m for m in nodes if m.label == "LOOK"), None)
                     shown = _look_on_display(_lut(look)) if look is not None else None
                     if shown:
@@ -1151,12 +1202,15 @@ class Grader(object):
         if double:
             say.append("Clip %d now converts into or out of the working space more than once (its conversions list "
                        "the nodes): take one of them away." % n)
-        return {"clip": n, "name": name, "version": version, "your_version": previous, "from": source,
-                "changed": [{"node": i + 1, "label": nodes[i].label, "was": was,
-                             "now": "%s: %s" % (effect.name, effect.words(effect.plain(params)))}
-                            for i, was, params in changes],
-                "nodes": [{"node": d["node"], "label": d["label"], "lut": d["lut"], "fx": d["fx"]} for d in back],
-                "conversions": listed, "double_conversion": double}
+        out = {"clip": n, "name": name, "version": version, "your_version": previous, "from": source,
+               "changed": [{"node": i + 1, "label": nodes[i].label, "was": was,
+                            "now": "%s: %s" % (effect.name, effect.words(effect.plain(params)))}
+                           for i, was, params in changes],
+               "nodes": [{"node": d["node"], "label": d["label"], "lut": d["lut"], "fx": d["fx"]} for d in back],
+               "conversions": listed, "double_conversion": double}
+        if gamma:
+            out["output_gamma"] = {"used": gamma[0], "chosen_by": gamma[1]}
+        return out
 
     def apply(self, args):
         started = time.time()
@@ -1194,7 +1248,8 @@ class Grader(object):
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
         before_tc = call(tl, "GetCurrentTimecode")
         results = {}
-        cst_out = None
+        cst_out = gamma_info = None
+        self.out_gamma = cst.output_gamma(args.get("output_gamma"))[0]  # read by finished_picture
         try:
             stats = {}
             for n, item in clips:
@@ -1225,6 +1280,7 @@ class Grader(object):
                 if info:
                     results[n]["cst_in"] = info["cst_in"]
                     cst_out = {"node": info["cst_out"]}
+                    gamma_info = info["output_gamma"]
                     if info.get("cst_out_why"):
                         cst_out["why"] = info["cst_out_why"]
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
@@ -1277,6 +1333,10 @@ class Grader(object):
                "finished_picture": finished_summary}
         if science == "yrgb":
             out["cst_out"] = cst_out
+            out["output_gamma"] = gamma_info
+            if gamma_info and cst.OUTPUT_GAMMAS[self.out_gamma][2] != 2.4:
+                gamma_info["finished_picture"] = ("read as the Gamma 2.4 code values of the same light: the table "
+                                                  "is in those")
         on = [label for label in LABELS if steps.get(label)]
         if on or steps.get("held") or args.get("exposure_trim"):
             out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
@@ -1309,6 +1369,9 @@ class Grader(object):
                            "correction was not measured; the look matches the project's working space%s." % (
                                mode, " (ACEScct), and SKIN and the optional steps are left empty, as they work in "
                                "DaVinci Wide Gamut" if science == "aces" else ""))
+            if args.get("output_gamma", "auto") != "auto":
+                out["note"] += (" output_gamma was not used: the project's own colour management sets the output "
+                                "gamma (Project Settings > Color Management).")
         return fit_result(out)
 
     # .......................................................... the finished picture
@@ -1349,6 +1412,11 @@ class Grader(object):
             still = None
             try:
                 still = S.read_still(path)
+                gamma = cst.OUTPUT_GAMMAS[getattr(self, "out_gamma", "gamma 2.4")][2]
+                if gamma != 2.4:
+                    # Rec.709-A code values, read as the Gamma 2.4 code values of the same light: the table's terms.
+                    # The ends (code 0 and 1) are the same in both.
+                    still["grid"] = [[C.regamma(c, gamma, 2.4) for c in p] for p in still["grid"]]
             except Exception as err:
                 failed = "its still could not be read: %s" % err
             finally:

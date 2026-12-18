@@ -378,11 +378,22 @@ def gamut_uncompress(rgb):
         return [0.0, 0.0, 0.0]
     return [ach - _uncompress((ach - c) / ach) * ach for c in rgb]
 
-def dwg_to_display(rgb_di):
-    """CST OUT: DWG/DI code values to Rec.709 gamma 2.4 code values."""
+# Rec.709-A, the output gamma DaVinci Resolve offers for a Mac, encodes with gamma 1.961: Resolve's own Color Space
+# Transform to Rec.709-A gives its Gamma 2.4 picture raised to 2.4 / 1.961 (measured in Resolve 21.1.1,
+# docs/resolve-fx.md). The light is the Gamma 2.4 picture's; only the code values differ.
+REC709A_GAMMA = 1.961
+
+
+def regamma(code, from_gamma, to_gamma):
+    """One display code value (0..1) encoded with from_gamma, encoded with to_gamma instead: the same light."""
+    return max(0.0, code) ** (from_gamma / to_gamma)
+
+
+def dwg_to_display(rgb_di, gamma=2.4):
+    """CST OUT: DWG/DI code values to Rec.709 code values, gamma 2.4 (or REC709A_GAMMA for Rec.709-A)."""
     lin = mat_vec(DWG_TO_709, [di_decode(c) for c in rgb_di])
     lin = gamut_compress(lin)
-    return [min(1.0, tone(c) ** (1.0 / 2.4)) for c in lin]
+    return [min(1.0, tone(c) ** (1.0 / gamma)) for c in lin]
 
 def display_to_dwg(rgb):
     """The exact inverse of dwg_to_display (CST IN for Rec.709 footage, and how looks are built)."""
