@@ -396,11 +396,12 @@ class Ops:
         if args.get("timeout_seconds"):
             timeout = min(timeout, args["timeout_seconds"])
         self.changed = True
+        names = sorted(namespace)
         outcome = run_python(args["code"], namespace, timeout=timeout)
         if outcome.ok:
             outcome.value = resolve_jsonable(namespace.get("result"))
         if not outcome.ok:
-            raise CommandError(outcome.error, result=outcome.result())
+            raise CommandError(run_hint(outcome.error, names), result=outcome.result())
         return outcome.result()
 
     # -------------------------------------------------------- stills
@@ -746,8 +747,8 @@ class Ops:
     # ------------------------------------------------------------ grade
 
     def grade_approval(self, command):
-        """A grade that changes clips (apply, look) waits for the person's Approve, whoever sent it."""
-        if command.args.get("action") not in ("apply", "look"):
+        """A grade that changes clips (apply, look, fx) waits for the person's Approve, whoever sent it."""
+        if command.args.get("action") not in ("apply", "look", "fx"):
             return None
         title, lines = grading_engine.describe(command.args, command.caller_label)
         return ApprovalRequest(
@@ -764,6 +765,11 @@ class Ops:
         """grade with a LUT on this computer: the kind NOLGIA's API sends when `lut`, `lut_input` or `folders` is
         given (0.3.1). Its own kind, so the API sends a LUT grade only to a plugin that has it, and a 0.3.0 plugin
         refuses it instead of grading without the LUT."""
+        return grading_engine.Grader(self, self.log).run(args)
+
+    def do_grade_fx(self, args, prepared, command):
+        """grade's action fx: a Resolve FX (the Color Space Transform first) put on a node of each clip's grade. Its
+        own kind, so NOLGIA's API sends it only to a plugin that has it, and an older plugin refuses it by kind."""
         return grading_engine.Grader(self, self.log).run(args)
 
     # ------------------------------------------------------------ save, open
@@ -1516,3 +1522,18 @@ class Finisher:
         out = {"asset_id": asset.get("id")}
         out.update(result)
         return out
+
+
+def run_hint(error, names):
+    """A `run` failure, with a line on the two mistakes code sent to DaVinci Resolve makes most: a name the run does not
+    set (each run starts afresh: nothing an earlier run defined is there), and `return` at the top level."""
+    text = error or ""
+    hints = []
+    if "NameError" in text:
+        hints.append("Each run starts afresh with only these names set: %s. Anything else the code uses it must "
+                     "define or import itself, in the same code: names from an earlier run are gone." % ", ".join(
+                         n for n in names if not n.startswith("__")))
+    if "SyntaxError" in text and "'return' outside function" in text:
+        hints.append("The code runs at the top level of a module: set `result` to what you want back instead of "
+                     "`return`.")
+    return text + ("\n\n" + " ".join(hints) if hints else "")
