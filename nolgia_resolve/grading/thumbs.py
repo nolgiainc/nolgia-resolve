@@ -6,8 +6,8 @@ A picture is what the grade would show: the frame in DaVinci Wide Gamut / Interm
 strength mixed with it in that space (as the LOOK node's DCTL does), then CST OUT to Rec.709 gamma 2.4, in 8 bits.
 
   * The frame: the clip under the playhead as DaVinci Resolve exports it (frame_from_tiff, CST IN in Python with the
-    clip's camera), or, with no clip, a reference frame made by code (reference_frame: neutral greys, skin tones, a
-    sky and saturated colours), so the list never shows empty.
+    clip's camera), or, with no clip, a reference frame made by code (reference_frame: neutral grays, skin tones, a
+    sky and saturated colors), so the list never shows empty.
   * The look: anything that takes DWG/DI to DWG/DI. NOLGIA's own looks (look_source) go through the same 33 point
     cube DaVinci Resolve is given (looks.cube_text), read between its points the way Resolve reads a cube (trilinear);
     a .cube on disk (cube_source: Resolve's own LUTs, the person's, or any file such as a shared film look) goes
@@ -71,7 +71,7 @@ def fit(src_w, src_h, box=SIZE):
     return max(8, int(round(src_w * scale))), max(8, int(round(src_h * scale)))
 
 
-# The reference frame's scene, in scene linear Rec.709 (mid grey 0.18): what a colourist looks at to judge a look.
+# The reference frame's scene, in scene linear Rec.709 (mid gray 0.18): what a colorist looks at to judge a look.
 SKY_TOP = (0.050, 0.105, 0.300)
 SKY_HORIZON = (0.400, 0.470, 0.600)
 SUN = (2.6, 2.0, 1.3)        # a glow above the horizon: highlights over white, for a look's roll off
@@ -81,7 +81,7 @@ SKIN = ((0.460, 0.300, 0.215), (0.300, 0.180, 0.110), (0.120, 0.068, 0.042))  # 
 HAIR = (0.020, 0.014, 0.010)
 CHIPS = ((0.420, 0.030, 0.030), (0.560, 0.200, 0.020), (0.560, 0.480, 0.040), (0.050, 0.280, 0.060),
          (0.030, 0.300, 0.400), (0.030, 0.055, 0.380), (0.360, 0.040, 0.300))  # red to magenta
-WEDGE = (-5.0, -4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.5)  # neutral greys, stops from 18%
+WEDGE = (-5.0, -4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.5)  # neutral grays, stops from 18%
 HORIZON = 0.44
 
 
@@ -111,7 +111,7 @@ def _scene(u, v, px):
             col = [c * (0.75 + 0.5 * light) for c in skin]
             rgb = [a + (h - a) * hair for a, h in zip(rgb, HAIR)]
             rgb = [a + (f - a) * face for a, f in zip(rgb, col)]
-    # a grey wedge and a row of saturated colours, on the right
+    # a gray wedge and a row of saturated colors, on the right
     if 0.52 <= u <= 0.98:
         k = (u - 0.52) / 0.46
         if 0.58 <= v <= 0.72:
@@ -123,8 +123,8 @@ def _scene(u, v, px):
 
 
 def reference_frame(width=SIZE[0], height=SIZE[1]):
-    """The built-in frame: a small scene made by code (a sky with a bright sun glow, three skin tones, a grey wedge
-    from 5 stops under to 2.5 stops over mid grey, seven saturated colours, the ground), in DWG/DI. The same pixels
+    """The built-in frame: a small scene made by code (a sky with a bright sun glow, three skin tones, a gray wedge
+    from 5 stops under to 2.5 stops over mid gray, seven saturated colors, the ground), in DWG/DI. The same pixels
     every time, so its pictures are cached for good."""
     m = C.REC709_TO_DWG
     px = 1.0 / height
@@ -134,7 +134,7 @@ def reference_frame(width=SIZE[0], height=SIZE[1]):
         for x in range(width):
             lin = _scene((x + 0.5) / width, v, px)
             pixels.append(tuple(C.di_encode(max(c, 0.0)) for c in C.mat_vec(m, lin)))
-    return Frame(width, height, pixels, "the built-in test frame (greys, skin tones, a sky, saturated colours)",
+    return Frame(width, height, pixels, "the built-in test frame (grays, skin tones, a sky, saturated colors)",
                  key="reference-v1-%dx%d" % (width, height), source={"kind": "reference"})
 
 
