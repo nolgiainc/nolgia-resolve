@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 NOLGIA Inc
-"""In-app proof of the look pictures in the NOLGIA Grade window (NOL-2859), in a DaVinci Resolve Studio with its
-window, on Windows (or from WSL), against the mock API.
+"""In-app proof of the look pictures in the NOLGIA Grade window (NOL-2859) and of the look preview on the clip
+(NOL-2861), in a DaVinci Resolve Studio with its window, on Windows (or from WSL), against the mock API.
 
 1. Builds the download into a scratch folder and runs its NOLGIA.py inside Resolve the way Workspace > Scripts >
    NOLGIA does (Fusion's RunScript, as tests/inapp_resolve.py does). Nothing is installed. NOLGIA's settings, and so
@@ -16,7 +16,11 @@ window, on Windows (or from WSL), against the mock API.
 4. Compares two looks' pictures with DaVinci Resolve's own still of the same clip graded with that look by the grade
    engine (no correction, no skin node; each in a new color version, put back after): the mean and largest difference
    in 8-bit levels, on the picture's own size.
-5. Closes the window, deletes the throwaway project and the NOLGIA LUT files the grade added, and quits the Resolve
+5. Preview on this clip (NOL-2861): the Strength dial at 30% and one look, the preview drawn, the clip's color
+   versions, its node count, the gallery's stills and the timelines read before and after (nothing may change), the
+   preview window photographed, the preview compared with Resolve's still of the clip graded with that look at 30%,
+   and the pictures redrawn at the dial's 30% (Pictures follow the Strength dial).
+6. Closes the window, deletes the throwaway project and the NOLGIA LUT files the grade added, and quits the Resolve
    it started.
 
 It starts DaVinci Resolve itself (with its window) unless --use-running, and refuses to start when Windows has less
@@ -47,6 +51,7 @@ from e2e_resolve import Caller, Checks, Host, MockBridgeServer, expect_ok  # noq
 TOKEN = "pictures-token"
 PREFIX = "TEST NOLGIA pictures "
 COMPARED = ("kodak-2383-print", "teal-orange")  # the looks compared with DaVinci Resolve's own still
+PREVIEW_LOOK = "teal-orange"  # the look the preview shows at 30% (NOL-2861)
 MIN_FREE_MB = 10000
 
 # Runs in ResolvePython: photographs a window by its title (PrintWindow, so a window under another still comes out).
@@ -443,8 +448,10 @@ args = engine.validate_args({"action": "apply", "look": slug, "strength": streng
 res = engine.Grader(ops, panel.current.log).run(args)
 exported = ops._export_still(project, still)
 item.LoadVersionByName(before["versions"][0], 0)
-result = {"look": slug, "strength": strength, "picture": gw.pictures.get(tag), "still": still if exported else None,
-          "frame": [gw.frame.width, gw.frame.height], "before": before,
+shown = gw.preview.shown.get("after") if %(preview)r else gw.pictures.get(tag)
+frame = gw.preview.frame if %(preview)r else gw.frame
+result = {"look": slug, "strength": strength, "picture": shown, "still": still if exported else None,
+          "frame": [frame.width, frame.height], "before": before,
           "graded_nodes": [n["label"] for n in res["clips"][0]["nodes"]], "camera": res["clips"][0]["camera"],
           "version": res["clips"][0]["version"]}
 """
@@ -452,7 +459,8 @@ result = {"look": slug, "strength": strength, "picture": gw.pictures.get(tag), "
         for slug in COMPARED:
             def compare(slug=slug):
                 still = os.path.join(work, "graded %s 100.tif" % slug)
-                got = in_window(COMPARE % {"slug": slug, "strength": 1.0, "still": host.native(still)}, timeout=300)
+                got = in_window(COMPARE % {"slug": slug, "strength": 1.0, "still": host.native(still), "preview": False},
+                                timeout=300)
                 assert got["picture"] and got["still"], got
                 got.update(compare_files(host.local(got["picture"]), still, got["frame"]))
                 numbers.setdefault("compare", []).append(got)
@@ -460,6 +468,74 @@ result = {"look": slug, "strength": strength, "picture": gw.pictures.get(tag), "
                 assert got["mean"] <= 2.0, got
 
             checks.check("the %s picture against Resolve's still of the clip graded with it" % slug, compare)
+
+        PREVIEW = r"""
+from nolgia_resolve import panel
+from nolgia_resolve.grading import looks
+gw = panel.current.gradewin
+item = timeline.GetCurrentVideoItem()
+def state():
+    album = project.GetGallery().GetCurrentStillAlbum()
+    return {"versions": item.GetVersionNameList(0), "current": (item.GetCurrentVersion() or {}).get("versionName"),
+            "nodes": item.GetNodeGraph().GetNumNodes(), "stills": len(album.GetStills() or []) if album else None,
+            "timelines": project.GetTimelineCount(), "page": resolve.GetCurrentPage()}
+before = state() if %(start)r else None
+if %(start)r:
+    gw.items["Strength"].Value = 30
+    gw._on_strength(None)
+    gw.preview_on_clip()
+    # the row's pick, as CurrentItemChanged gives it (a script cannot click a row)
+    gw.preview.follow(looks.BY_SLUG[%(look)r].name, gw.sources[gw._source_key("look", %(look)r)], 0.3)
+p = gw.preview
+result = {"before": before, "state": state(), "busy": p.painter.busy, "after": p.shown.get("after"), "before": p.shown.get("before"),
+          "frame": [p.frame.width, p.frame.height], "what": p.frame.what, "line": p.items["PreviewLine"].Text,
+          "after_text": p.items["After"].Text[:120]}
+"""
+
+        def preview_changes_nothing():
+            first = in_window(PREVIEW % {"start": True, "look": PREVIEW_LOOK})
+            end = time.time() + 120
+            got = first
+            while got["busy"] and time.time() < end:
+                time.sleep(0.5)
+                got = in_window(PREVIEW % {"start": False, "look": PREVIEW_LOOK})
+            got["seconds"] = round(120 - (end - time.time()), 1)
+            got["before"] = first["before"]
+            numbers["preview"] = got
+            print("  %s" % json.dumps(got), flush=True)
+            assert not got["busy"] and got["after"] and got["before"], got
+            assert "at 30%" in got["after_text"], got
+            assert "clip 1, TEST NOLGIA chart slog3.tif" in got["line"], got
+            assert {k: v for k, v in got["state"].items() if k != "page"} == \
+                {k: v for k, v in first["before"].items() if k != "page"}, (first["before"], got["state"])
+            numbers["photo_preview"] = photograph("NOLGIA Preview", "preview-window")
+
+        def preview_against_resolve():
+            still = os.path.join(work, "graded %s 30.tif" % PREVIEW_LOOK)
+            got = in_window(COMPARE % {"slug": PREVIEW_LOOK, "strength": 0.3, "still": host.native(still),
+                                       "preview": True}, timeout=300)
+            assert got["picture"] and got["still"], got
+            from nolgia_resolve.previewwin import SIZE as PREVIEW_SIZE
+            got.update(compare_files(host.local(got["picture"]), still, got["frame"], box=PREVIEW_SIZE, scale=1))
+            numbers["compare_preview_30"] = got
+            print("  %s" % json.dumps(got), flush=True)
+            assert got["mean"] <= 2.0, got
+
+        def pictures_follow_the_dial():
+            t = time.time()
+            in_window("from nolgia_resolve import panel\ngw = panel.current.gradewin\n"
+                      "gw.items['FollowStrength'].Checked = True\ngw._queue_pictures()\nresult = True")
+            got = wait_pictures()
+            got["wall_seconds"] = round(time.time() - t, 1)
+            got["strength"] = in_window("from nolgia_resolve import panel\nresult = panel.current.gradewin.picture_strength()")
+            numbers["follow_30"] = got
+            print("  %s" % json.dumps(got), flush=True)
+            assert got["strength"] == 0.3 and got["with_picture"] == got["rows_total"], got
+
+        if checks.check("Preview on this clip: %s at 30%%, nothing in the project changes" % PREVIEW_LOOK,
+                        preview_changes_nothing):
+            checks.check("the preview at 30% against Resolve's still of the clip graded at 30%", preview_against_resolve)
+        checks.check("the pictures follow the Strength dial (30%)", pictures_follow_the_dial)
 
     def closes():
         assert in_window("import nolgia_resolve\nresult = nolgia_resolve.close_window()") is True
@@ -511,7 +587,7 @@ def finish(checks, work, opts, started, numbers, state, host, projects, project)
         numbers["luts_added_and_removed"] = added
     if opts.out:
         os.makedirs(opts.out, exist_ok=True)
-        for key in ("photo_no_project", "photo_clip"):
+        for key in ("photo_no_project", "photo_clip", "photo_preview"):
             if numbers.get(key) and os.path.isfile(numbers[key]):
                 shutil.copy(numbers[key], opts.out)
                 numbers[key] = os.path.join(opts.out, os.path.basename(numbers[key]))

@@ -507,8 +507,8 @@ class Painter(object):
     shared by every row that shows it, and its answers on a frame are kept, so the same look at another strength
     costs only the mix and CST OUT."""
 
-    def __init__(self, cache, log=lambda message: None, size=SIZE):
-        self.cache, self.log, self.size = cache, log, size
+    def __init__(self, cache, log=lambda message: None, size=SIZE, scale=PNG_SCALE):
+        self.cache, self.log, self.size, self.scale = cache, log, size, scale
         self.queue = collections.deque()
         self.looked = {}  # (frame key, source key): the look's answer for each pixel, flat r, g, b (array "d")
         self.failed = {}  # source key: why
@@ -532,7 +532,7 @@ class Painter(object):
 
     def add(self, tag, frame, source, strength=1.0):
         """(path or None): the picture's file when it is already made; else it is queued and step() answers it."""
-        key = cache_key(frame.key, source.key, strength, (self.size[0] * PNG_SCALE, self.size[1] * PNG_SCALE))
+        key = cache_key(frame.key, source.key, strength, (self.size[0] * self.scale, self.size[1] * self.scale))
         path = self.cache.get(key) if self.cache is not None else None
         if path:
             self.cached += 1
@@ -601,7 +601,7 @@ class Painter(object):
             if y % (ROWS_PER_STEP * 3) == 0:
                 yield None
         yield None
-        image = framed(still.Image(frame.width, frame.height, rows), self.size)
+        image = framed(still.Image(frame.width, frame.height, rows), self.size, self.scale)
         path = self.cache.put(key, image) if self.cache is not None else None
         self.made += 1
         yield ("done", path)
