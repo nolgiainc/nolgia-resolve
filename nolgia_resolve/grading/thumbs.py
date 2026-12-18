@@ -12,7 +12,8 @@ strength mixed with it in that space (as the LOOK node's DCTL does), then CST OU
     cube DaVinci Resolve is given (looks.cube_text), read between its points the way Resolve reads a cube (trilinear);
     a .cube on disk (cube_source: Resolve's own LUTs, the person's, or any file such as a shared film look) goes
     through userluts.wrap_python, the Python twin of the DCTL that puts such a LUT on the LOOK node; a chain of either
-    (chain_source) for a look laid as several files, each at its own strength.
+    (chain_source) for a look laid as several files, each at its own strength; or any function (function_source),
+    such as the Python twin of a DCTL that lays a look its own way.
   * Made in small steps (Painter.step) on Resolve's own thread, a few milliseconds at a time, so the window stays
     usable; cached on disk by the frame, the look, the strength, the size and the plugin's version (Cache), so a
     picture is made once.
@@ -357,6 +358,18 @@ class ChainSource(Source):
         return rgb
 
 
+class FunctionSource(Source):
+    """Any look given as a function from DWG/DI to DWG/DI (a list of three numbers in, three out), named by `key`
+    (the key must change when the function does). For a look whose strength is part of the function (a mix that is
+    not the LOOK node's working space mix), draw it at strength 1.0."""
+
+    def __init__(self, key, fn, name=None):
+        self.key, self.fn, self.name = key, fn, name or key
+
+    def __call__(self, rgb):
+        return self.fn(rgb)
+
+
 class NoLook(Source):
     key = "none"
 
@@ -374,6 +387,10 @@ def cube_source(path, space, name=None):
 
 def chain_source(steps):
     return ChainSource(steps)
+
+
+def function_source(key, fn, name=None):
+    return FunctionSource(key, fn, name)
 
 
 # ------------------------------------------------------------------ pictures

@@ -213,6 +213,20 @@ class LookPictureTest(Folder):
         self.assertIn("@0.600", chain.key)
 
 
+    def test_any_function(self):
+        frame = thumbs.reference_frame(16, 9)
+
+        def warm(rgb):
+            return [rgb[0] * 1.1, rgb[1], rgb[2] * 0.9]
+
+        source = thumbs.function_source("warm-v1", warm)
+        self.assertEqual(source.key, "warm-v1")
+        image = thumbs.picture(frame, source, 1.0)
+        for x, y in ((0, 0), (5, 6), (15, 8)):
+            p = frame.pixels[y * 16 + x]
+            self.assertEqual(list(image.rows[y][3 * x:3 * x + 3]), thumbs.display_pixel(p, warm(p), 1.0))
+
+
 class FrameFromStillTest(Folder):
     def test_box_filtered_and_taken_into_dwg(self):
         w, h = 64, 36
