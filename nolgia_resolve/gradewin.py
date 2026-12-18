@@ -266,9 +266,12 @@ class GradeWindow(object):
         seconds = time.monotonic() - self.painting_since if self.painting_since else 0.0
         self.last_fill = {"rows": len(self.picture_rows), "pictures": len(self.pictures), "seconds": round(seconds, 2),
                           "first_seconds": self.first_picture, "made": self.painter.made, "cached": self.painter.cached}
-        self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, of %s." % (
+        strength = self.picture_strength()
+        if strength < 1.0 and not self.painter.made:
+            return  # the dial moved over pictures already made: nothing to note each time
+        self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, at %d%%, of %s." % (
             len(self.pictures), len(self.picture_rows), self.painter.made, self.painter.cached, seconds,
-            self.frame.what))
+            round(strength * 100), self.frame.what))
 
     def picture_strength(self):
         """The strength the pictures show: the Strength dial's when Pictures follow the Strength dial is ticked."""
