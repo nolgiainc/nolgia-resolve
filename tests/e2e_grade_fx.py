@@ -185,8 +185,7 @@ def main():
     checks = E.Checks()
     name = PREFIX + stamp
     state = {"resolve_proc": None}
-    lut_root = os.path.dirname(E.lut_dir(host))
-    grade_dir = os.path.join(lut_root, "NOLGIA Grade")
+    grade_dir = os.path.join(E.lut_dir(host), "NOLGIA Grade")  # lut_dir is Resolve's LUT folder itself
 
     def listing(folder):
         found = set()
