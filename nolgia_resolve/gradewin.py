@@ -227,6 +227,7 @@ class GradeWindow(object):
         self.painter.made = self.painter.cached = 0
         self.painter.seconds = 0.0
         self.painting_since = time.monotonic()
+        self.first_picture = None
         for tag, (row, source) in enumerate(self.picture_rows):
             path = self.painter.add(tag, self.frame, source, self.picture_strength())
             if path:
@@ -238,7 +239,7 @@ class GradeWindow(object):
     def _pictures_done(self):
         seconds = time.monotonic() - self.painting_since if self.painting_since else 0.0
         self.last_fill = {"rows": len(self.picture_rows), "pictures": len(self.pictures), "seconds": round(seconds, 2),
-                          "made": self.painter.made, "cached": self.painter.cached}
+                          "first_seconds": self.first_picture, "made": self.painter.made, "cached": self.painter.cached}
         self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, of %s." % (
             len(self.pictures), len(self.picture_rows), self.painter.made, self.painter.cached, seconds,
             self.frame.what))
@@ -250,6 +251,8 @@ class GradeWindow(object):
         row = self.picture_rows[tag][0]
         row.Icon[1] = self.ui.Icon({"File": path})
         self.pictures[tag] = path
+        if getattr(self, "first_picture", None) is None and self.painting_since is not None:
+            self.first_picture = round(time.monotonic() - self.painting_since, 2)
 
     def tick(self):
         """From the NOLGIA window's timer, on Resolve's main thread: read the frame when asked, then make pictures for

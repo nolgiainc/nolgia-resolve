@@ -198,18 +198,36 @@ def compare_files(picture_png, still_tif, frame_wh, box=None, scale=None):
     fw, fh = frame_wh
     left, top = (box[0] - fw) // 2, (box[1] - fh) // 2
     theirs = thumbs.frame_from_tiff(still_tif, lambda c: list(c), fw, fh)
-    diffs = []
+    levels = [[min(255, max(0, int(round(c * 255)))) for c in p] for p in theirs.pixels]
+
+    def flat(x, y):
+        """No edge here: every neighbour within 3 levels of the pixel in Resolve's still (an edge is where the
+        picture's average before the grade and Resolve's average after it part)."""
+        if x in (0, fw - 1) or y in (0, fh - 1):
+            return False
+        me = levels[y * fw + x]
+        return all(abs(levels[(y + dy) * fw + x + dx][c] - me[c]) <= 3
+                   for dy in (-1, 0, 1) for dx in (-1, 0, 1) for c in range(3))
+
+    diffs, inside = [], []
     for y in range(fh):
         row = rows[(top + y) * scale + scale // 2]
         for x in range(fw):
             at = ((left + x) * scale + scale // 2) * 3
-            t = theirs.pixels[y * fw + x]
-            for c in range(3):
-                diffs.append(abs(row[at + c] - min(255, max(0, int(round(t[c] * 255))))))
-    diffs.sort()
-    n = len(diffs)
-    return {"size": [fw, fh], "mean": round(sum(diffs) / float(n), 3), "p99": diffs[int(n * 0.99)], "max": diffs[-1],
-            "within_2": round(sum(1 for d in diffs if d <= 2) / float(n), 4)}
+            here = [abs(row[at + c] - levels[y * fw + x][c]) for c in range(3)]
+            diffs.extend(here)
+            if flat(x, y):
+                inside.extend(here)
+
+    def stats(values):
+        values = sorted(values)
+        n = len(values)
+        return {"mean": round(sum(values) / float(n), 3), "p99": values[int(n * 0.99)], "max": values[-1],
+                "within_2": round(sum(1 for d in values if d <= 2) / float(n), 4)} if n else {}
+
+    out = dict(stats(diffs), size=[fw, fh])
+    out["away_from_edges"] = dict(stats(inside), pixels=len(inside) // 3)
+    return out
 
 
 # ------------------------------------------------------------------ Windows
