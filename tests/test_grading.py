@@ -739,9 +739,29 @@ class ArgsTest(unittest.TestCase):
     def test_refusals(self):
         for bad in ({"action": "paint"}, {"look": "Kodak 2383"}, {"strength": 300}, {"clips": [0]}, {"match": "3"},
                     {"camera": "red"}, {"action": "look"}, {"contrast": 5}, {"trust_white": "all"},
-                    {"trust_white": [0]}):
+                    {"trust_white": [0]}, {"transform": "lut"}):
             with self.assertRaises(CommandError, msg=bad):
                 engine.validate_args(bad)
+
+    def test_transform(self):
+        self.assertEqual(engine.validate_args({})["transform"], "native")
+        for word, want in (("Resolve", "native"), ("CST", "native"), ("Color Space Transform", "native"),
+                           ("DCTL", "dctl"), ("nolgia", "dctl")):
+            self.assertEqual(engine.validate_args({"transform": word})["transform"], want, word)
+        said = " ".join(engine.describe(engine.validate_args({}))[1])
+        self.assertIn("DaVinci Resolve's own Color Space Transform, tone mapping DaVinci", said)
+        said = " ".join(engine.describe(engine.validate_args({"look": "kodak-2383-print"}))[1])
+        self.assertIn("Kodak 2383 print (NOLGIA) ends on a display picture, so CST OUT is NOLGIA's display DCTL", said)
+        said = " ".join(engine.describe(engine.validate_args({"look": "kodak-vision3-250d-5207"}))[1])
+        self.assertNotIn("display DCTL", said)
+        said = " ".join(engine.describe(engine.validate_args({"transform": "dctl"}))[1])
+        self.assertIn("NOLGIA's own DCTLs, as asked", said)
+
+    def test_which_looks_end_on_a_display(self):
+        """Prints, reversals, processes, black and white and the creative looks (all on a print) end on a display
+        picture; the negatives are scanned to scene light and work under Resolve's own CST OUT."""
+        for look in looks.LOOKS:
+            self.assertEqual(look.ends_on_display, look.family != "Negative", look.slug)
 
     def test_describe_says_what_and_what_it_costs(self):
         title, lines = engine.describe(engine.validate_args({"match": 3, "look": "warm-print", "strength": 0.6}))
@@ -1153,6 +1173,66 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(len(out["changed"]), 1)
         self.assertEqual(node(self.items[0], "LOOK")["params"][drx.LUT_PATH],
                          "NOLGIA Grade\\Looks\\Black and white\\Ilford HP5 Plus NOLGIA 30%.dctl")
+
+    def test_change_look_on_a_native_cst_out(self):
+        """A look that ends on a display picture, laid on a clip whose CST OUT is Resolve's own Color Space Transform,
+        goes on, and the answer says the clip needs a new grade for the look as made; CST IN and CST OUT stay."""
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1, 2], "look": "kodak-vision3-250d-5207"}))
+        before = [dict(n["params"]) for n in self.items[0].nodes]
+        self.assertIn("ofx", node(self.items[0], "CST OUT")["params"])
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1, 2],
+                                                                "look": "kodak-2383-print"}))
+        self.assertEqual([c["cst_out"] for c in out["changed"]], ["Color Space Transform"] * 2)
+        self.assertIn("Clips 1, 2 end on DaVinci Resolve's own Color Space Transform", out["say"])
+        after = [dict(n["params"]) for n in self.items[0].nodes]
+        for label, a, b in zip(engine.LABELS, before, after):
+            if label != "LOOK":
+                self.assertEqual(a, b, label)
+        # A negative needs no note.
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1],
+                                                                "look": "kodak-vision3-50d-5203"}))
+        self.assertNotIn("say", out)
+
+    def test_a_clip_graded_before_keeps_its_dctl_nodes(self):
+        """A clip graded with the DCTLs (0.3.6, or transform dctl) keeps them through a look change: only a new grade
+        puts the Color Space Transform on it."""
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "transform": "dctl"}))
+        item = self.items[0]
+        old_in = node(item, "CST IN")["params"][drx.LUT_PATH]
+        old_out = node(item, "CST OUT")["params"][drx.LUT_PATH]
+        self.assertTrue(old_in.endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1], "look": "kodak-2383-print"}))
+        self.assertNotIn("say", out)  # its CST OUT is NOLGIA's display DCTL already
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], old_in)
+        self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH], old_out)
+        self.assertNotIn("ofx", node(item, "CST IN")["params"])
+        # A new grade does put it on.
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1]}))
+        self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputGamma"], "SONY_SLOG3_GAMMA")
+        self.assertEqual(node(item, "CST OUT")["params"]["ofx"]["outputColorSpace"], "REC709_COLORSPACE")
+
+    def test_the_transforms_for_each_case(self):
+        g = engine.Grader(self.ops)
+        for camera in list(C.CAMERAS) + ["rec709"]:
+            node_in, node_out, info = g.transforms(camera, "yrgb", {"transform": "native"}, {})
+            self.assertEqual(node_in.ofx.params["outputColorSpace"], "DWG_COLORSPACE", camera)
+            self.assertEqual(node_in.ofx.params["outputGamma"], "DAV_INTER_OETF_GAMMA", camera)
+            self.assertEqual(node_in.ofx.params["tmType"], "TM_DRT_V2", camera)
+            self.assertEqual(node_out.ofx.params["inputColorSpace"], "DWG_COLORSPACE", camera)
+            self.assertNotIn("cst_out_why", info)
+            node_in, node_out, info = g.transforms(camera, "yrgb", {"transform": "dctl"}, {})
+            self.assertIsNone(node_in.ofx)
+            self.assertTrue(node_in.lut.startswith("NOLGIA Grade/CST IN/"), camera)
+            self.assertEqual(node_out.lut, "NOLGIA Grade/CST OUT/DWG to Rec.709 (NOLGIA display).dctl")
+            # Under a look that ends on a display, CST OUT is NOLGIA's; a camera log keeps Resolve's CST IN, a Rec.709
+            # clip comes in through the inverse of that CST OUT.
+            node_in, node_out, info = g.transforms(camera, "yrgb", {}, {"display_look": True})
+            self.assertEqual(node_out.lut, "NOLGIA Grade/CST OUT/DWG to Rec.709 (NOLGIA display).dctl")
+            self.assertIn("display picture", info["cst_out_why"])
+            self.assertEqual(node_in.ofx is None, camera == "rec709", camera)
+        for science in ("rcm", "aces"):
+            node_in, node_out, info = g.transforms("slog3", science, {}, {})
+            self.assertEqual((node_in.lut, node_in.ofx, node_out.lut, node_out.ofx, info), (None, None, None, None, None))
 
     def test_unknown_camera_asks(self):
         self.items[0].name = "interview.mov"
