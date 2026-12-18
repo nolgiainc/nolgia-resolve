@@ -15,7 +15,7 @@ import support  # noqa: F401  (puts the plugin on sys.path)
 
 from nolgia_resolve import ops as ops_module
 from nolgia_resolve.core.commands import CAPABILITIES, CommandError, validate
-from nolgia_resolve.grading import cst, drx, engine, fx, library, zstd
+from nolgia_resolve.grading import cst, drx, engine, fx, zstd
 from test_grading import FakeGraph, FakeItem, FakeOps, FakeTimeline
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
