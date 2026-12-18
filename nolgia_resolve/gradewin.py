@@ -567,7 +567,7 @@ def _clip_frame(ops, camera, log, box):
         read = "read as %s (%s)" % (label, how)
     else:
         camera, to_dwg = None, C.display_to_dwg
-        read = "as DaVinci Resolve shows it (the project is colour managed, %s)" % mode
+        read = "as DaVinci Resolve shows it (the project is color managed, %s)" % mode
     folder = tempfile.mkdtemp(prefix="nolgia-pictures-")
     try:
         path = os.path.join(folder, "frame.tif")

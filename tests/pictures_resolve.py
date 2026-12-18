@@ -140,7 +140,7 @@ print("PROJECTS " + json.dumps(out), flush=True)
 # ------------------------------------------------------------------ the test clip
 
 def chart_linear(u, v):
-    """The test clip's scene in scene linear Rec.709: a warm wall, a face, a 6 x 4 colour chart and a grey ramp."""
+    """The test clip's scene in scene linear Rec.709: a warm wall, a face, a 6 x 4 color chart and a gray ramp."""
     rgb = [0.20 + 0.10 * u, 0.15 + 0.06 * u, 0.10 + 0.02 * u]
     rgb = [c * (0.6 + 0.8 * (1.0 - v)) for c in rgb]
     dx, dy = (u - 0.24) * 16.0 / 9.0, v - 0.46
@@ -206,7 +206,7 @@ def compare_files(picture_png, still_tif, frame_wh, box=None, scale=None):
     levels = [[min(255, max(0, int(round(c * 255)))) for c in p] for p in theirs.pixels]
 
     def flat(x, y):
-        """No edge here: every neighbour within 3 levels of the pixel in Resolve's still (an edge is where the
+        """No edge here: every neighbor within 3 levels of the pixel in Resolve's still (an edge is where the
         picture's average before the grade and Resolve's average after it part)."""
         if x in (0, fw - 1) or y in (0, fh - 1):
             return False

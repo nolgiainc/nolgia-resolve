@@ -57,11 +57,11 @@ class ReferenceFrameTest(unittest.TestCase):
         again = thumbs.Frame(160, 90, list(frame.pixels), "x")
         self.assertEqual(again.key, thumbs.Frame(160, 90, list(frame.pixels), "y").key)
 
-    def test_holds_greys_skin_sky_and_saturated_colours(self):
+    def test_holds_grays_skin_sky_and_saturated_colors(self):
         frame = thumbs.reference_frame()
         lin = [rec709(p) for p in frame.pixels]
-        greys = [l for l in lin if max(l) > 0 and max(l) - min(l) < 1e-6 * max(1.0, max(l))]
-        levels = sorted(set(round(math.log2(l[1] / 0.18), 2) for l in greys))
+        grays = [l for l in lin if max(l) > 0 and max(l) - min(l) < 1e-6 * max(1.0, max(l))]
+        levels = sorted(set(round(math.log2(l[1] / 0.18), 2) for l in grays))
         for stop in thumbs.WEDGE:
             self.assertIn(round(stop, 2), levels)
         # the sky: bluer than red at the top, brighter toward the horizon
@@ -72,7 +72,7 @@ class ReferenceFrameTest(unittest.TestCase):
         self.assertGreater(max(max(l) for l in lin), 2.0)
         # skin, as the grade's own measurement finds it
         self.assertGreater(len(measure.skin_pixels(frame.pixels)), 200)
-        # seven saturated colours: each far from grey after CST OUT
+        # seven saturated colors: each far from gray after CST OUT
         sat = 0
         for p in frame.pixels:
             out = C.dwg_to_display(p)
@@ -95,7 +95,7 @@ class ReferenceFrameTest(unittest.TestCase):
 
 
 class FramedTest(unittest.TestCase):
-    def test_centred_with_bars_and_each_pixel_tripled(self):
+    def test_centered_with_bars_and_each_pixel_tripled(self):
         image = still.Image(2, 2, [bytes((1, 2, 3, 4, 5, 6)), bytes((7, 8, 9, 10, 11, 12))])
         out = thumbs.framed(image, box=(4, 4), scale=3)
         self.assertEqual(out.size, (12, 12))
@@ -170,7 +170,7 @@ class LookPictureTest(Folder):
             r, g, b = bw.rows[y][3 * x:3 * x + 3]
             self.assertLessEqual(max(r, g, b) - min(r, g, b), 2)  # black and white
             r, g, b = plain.rows[y][3 * x:3 * x + 3]
-            self.assertGreater(max(r, g, b) - min(r, g, b), 60)   # the colours, with no look
+            self.assertGreater(max(r, g, b) - min(r, g, b), 60)   # the colors, with no look
         # No look is CST OUT alone
         p = frame.pixels[30 * 160 + 10]
         self.assertEqual(list(plain.rows[30][30:33]),
@@ -211,6 +211,20 @@ class LookPictureTest(Folder):
         self.check(frame, image, by_hand, 1.0)
         self.assertIn("kodak-2383-print", chain.key)
         self.assertIn("@0.600", chain.key)
+
+
+    def test_any_function(self):
+        frame = thumbs.reference_frame(16, 9)
+
+        def warm(rgb):
+            return [rgb[0] * 1.1, rgb[1], rgb[2] * 0.9]
+
+        source = thumbs.function_source("warm-v1", warm)
+        self.assertEqual(source.key, "warm-v1")
+        image = thumbs.picture(frame, source, 1.0)
+        for x, y in ((0, 0), (5, 6), (15, 8)):
+            p = frame.pixels[y * 16 + x]
+            self.assertEqual(list(image.rows[y][3 * x:3 * x + 3]), thumbs.display_pixel(p, warm(p), 1.0))
 
 
 class FrameFromStillTest(Folder):
