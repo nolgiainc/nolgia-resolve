@@ -134,10 +134,14 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 - **CST IN** takes the camera's log to DaVinci Wide Gamut / DaVinci
   Intermediate: Sony S-Log3, ARRI LogC3 and LogC4, Panasonic V-Log, Canon Log
   2 and 3, Blackmagic Film Gen 5, Apple Log, and since 0.3.1 Fujifilm F-Log,
-  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log (or Rec.709). Each is a DCTL from
-  the maker's published curve and primaries; on a 144 patch chart they give
-  the same picture as Resolve's own colour management (every camera within
-  0.0014 in DaVinci Intermediate, the precision of a 16-bit still).
+  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log (or Rec.709). It is DaVinci
+  Resolve's own Color Space Transform (Resolve FX), set as a colorist sets it:
+  the camera's color space and gamma in, DaVinci Wide Gamut / DaVinci
+  Intermediate out, tone mapping DaVinci. With `transform: "dctl"` it is
+  NOLGIA's DCTL instead, from the maker's published curve and primaries; on a
+  144 patch chart those give the same picture as Resolve's own colour
+  management (every camera within 0.0014 in DaVinci Intermediate, the
+  precision of a 16-bit still).
 - **BALANCE** and **EXPOSURE** are the Offset wheel (a CDL offset in log, the
   colourist's printer lights), measured from each clip's own frames; with a
   hero, each clip's white and level are matched to the hero's. **CONTRAST**
@@ -156,8 +160,14 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   look's LUT (`DEFINE_LUT`, mixed); the same folder holds every 10% step to
   pick from the node's LUT menu, and the DCTL has a Strength slider in the
   DCTL plugin.
-- **CST OUT** renders to Rec.709 gamma 2.4 with a filmic tone curve and a soft
-  gamut compression, exactly invertible.
+- **CST OUT** is the same Color Space Transform the other way: DaVinci Wide
+  Gamut / DaVinci Intermediate to Rec.709 Gamma 2.4, tone mapping DaVinci,
+  gamut mapping Saturation Compression. Under a look that ends on a display
+  picture (a print, a reversal, a LUT that ends on Rec.709) it stays NOLGIA's
+  own display rendering, a DCTL with a filmic tone curve and a soft gamut
+  compression, exactly invertible: such a look comes back to DaVinci Wide
+  Gamut through that rendering's inverse, so only that rendering shows it as
+  it was made. `transform: "dctl"` gives the DCTLs for both.
 
 **The film look library** is NOLGIA's own: 26 looks written as code, baked to
 LUTs on your computer. A look named after a film stock is NOLGIA's emulation of

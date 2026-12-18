@@ -75,7 +75,7 @@ def encode(fields):
         out += _varint((field << 3) | wire)
         if wire == 0:
             out += _varint(value)
-        elif wire == 5:
+        elif wire in (1, 5):  # 8 or 4 bytes, as given
             out += value
         elif wire == 2:
             if isinstance(value, list):
@@ -163,25 +163,43 @@ def param(pid, kind, value):
     return (3, 2, [(1, 0, pid), (2, 2, inner)])
 
 
+# How an OFX parameter's value is written ({field: value}), as Resolve Studio 21.1 writes it: a checkbox and a whole
+# number {3: int}, a choice and a text {5: text}, a number with a fraction OFX_FLOAT.
+OFX_INT, OFX_TEXT = 3, 5
+OFX_FLOAT = None  # (field, wire type, struct format): set once Resolve has been seen to take it
+
+
+def ofx_value(value):
+    """One OFX parameter value -> its message fields."""
+    if isinstance(value, bool) or isinstance(value, int):
+        return [(OFX_INT, 0, int(value))]
+    if isinstance(value, str):
+        return [(OFX_TEXT, 2, value.encode("utf-8"))]
+    if isinstance(value, float):
+        if OFX_FLOAT is None:
+            raise ValueError("a number with a fraction is not written: DaVinci Resolve was not seen to take one")
+        field, wire, fmt = OFX_FLOAT
+        return [(field, wire, struct.pack(fmt, value))]
+    raise ValueError("an OFX parameter is a bool, an int, a float or a text, not %r" % (value,))
+
+
 class Ofx(object):
-    """A Resolve FX (OFX) plugin on a node: its id and its parameters by name, each an int (a checkbox is 0 or 1)
-    or a text (a choice, by the name Resolve keeps it under). A parameter left out keeps the plugin's default."""
+    """A Resolve FX (OFX) plugin on a node: its id and its parameters by name, as the plugin names them (a bool, an
+    int, a float, or a text for a choice: the name Resolve keeps the choice under). A parameter left out keeps the
+    plugin's default, as on a plugin just dragged onto a node. docs/resolve-fx.md lists what is known of each plugin."""
 
     def __init__(self, plugin, params):
         self.plugin = plugin
         self.params = dict(params)
 
     def settings(self, node_id):
-        """The node's own settings (graph.7.10) after NODE_KIND."""
+        """The node's own settings (graph.7.10) after NODE_KIND, as [(setting id, value fields)]."""
         values = []
         for name in sorted(self.params):  # Resolve writes them sorted by name
-            value = self.params[name]
-            if isinstance(value, bool) or isinstance(value, int):
-                inner = [(3, 0, int(value))]
-            elif isinstance(value, str):
-                inner = [(5, 2, value.encode("utf-8"))]
-            else:
-                raise ValueError("OFX parameter %s: only whole numbers and text are written" % name)
+            try:
+                inner = ofx_value(self.params[name])
+            except ValueError as err:
+                raise ValueError("OFX parameter %s: %s" % (name, err))
             values.append((5, 2, [(1, 2, name.encode("utf-8")), (2, 2, inner)]))
         block = [(1, 0, OFX_MAGIC), (2, 2, self.plugin.encode("utf-8")), (3, 2, OFX_CONTEXT.encode("utf-8")),
                  (4, 0, 1)] + values
@@ -191,6 +209,28 @@ class Ofx(object):
                 (OFX_STATE, [(4, 0, 0)]),
                 (OFX_PARAMS, [(21, 2, block)]),
                 (OFX_TAIL, [(4, 0, 0)])]
+
+
+def read_ofx(settings):
+    """A node's own settings (graph.7.10 bytes) -> {"plugin": id, parameter name: value}, or {} without a plugin."""
+    out = {}
+    for _f, _w, v in decode(settings):
+        setting = dict((ff, vv) for ff, ww, vv in decode(v))
+        if setting.get(1) != OFX_PARAMS:
+            continue
+        block = [vv for ff, ww, vv in decode(setting[2]) if ff == 21][0]
+        for ff, ww, vv in decode(block):
+            if ff == 2:
+                out["plugin"] = vv.decode("utf-8")
+            elif ff == 5:
+                pair = dict((a, c) for a, b, c in decode(vv))
+                field, wire, value = decode(pair[2])[0]
+                if field == OFX_TEXT and wire == 2:
+                    value = value.decode("utf-8")
+                elif wire in (1, 5):
+                    value = struct.unpack("<d" if wire == 1 else "<f", value)[0]
+                out[pair[1].decode("utf-8")] = value
+    return out
 
 
 class Node(object):

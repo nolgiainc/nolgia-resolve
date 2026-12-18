@@ -261,29 +261,11 @@ def decode_drx(text):
                 params[p[1]] = inner[2]
             else:
                 params[p[1]] = inner[2].decode("utf-8")
-        ofx = read_ofx(node.get(10, b""))
+        ofx = drx.read_ofx(node.get(10, b""))
         if ofx:
             params["ofx"] = ofx
         nodes.append((label, params))
     return nodes
-
-
-def read_ofx(settings):
-    """{"plugin": id, parameter name: value} of a Resolve FX plugin in a node's own settings (graph.7.10), or {}."""
-    out = {}
-    for f, w, v in drx.decode(settings):
-        setting = dict((ff, vv) for ff, ww, vv in drx.decode(v))
-        if setting.get(1) != drx.OFX_PARAMS:
-            continue
-        block = [vv for ff, ww, vv in drx.decode(setting[2]) if ff == 21][0]
-        for ff, ww, vv in drx.decode(block):
-            if ff == 2:
-                out["plugin"] = vv.decode("utf-8")
-            elif ff == 5:
-                pair = dict((a, c) for a, b, c in drx.decode(vv))
-                kind, _, value = drx.decode(pair[2])[0]
-                out[pair[1].decode("utf-8")] = value.decode("utf-8") if kind == 5 else value
-    return out
 
 
 class DrxTest(unittest.TestCase):
@@ -342,9 +324,14 @@ class DrxTest(unittest.TestCase):
         uuid_re = rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         self.assertEqual(re.sub(uuid_re, b"-", ours), re.sub(uuid_re, b"-", theirs))
 
-    def test_ofx_refuses_what_it_cannot_write(self):
-        with self.assertRaises(ValueError):
-            drx.Ofx(cst.PLUGIN, {"srcLumMax": 100.0}).settings(1)
+    def test_ofx_values(self):
+        """A bool and an int as {3: int}, a text as {5: text}; anything else is refused by name."""
+        out = decode_drx(drx.drx_text([drx.Node("FX", ofx=drx.Ofx("com.example.fx", {
+            "on": True, "count": 7, "mode": "MODE_A"}))]))
+        self.assertEqual(out[0][1]["ofx"], {"plugin": "com.example.fx", "on": 1, "count": 7, "mode": "MODE_A"})
+        with self.assertRaises(ValueError) as caught:
+            drx.Ofx(cst.PLUGIN, {"satKnee": [1]}).settings(1)
+        self.assertIn("satKnee", str(caught.exception))
 
     def test_xml_shape(self):
         text = drx.drx_text([drx.Node("A")], 3840, 2160, "a & b")

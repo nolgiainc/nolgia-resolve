@@ -219,6 +219,7 @@ costs no NOLGIA credits.
 | `action` | `apply` (default), `look`, `looks` or `inspect` |
 | `clips` | `all` (default), `selected`, `current`, or clip numbers `[1, 3]` (1 is the first clip in timeline order, as the Color page numbers them) |
 | `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
+| `transform` | `native` (default): CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve FX); `dctl`: NOLGIA's own DCTLs, as before. See "CST IN and CST OUT" below |
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
@@ -255,7 +256,7 @@ node with its label, as SKIN is with `skin: false`:
 
 | Node | Holds |
 |---|---|
-| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate (a DCTL; it gives the same picture as Resolve's own colour management); for Rec.709 clips under a film print look, the version with the top held (see "Film steps") |
+| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci (see "CST IN and CST OUT"); with `transform: "dctl"` NOLGIA's DCTL, which gives the same picture as Resolve's own colour management; for Rec.709 clips under a film print look, the DCTL with the top held (see "Film steps") |
 | 02 BALANCE | white balance on the Offset wheel, per channel (a CDL offset in log) |
 | 03 EXPOSURE | exposure on the Offset wheel (one stop is 0.0733 in DaVinci Intermediate), with `exposure_trim` on top |
 | 04 CONTRAST | Primaries Contrast and Pivot |
@@ -268,7 +269,7 @@ node with its label, as SKIN is with `skin: false`:
 | 11 HALATION | `halation` (a DCTL that reads the pixels around) |
 | 12 GRAIN | always empty: the place for grain added by hand, before the look |
 | 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
-| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4 (a DCTL with a filmic tone curve, exactly invertible) |
+| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 Gamma 2.4: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci, gamut mapping Saturation Compression; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
 
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
@@ -277,6 +278,35 @@ skin when the two agree within half a stop. A second measurement after the
 first pass corrects what is left. In a colour managed or ACES project CST IN
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
+
+**CST IN and CST OUT (`transform`).** By default both are DaVinci Resolve's
+own Color Space Transform (Resolve FX), written into the .drx as Resolve
+writes it, so the person can open the node and read or change every setting.
+CST IN: the camera's color space and gamma in (Rec.709 Gamma 2.4 for a
+Rec.709 clip), DaVinci Wide Gamut and DaVinci Intermediate out, tone mapping
+DaVinci. CST OUT: DaVinci Wide Gamut and DaVinci Intermediate in, Rec.709 and
+Gamma 2.4 out, tone mapping DaVinci, gamut mapping Saturation Compression.
+The names each camera is written under are in `docs/resolve-fx.md`.
+CST_NUMBERS
+
+Two cases keep NOLGIA's DCTL, each for a stated reason:
+
+- CST OUT under a look that ends on a display picture: a print, reversal,
+  process, black and white or creative look, or a LUT on this computer whose
+  input is not DaVinci Wide Gamut or ACEScct (a camera LUT to Rec.709, a
+  Rec.709 look). Such a look comes back to DaVinci Wide Gamut through the
+  inverse of NOLGIA's display rendering, so only that rendering shows it as it
+  was made. The result's `cst_out` says `why`. Negative looks are scene
+  referred and work with the Color Space Transform.
+- CST IN for a Rec.709 clip when CST OUT is the DCTL: the clip goes in through
+  the inverse of the same rendering, so an untouched grade gives the clip
+  back; under a film print look that is the variant with the top held.
+
+`transform: "dctl"` gives NOLGIA's DCTLs for both nodes, as in 0.3.6. A clip
+graded before keeps its DCTL nodes: nothing but a new grade changes them, and
+`look` on such a clip only changes its LOOK node. `look` setting a display
+look on a clip whose CST OUT is the Color Space Transform says so in `say`:
+the look is on, but shows as made only after grading the clip again with it.
 
 **Left as shot.** The correction makes a colour move on its own only up to 0.6
 stops between two channels, which covers a camera's white balance drifting
