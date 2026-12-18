@@ -115,7 +115,7 @@ class GradeWindow(object):
                       "MinimumSize": [0, 36]}),
         ])
         self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": "NOLGIA Grade",
-                                        "Geometry": [420, 60, 1040, 860], "MinimumSize": [620, 640]}, layout)
+                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [620, 600]}, layout)
         items = self.items = self.win.GetItems()
         tree = items["Looks"]
         tree.ColumnCount = 3
@@ -474,6 +474,13 @@ def clip_frame(ops, camera="auto", log=lambda message: None):
     (ExportCurrentFrameAsStill), taken into DWG/DI with the clip's CST IN, as a small thumbs.Frame. Nothing in the
     project changes. A clip that has a grade already is exported with it (grade_on), and `what` says so. Raises
     CommandError (in words for the window) when there is no clip to read."""
+    import contextlib
+    page = getattr(ops, "playhead_page", None)  # the Media and Fusion pages have no playhead for scripts
+    with page() if page is not None else contextlib.ExitStack():
+        return _clip_frame(ops, camera, log)
+
+
+def _clip_frame(ops, camera, log):
     from .ops import call
     project = ops.project()
     tl = ops.timeline(project)
