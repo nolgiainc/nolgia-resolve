@@ -5,8 +5,8 @@
 A colorist starts a grade with a Color Space Transform from the camera's color space and gamma to DaVinci
 Wide Gamut / DaVinci Intermediate, works every other node there, and ends with a second one back to Rec.709.
 The plugin writes both into its .drx (drx.Ofx). Each name below is the one Resolve keeps the choice under,
-read from Resolve Studio 21.1.1's own exports and checked by rendering a chart through it in Resolve against
-colour.py (the numbers are in the pull request that brought this in).
+read from Resolve Studio 21.1.1 and checked by rendering a chart through it in Resolve against colour.py and
+Resolve's own color management; docs/resolve-fx.md has the names and the numbers.
 """
 
 from . import colour as C
@@ -31,9 +31,11 @@ CAMERAS = {
     "logc3": ("ALEXA3_COLORSPACE", "LOGC_EI800_GAMMA"),
     "logc4": ("ARRI_LOGC4_COLORSPACE", "LOGC4_EI800_GAMMA"),
     "vlog": ("VLOG_COLORSPACE", "PANASONIC_VLOG_GAMMA"),
-    "clog2": ("CANONLOG_COLORSPACE", "CANONLOG2_GAMMA"),
-    "clog3": ("CANONLOG_COLORSPACE", "CANONLOG3_GAMMA"),
-    "bmdfilm5": ("BMDVIDEOV5_COLORSPACE", "BMDFILMV5_GAMMA"),
+    "clog2": ("CANONLOG2_COLORSPACE", "CANONLOG2_GAMMA"),  # Cinema Gamut (CANONLOG_ and CANONLOG3_ are not it)
+    "clog3": ("CANONLOG2_COLORSPACE", "CANONLOG3_GAMMA"),
+    "bmdfilm5": ("BMDPOCKET4KFILM_COLORSPACE", "BMDFILMV5_GAMMA"),  # Blackmagic Wide Gamut Gen 4/5
+    # Apple Log's primaries are Rec.2020's. APPLE_WG_COLORSPACE gives another picture (up to 96 levels in 8 bits on
+    # the test chart), not the one Resolve's own color management gives Apple Log.
     "applelog": ("REC2020_COLORSPACE", "APPLE_LOG_GAMMA"),
     "flog": ("REC2020_COLORSPACE", "FLOG_OETF_GAMMA"),
     "flog2": ("REC2020_COLORSPACE", "FLOG2_OETF_GAMMA"),
@@ -44,19 +46,24 @@ CAMERAS = {
 # A Rec.709 clip comes in through the inverse of CST OUT: the same transform with input and output swapped.
 REC709_IN = (REC709, "TWOPOINTFOUR_GAMMA")
 
+# Resolve's own color management tone maps through a working luminance: 1000 nits in a Custom project (HDR 1000).
+# Its DaVinci output transform is this plugin with DaVinci tone mapping from 1000 nits and the forward OOTF: CST OUT
+# written so gives the very picture Resolve's own color management gives (0.00 levels apart on the test chart).
+WORKING_NITS = 1000.0
+
 # CST OUT's output gamma: the choice -> (Resolve's name, the label a person reads).
 OUTPUT_GAMMAS = {
     "gamma 2.4": ("TWOPOINTFOUR_GAMMA", "Gamma 2.4"),
 }
 
 
-def node(label, in_space, in_gamma, out_space, out_gamma, tone=TONE_DAVINCI, gamut=GAMUT_NONE):
+def node(label, in_space, in_gamma, out_space, out_gamma, tone=TONE_DAVINCI, gamut=GAMUT_NONE, **more):
     """A node with a Color Space Transform on it. The settings not named here keep Resolve's defaults, as a
     Color Space Transform dragged onto a node has them."""
-    return drx.Node(label, ofx=drx.Ofx(PLUGIN, {
-        "inputColorSpace": in_space, "inputGamma": in_gamma,
-        "outputColorSpace": out_space, "outputGamma": out_gamma,
-        "tmType": tone, "gmType": gamut, "resolvefxVersion": RESOLVEFX_VERSION}))
+    params = {"inputColorSpace": in_space, "inputGamma": in_gamma, "outputColorSpace": out_space,
+              "outputGamma": out_gamma, "tmType": tone, "gmType": gamut, "resolvefxVersion": RESOLVEFX_VERSION}
+    params.update(more)
+    return drx.Node(label, ofx=drx.Ofx(PLUGIN, params))
 
 
 def camera_label(camera):
@@ -64,9 +71,19 @@ def camera_label(camera):
 
 
 def cst_in(camera, label="CST IN"):
-    space, gamma = REC709_IN if camera == "rec709" else CAMERAS[camera]
-    return node(label, space, gamma, DWG, DI)
+    """The camera's color space and gamma to DaVinci Wide Gamut / Intermediate, DaVinci tone mapping into the working
+    luminance. A Rec.709 clip comes in through CST OUT's exact inverse (the inverse OOTF), so an untouched grade
+    gives it back."""
+    if camera == "rec709":
+        space, gamma = REC709_IN
+        return node(label, space, gamma, DWG, DI, doInvOOTF=True, isDstLumMaxCustomEnabled=True,
+                    dstLumMax=WORKING_NITS)
+    space, gamma = CAMERAS[camera]
+    return node(label, space, gamma, DWG, DI, isDstLumMaxCustomEnabled=True, dstLumMax=WORKING_NITS)
 
 
 def cst_out(output_gamma="gamma 2.4", label="CST OUT"):
-    return node(label, DWG, DI, REC709, OUTPUT_GAMMAS[output_gamma][0], gamut=GAMUT_SAT_COMPRESSION)
+    """DaVinci Wide Gamut / Intermediate to Rec.709, as Resolve's own color management renders it: DaVinci tone
+    mapping from the working luminance, the forward OOTF, no gamut mapping."""
+    return node(label, DWG, DI, REC709, OUTPUT_GAMMAS[output_gamma][0], doFwdOOTF=True,
+                isSrcLumMaxCustomEnabled=True, srcLumMax=WORKING_NITS)

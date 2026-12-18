@@ -38,7 +38,7 @@ NODE_KIND = 0xC0000001           # {2: 2} on every corrector node
 OFX_PLUGIN = 0xC0000049          # the plugin's id, text
 OFX_INSTANCE = 0xC000005E        # "<context>_<a new UUID>_<node id>", text
 OFX_STATE = 0xC0000063           # {4: 0}
-OFX_PARAMS = 0xC0000087          # {21: OFX_MAGIC, plugin id, context, 1, then one {1: name, 2: value} per parameter}
+OFX_PARAMS = 0xC0000087          # {21: OFXParams}: OFX_MAGIC, plugin id, context, enabled, each OFXParam
 OFX_TAIL = 0xC00000D2            # {4: 0}
 OFX_MAGIC = 0x4F4659
 OFX_CONTEXT = "OfxImageEffectContextFilter"
@@ -163,37 +163,44 @@ def param(pid, kind, value):
     return (3, 2, [(1, 0, pid), (2, 2, inner)])
 
 
-# How an OFX parameter's value is written ({field: value}), as Resolve Studio 21.1 writes it: a checkbox and a whole
-# number {3: int}, a choice and a text {5: text}, a number with a fraction OFX_FLOAT.
-OFX_INT, OFX_TEXT = 3, 5
-OFX_FLOAT = None  # (field, wire type, struct format): set once Resolve has been seen to take it
+# An OFX parameter's value, as DaVinci Resolve's own schema has it (OFXParamValueType in
+# IP/VaCommon/Schemas/OfxParams.proto, read from Resolve.exe 21.1.1): one field of int sint32 (1), double (2),
+# bool (3), short (4), string (5), 2D, 3D and 4D float vectors (6, 7, 8). A choice is its name as a string.
+OFX_INT, OFX_DOUBLE, OFX_BOOL, OFX_STRING = 1, 2, 3, 5
+
+
+def _zigzag(n):
+    return (n << 1) ^ (n >> 63)
 
 
 def ofx_value(value):
-    """One OFX parameter value -> its message fields."""
-    if isinstance(value, bool) or isinstance(value, int):
-        return [(OFX_INT, 0, int(value))]
-    if isinstance(value, str):
-        return [(OFX_TEXT, 2, value.encode("utf-8"))]
+    """One OFX parameter value -> its OFXParamValueType fields."""
+    if isinstance(value, bool):
+        return [(OFX_BOOL, 0, int(value))]
+    if isinstance(value, int):
+        if not -(1 << 31) <= value < (1 << 31):
+            raise ValueError("a whole number OFX parameter is 32 bits")
+        return [(OFX_INT, 0, _zigzag(value))]
     if isinstance(value, float):
-        if OFX_FLOAT is None:
-            raise ValueError("a number with a fraction is not written: DaVinci Resolve was not seen to take one")
-        field, wire, fmt = OFX_FLOAT
-        return [(field, wire, struct.pack(fmt, value))]
+        return [(OFX_DOUBLE, 1, struct.pack("<d", value))]
+    if isinstance(value, str):
+        return [(OFX_STRING, 2, value.encode("utf-8"))]
     raise ValueError("an OFX parameter is a bool, an int, a float or a text, not %r" % (value,))
 
 
 class Ofx(object):
-    """A Resolve FX (OFX) plugin on a node: its id and its parameters by name, as the plugin names them (a bool, an
-    int, a float, or a text for a choice: the name Resolve keeps the choice under). A parameter left out keeps the
-    plugin's default, as on a plugin just dragged onto a node. docs/resolve-fx.md lists what is known of each plugin."""
+    """A Resolve FX (OFX) plugin on a node: its id and its parameters by name, as the plugin names them: a bool (a
+    checkbox), an int, a float, or a text (a choice is the name Resolve keeps it under). A parameter left out keeps
+    the plugin's default, as on a plugin just dragged onto a node. docs/resolve-fx.md has what is known of each."""
 
     def __init__(self, plugin, params):
         self.plugin = plugin
         self.params = dict(params)
 
-    def settings(self, node_id):
-        """The node's own settings (graph.7.10) after NODE_KIND, as [(setting id, value fields)]."""
+    def settings(self, node_id, grade_id=None):
+        """The node's own settings (graph.7.10) after NODE_KIND, as [(setting id, value fields)]. The instance is
+        named "<context>_<UUID>_<node id>". Resolve's own exports use one UUID for a grade (grade_id); the plugin
+        writes a new one per node, and Resolve puts one of its own in their place on applying the .drx."""
         values = []
         for name in sorted(self.params):  # Resolve writes them sorted by name
             try:
@@ -203,7 +210,7 @@ class Ofx(object):
             values.append((5, 2, [(1, 2, name.encode("utf-8")), (2, 2, inner)]))
         block = [(1, 0, OFX_MAGIC), (2, 2, self.plugin.encode("utf-8")), (3, 2, OFX_CONTEXT.encode("utf-8")),
                  (4, 0, 1)] + values
-        instance = "%s_%s_%d" % (OFX_CONTEXT, uuid.uuid4(), node_id)
+        instance = "%s_%s_%d" % (OFX_CONTEXT, grade_id or uuid.uuid4(), node_id)
         return [(OFX_PLUGIN, [(5, 2, self.plugin.encode("utf-8"))]),
                 (OFX_INSTANCE, [(5, 2, instance.encode("utf-8"))]),
                 (OFX_STATE, [(4, 0, 0)]),
@@ -225,10 +232,14 @@ def read_ofx(settings):
             elif ff == 5:
                 pair = dict((a, c) for a, b, c in decode(vv))
                 field, wire, value = decode(pair[2])[0]
-                if field == OFX_TEXT and wire == 2:
+                if field == OFX_STRING:
                     value = value.decode("utf-8")
-                elif wire in (1, 5):
-                    value = struct.unpack("<d" if wire == 1 else "<f", value)[0]
+                elif field == OFX_BOOL:
+                    value = bool(value)
+                elif field == OFX_INT:
+                    value = (value >> 1) ^ -(value & 1)
+                elif field == OFX_DOUBLE:
+                    value = struct.unpack("<d", value)[0]
                 out[pair[1].decode("utf-8")] = value
     return out
 

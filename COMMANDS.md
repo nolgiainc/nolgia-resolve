@@ -256,7 +256,7 @@ node with its label, as SKIN is with `skin: false`:
 
 | Node | Holds |
 |---|---|
-| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci (see "CST IN and CST OUT"); with `transform: "dctl"` NOLGIA's DCTL, which gives the same picture as Resolve's own colour management; for Rec.709 clips under a film print look, the DCTL with the top held (see "Film steps") |
+| 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci (see "CST IN and CST OUT"); with `transform: "dctl"` NOLGIA's DCTL, which gives the same picture as Resolve's own colour management with no tone mapping; for Rec.709 clips under a film print look, the DCTL with the top held (see "Film steps") |
 | 02 BALANCE | white balance on the Offset wheel, per channel (a CDL offset in log) |
 | 03 EXPOSURE | exposure on the Offset wheel (one stop is 0.0733 in DaVinci Intermediate), with `exposure_trim` on top |
 | 04 CONTRAST | Primaries Contrast and Pivot |
@@ -269,7 +269,7 @@ node with its label, as SKIN is with `skin: false`:
 | 11 HALATION | `halation` (a DCTL that reads the pixels around) |
 | 12 GRAIN | always empty: the place for grain added by hand, before the look |
 | 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
-| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 Gamma 2.4: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci, gamut mapping Saturation Compression; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
+| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709 Gamma 2.4: DaVinci Resolve's own Color Space Transform, set as Resolve's own DaVinci output transform; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
 
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
@@ -282,12 +282,33 @@ project's working space version.
 **CST IN and CST OUT (`transform`).** By default both are DaVinci Resolve's
 own Color Space Transform (Resolve FX), written into the .drx as Resolve
 writes it, so the person can open the node and read or change every setting.
-CST IN: the camera's color space and gamma in (Rec.709 Gamma 2.4 for a
-Rec.709 clip), DaVinci Wide Gamut and DaVinci Intermediate out, tone mapping
-DaVinci. CST OUT: DaVinci Wide Gamut and DaVinci Intermediate in, Rec.709 and
-Gamma 2.4 out, tone mapping DaVinci, gamut mapping Saturation Compression.
-The names each camera is written under are in `docs/resolve-fx.md`.
-CST_NUMBERS
+They are set so the two together give the picture Resolve's own color
+management gives with its DaVinci tone mapping in and out, at its 1000 nit
+working luminance:
+
+- CST IN: the camera's color space and gamma in, DaVinci Wide Gamut and
+  DaVinci Intermediate out, tone mapping DaVinci, Max. Output 1000 nits. For
+  S-Log3 this is exactly Resolve's own input transform (0.00 levels apart on a
+  144 patch chart, in 8-bit levels). Against the plugin's DCTL it is within
+  0.7 levels below DaVinci Intermediate 0.40 and within 1.75 up to the 90%
+  white (0.50); above, the tone mapping rolls the highlights off (up to 36
+  levels on the chart's brightest S-Log3 patch). For F-Log, whose top is below
+  1000 nits, Resolve's own input transform leaves the picture as it is and
+  the Color Space Transform lifts the top toward 1000 nits (up to 8.5 levels).
+- CST OUT: DaVinci Wide Gamut and DaVinci Intermediate in, Rec.709 and Gamma
+  2.4 out, tone mapping DaVinci from Max. Input 1000 nits, Apply Forward
+  OOTF, no gamut mapping. This is exactly Resolve's own output transform
+  (0.00 levels apart on every patch).
+- A Rec.709 clip comes in through CST OUT's exact inverse (Apply Inverse
+  OOTF, Max. Output 1000 nits): an untouched grade gives the clip back within
+  0.35 levels, the precision of the stills.
+
+Against the DCTL path of 0.3.6, the finished picture of an S-Log3 chart
+differs by up to 13 levels on greys (5 on average) and more on saturated
+colors (49 on average, up to 158 on the chart's most saturated patches):
+NOLGIA's display rendering has its own filmic curve and gamut compression,
+Resolve's has neither. The names each camera is written under, and every
+number, are in `docs/resolve-fx.md`.
 
 Two cases keep NOLGIA's DCTL, each for a stated reason:
 

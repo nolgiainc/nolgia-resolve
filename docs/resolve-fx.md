@@ -26,18 +26,157 @@ five more, in this order:
 | `0xC0000087` | `{21: {1: 0x4F4659, 2: plugin id, 3: "OfxImageEffectContextFilter", 4: 1, 5: parameter, 5: parameter, ...}}` |
 | `0xC00000D2` | `{4: 0}` |
 
-Each parameter is `{1: name, 2: value}`, sorted by name. A value is `{3: int}`
-for a checkbox (0 or 1) and a whole number, `{5: text}` for a choice (the name
-Resolve keeps the choice under, below) and a text. A parameter left out keeps
-the plugin's default, as on a plugin just dragged onto a node.
+The block in `0xC0000087` is Resolve's own `OFXParams` message, and each
+parameter its `OFXParam` (`IP/VaCommon/Schemas/OfxParams.proto`, whose
+descriptor is inside `Resolve.exe`):
 
-A node written this way is byte for byte the node Resolve exports with the same
-settings, all but the instance UUID (`tests/test_grading.py`,
-`test_the_ofx_bytes_are_resolves_own`).
+| Field | OFXParams |
+|---|---|
+| 1 | `ofxparamversion`, uint32: `0x4F4659` |
+| 2 | `pluginid`, text |
+| 3 | `plugincontext`, text: `OfxImageEffectContextFilter` |
+| 4 | `iseffectenabled`, bool: 1 |
+| 5 | `ofxparams`, one `OFXParam` per parameter: `{1: name, 2: value, 3: keyframes}` |
+
+The value is one field of `OFXParamValueType`:
+
+| Field | Kind | Written by `drx.Ofx` from |
+|---|---|---|
+| 1 | int, sint32 (zigzag) | a Python `int` |
+| 2 | double | a Python `float` |
+| 3 | bool | a Python `bool` (a checkbox) |
+| 4 | short, `{1: sint32}` | not written |
+| 5 | string | a Python `str` (a choice is its name, as below) |
+| 6, 7, 8 | 2D, 3D, 4D vectors of float | not written |
+
+Resolve writes the parameters sorted by name and only those set on the node;
+a parameter left out keeps the plugin's default, as on a plugin just dragged
+onto a node. A value in the wrong field is not safe: a double written in field
+1 (the int's field) made Resolve 21.1.1 crash on applying the .drx.
+
+`drx.Ofx` names each instance with a new UUID and the node's id. On apply
+Resolve puts its own in their place (its exports use one UUID for the whole
+grade, each node's id after it). Grabbed as a still and exported again, every
+node the plugin wrote is byte for byte the node Resolve exports, all but that
+name (`tests/fixtures/resolve_cst_21_1_1.json`, checked by
+`test_the_ofx_bytes_are_resolves_own`): the grade's own CST IN and CST OUT,
+a Rec.709 CST IN, and a CST OUT with a custom Max. Output.
 
 ## Color Space Transform
 
 Plugin id `com.blackmagicdesign.resolvefx.colorspacetransformv2`;
-`resolvefxVersion` is a text parameter, `"3.2"` in Resolve 21.1.
+`resolvefxVersion` is a text parameter, `"3.2"` in Resolve 21.1.1. Writer:
+`nolgia_resolve/grading/cst.py`.
 
-RESULTS
+### Color spaces and gammas
+
+Each pair below was rendered in Resolve: a 144 patch chart (48 greys, 96
+colors) through a Color Space Transform to DaVinci Wide Gamut / DaVinci
+Intermediate with tone mapping None, against the plugin's own math
+(`colour.py`, which gives the same picture as Resolve's own color
+management). The difference is the largest on any patch, in 8-bit levels of
+the DaVinci Intermediate code; 0.35 is the precision of the 16-bit stills.
+
+| Camera (`camera`) | `inputColorSpace` | `inputGamma` | Largest difference |
+|---|---|---|---|
+| Sony S-Log3 / S-Gamut3.Cine (`slog3`) | `SGAMUT3CINE_COLORSPACE` | `SONY_SLOG3_GAMMA` | 0.29 |
+| ARRI LogC3 (`logc3`) | `ALEXA3_COLORSPACE` | `LOGC_EI800_GAMMA` | 0.35 |
+| ARRI LogC4 (`logc4`) | `ARRI_LOGC4_COLORSPACE` | `LOGC4_EI800_GAMMA` | 0.34 |
+| Panasonic V-Log (`vlog`) | `VLOG_COLORSPACE` | `PANASONIC_VLOG_GAMMA` | 0.32 |
+| Canon Log 2, Cinema Gamut (`clog2`) | `CANONLOG2_COLORSPACE` | `CANONLOG2_GAMMA` | 0.30 |
+| Canon Log 3, Cinema Gamut (`clog3`) | `CANONLOG2_COLORSPACE` | `CANONLOG3_GAMMA` | 0.28 |
+| Blackmagic Film Gen 5 (`bmdfilm5`) | `BMDPOCKET4KFILM_COLORSPACE` | `BMDFILMV5_GAMMA` | 0.31 |
+| Apple Log (`applelog`) | `REC2020_COLORSPACE` | `APPLE_LOG_GAMMA` | 0.28 |
+| Fujifilm F-Log (`flog`) | `REC2020_COLORSPACE` | `FLOG_OETF_GAMMA` | 0.26 |
+| Fujifilm F-Log2 (`flog2`) | `REC2020_COLORSPACE` | `FLOG2_OETF_GAMMA` | 0.30 |
+| Fujifilm F-Log2 C (`flog2c`) | `FGAMUT_C_COLORSPACE` | `FLOG2_OETF_GAMMA` | 6.94 on one saturated cyan patch, 1.6 on every other |
+| DJI D-Log (`dlog`) | `DGAMUT_COLORSPACE` | `DJI_DLOG_GAMMA` | 0.31 |
+| Nikon N-Log (`nlog`) | `REC2020_COLORSPACE` | `NLOG_OETF_GAMMA` | 0.29 |
+| Rec.709 (`rec709`) | `REC709_COLORSPACE` | `TWOPOINTFOUR_GAMMA` | round trip below |
+| DaVinci Wide Gamut / Intermediate | `DWG_COLORSPACE` | `DAV_INTER_OETF_GAMMA` | |
+
+Names that look right and are not: `CANONLOG_COLORSPACE` and
+`CANONLOG3_COLORSPACE` are not Cinema Gamut (up to 136 levels off),
+`BMDVIDEOV5_COLORSPACE` is not Blackmagic Wide Gamut Gen 5 (greys right,
+colors up to 49 levels off), and `APPLE_WG_COLORSPACE` gives Apple Log
+another picture than Resolve's own color management does (up to 96 levels).
+
+Output gammas: `TWOPOINTFOUR_GAMMA` (Gamma 2.4) and `REC709_APPLE_GAMMA`
+(Rec.709-A). Rec.709-A is gamma 1.961: its output is the Gamma 2.4 output
+raised to 2.4 / 1.961, within 0.25 levels on every patch (2.0 gives up to
+2.02, 2.2 up to 10.9).
+
+Every gamma and color space name Resolve 21.1.1 has is in its program file in
+two lists, `UNKNOWN_GAMMA` to `LAST_GAMMA` and `UNKNOWN_COLORSPACE` to
+`LAST_COLORSPACE`; a name not in the table above has not been rendered.
+
+### Tone mapping, gamut mapping and the other parameters
+
+| Parameter | Kind | In Resolve's panel | Values |
+|---|---|---|---|
+| `inputColorSpace`, `inputGamma`, `outputColorSpace`, `outputGamma` | choice | Input and Output Color Space, Gamma | above |
+| `invertTransform` | bool | reverses the transform | |
+| `tmType` | choice | Tone Mapping Method | `TM_DRT_V2` (DaVinci), `TM_NONE`, `TM_SIMPLE`, `TM_CLIP`, `TM_DRT_V1`, `TM_DRT_V2_XYZ`; left out: `TM_DRT_V2` |
+| `isSrcLumMaxCustomEnabled`, `srcLumMax` | bool, double | Use Custom Max. Input, Max. Input (nits) | left out: automatic, from the input gamma (10000 for DaVinci Intermediate) |
+| `isDstLumMaxCustomEnabled`, `dstLumMax` | bool, double | Use Custom Max. Output, Max. Output (nits) | left out: automatic, from the output gamma |
+| `srcLumAvg` | double | Adaptation | |
+| `satRolloffStart`, `satRolloffLimit` | double | Sat. Rolloff Start, Limit (nits) | |
+| `gmType` | choice | Gamut Mapping Method | `GM_NONE`, `GM_RCM_1` (Saturation Compression), `GM_CLIP`; left out: `GM_NONE` |
+| `satKnee`, `satMax` | double | Saturation Knee, Saturation Max. | |
+| `isRec2408ConversionEnabled` | bool | Use HDR Standard Conversions | |
+| `isRec2390ScalingEnabled` | bool | Use HDR 203 Nits Diffuse White | |
+| `doFwdOOTF` | bool | Apply Forward OOTF | left out: off |
+| `doInvOOTF` | bool | Apply Inverse OOTF | left out: off |
+| `doCAT` | bool | Use White Point Adaptation | |
+| `isPreTMClippingFix`, `isLegacySceneProcessing` | bool | not shown | |
+| `resolvefxVersion` | text | not shown | `"3.2"` |
+
+Rendered: each tone mapping choice, the OOTF flags, a custom maximum input of
+100, 1000, 4000 and 10000 nits, a custom maximum output of 40 nits, and
+Saturation Knee and Max. (a double that Resolve takes changes the picture; a
+flag on without its number changes nothing). The labels are read from the
+program file, where each sits beside its parameter.
+
+### What the plugin writes
+
+Resolve's own color management (DaVinci YRGB Color Managed, Custom) tone maps
+through a working luminance of 1000 nits (HDR 1000). Its DaVinci output
+transform is this plugin with:
+
+| Node | Settings |
+|---|---|
+| CST OUT | DWG / DI in; Rec.709 and the output gamma out; `tmType` `TM_DRT_V2`; `doFwdOOTF` on; `isSrcLumMaxCustomEnabled` on, `srcLumMax` 1000.0; `gmType` `GM_NONE` |
+| CST IN, a camera | the camera's pair in; DWG / DI out; `tmType` `TM_DRT_V2`; `isDstLumMaxCustomEnabled` on, `dstLumMax` 1000.0 |
+| CST IN, a Rec.709 clip | Rec.709 and Gamma 2.4 in; DWG / DI out; `tmType` `TM_DRT_V2`; `doInvOOTF` on; `isDstLumMaxCustomEnabled` on, `dstLumMax` 1000.0 |
+
+Rendered against Resolve's own color management on the same chart, in 8-bit
+levels:
+
+| Comparison | Largest | Mean |
+|---|---|---|
+| CST OUT against the output transform, output DRT DaVinci | 0.00 | 0.00 |
+| the same with Max. Input left automatic (10000 nits) | 25.65 | 3.39 |
+| the same with `doFwdOOTF` off too (the plugin's defaults) | 50.55 | 13.49 |
+| CST OUT, tone mapping None, against output DRT None | 0.00 | 0.00 |
+| S-Log3 CST IN against the input transform, input DRT DaVinci | 0.00 | 0.00 |
+| S-Log3 CST IN with Max. Output left automatic | 62.01 | 7.66 |
+| F-Log CST IN against the input transform, input DRT DaVinci | 8.47 | 0.99 |
+| S-Log3, CST IN and CST OUT against DRT DaVinci in and out | 5.48 (0.00 on greys) | 0.12 |
+| a Rec.709 clip through CST IN and CST OUT and nothing else | 0.35 | 0.17 |
+| the same with Saturation Compression on CST OUT | 52.45 | 6.47 |
+
+Resolve's own input transform leaves F-Log as it is (0.26 from the plugin's
+math): its top is below the working luminance. The Color Space Transform
+lifts it toward 1000 nits.
+
+Tone mapping DaVinci on CST IN against the same CST with tone mapping None,
+for S-Log3: within 0.69 levels below DaVinci Intermediate 0.40, within 1.75
+up to the 90% white (0.50), up to 36.46 above it.
+
+The grade's whole tree (`Grader.tree`) for S-Log3, F-Log and a Rec.709 clip
+was applied in Resolve and read back: 14 nodes, every label in place, CST IN
+and CST OUT each `OFX: Color Space Transform` (`Graph.GetToolsInNode`). Its
+picture differs from the two Color Space Transforms alone only on the skin
+patches the SKIN node moves (10 of 144, up to 10 levels; greys 0.00).
+Measuring (nodes 4 to 14 off) reads CST IN's own picture (0.00), and a look
+at 60% is 0.6 of the look and 0.4 of none within 0.20 levels.

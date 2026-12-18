@@ -288,22 +288,29 @@ class DrxTest(unittest.TestCase):
         self.assertAlmostEqual(out[3][1][drx.SATURATION], 0.9, places=6)
 
     def test_a_color_space_transform_node(self):
-        """CST IN as Resolve writes the Color Space Transform: its id, a new instance per node, and every choice by
-        the name Resolve keeps it under, sorted by name."""
+        """CST IN and CST OUT as Resolve writes the Color Space Transform: its id, a new instance per node, and every
+        setting by the name Resolve keeps it under. CST OUT is Resolve's own DaVinci output transform: DaVinci tone
+        mapping from the 1000 nit working luminance and the forward OOTF (docs/resolve-fx.md)."""
         out = decode_drx(drx.drx_text([cst.cst_in("slog3"), drx.Node("BALANCE"), cst.cst_out()]))
         self.assertEqual([label for label, _ in out], ["CST IN", "BALANCE", "CST OUT"])
         self.assertEqual(out[0][1]["ofx"], {
             "plugin": "com.blackmagicdesign.resolvefx.colorspacetransformv2", "gmType": "GM_NONE",
             "inputColorSpace": "SGAMUT3CINE_COLORSPACE", "inputGamma": "SONY_SLOG3_GAMMA",
             "outputColorSpace": "DWG_COLORSPACE", "outputGamma": "DAV_INTER_OETF_GAMMA",
-            "resolvefxVersion": cst.RESOLVEFX_VERSION, "tmType": "TM_DRT_V2"})
+            "resolvefxVersion": cst.RESOLVEFX_VERSION, "tmType": "TM_DRT_V2",
+            "isDstLumMaxCustomEnabled": True, "dstLumMax": 1000.0})
         self.assertNotIn(drx.LUT_PATH, out[0][1])
         self.assertNotIn("ofx", out[1][1])
-        self.assertEqual(out[2][1]["ofx"]["inputColorSpace"], "DWG_COLORSPACE")
-        self.assertEqual(out[2][1]["ofx"]["outputColorSpace"], "REC709_COLORSPACE")
-        self.assertEqual(out[2][1]["ofx"]["outputGamma"], "TWOPOINTFOUR_GAMMA")
-        self.assertEqual(out[2][1]["ofx"]["gmType"], "GM_RCM_1")
-        self.assertEqual(out[2][1]["ofx"]["tmType"], "TM_DRT_V2")
+        self.assertEqual(out[2][1]["ofx"], {
+            "plugin": "com.blackmagicdesign.resolvefx.colorspacetransformv2", "gmType": "GM_NONE",
+            "inputColorSpace": "DWG_COLORSPACE", "inputGamma": "DAV_INTER_OETF_GAMMA",
+            "outputColorSpace": "REC709_COLORSPACE", "outputGamma": "TWOPOINTFOUR_GAMMA",
+            "resolvefxVersion": cst.RESOLVEFX_VERSION, "tmType": "TM_DRT_V2", "doFwdOOTF": True,
+            "isSrcLumMaxCustomEnabled": True, "srcLumMax": 1000.0})
+        # A Rec.709 clip comes in through CST OUT's inverse.
+        back = cst.cst_in("rec709").ofx.params
+        self.assertEqual((back["inputColorSpace"], back["inputGamma"], back["doInvOOTF"], back["dstLumMax"]),
+                         ("REC709_COLORSPACE", "TWOPOINTFOUR_GAMMA", True, 1000.0))
         text = drx.drx_text([cst.cst_in("slog3"), cst.cst_out()])
         instances = re.findall(r"OfxImageEffectContextFilter_[0-9a-f-]{36}_\d", bytes.fromhex(
             re.search(r"<Body>([0-9a-f]+)</Body>", text).group(1))[1:].decode("latin-1"))
@@ -311,24 +318,28 @@ class DrxTest(unittest.TestCase):
         self.assertTrue(instances[0].endswith("_1") and instances[1].endswith("_2"))
 
     def test_the_ofx_bytes_are_resolves_own(self):
-        """A node written here is byte for byte the node DaVinci Resolve 21.1 exported with the same settings, all but
-        the instance UUID (the fixture is that export's node settings, graph.7.10)."""
-        with open(os.path.join(FIXTURES, "resolve_cst_node_21_1.hex"), encoding="utf-8") as handle:
-            theirs = bytes.fromhex(handle.read().split()[0])
-        ofx = drx.Ofx(cst.PLUGIN, {"doFwdOOTF": 1, "doInvOOTF": 0, "gmType": "GM_RCM_1",
-                                   "inputColorSpace": "SGAMUT3CINE_COLORSPACE", "inputGamma": "SONY_SLOG3_GAMMA",
-                                   "outputColorSpace": "REC709_COLORSPACE", "outputGamma": "TWOPOINTFOUR_GAMMA",
-                                   "resolvefxVersion": "3.2"})
-        settings = [(drx.NODE_KIND, [(2, 0, 2)])] + ofx.settings(1)
-        ours = drx.encode([(1, 2, [(1, 0, sid), (2, 2, value)]) for sid, value in settings])
+        """A node written here is byte for byte the node DaVinci Resolve 21.1.1 exported after applying it, all but
+        the instance UUID, which Resolve makes its own (fixtures/resolve_cst_21_1_1.json)."""
+        with open(os.path.join(FIXTURES, "resolve_cst_21_1_1.json"), encoding="utf-8") as handle:
+            nodes = json.load(handle)["nodes"]
         uuid_re = rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-        self.assertEqual(re.sub(uuid_re, b"-", ours), re.sub(uuid_re, b"-", theirs))
+        for name, node in nodes.items():
+            theirs = bytes.fromhex(node["settings_hex"])
+            settings = [(drx.NODE_KIND, [(2, 0, 2)])] + drx.Ofx(cst.PLUGIN, node["params"]).settings(node["node_id"])
+            ours = drx.encode([(1, 2, [(1, 0, sid), (2, 2, value)]) for sid, value in settings])
+            self.assertEqual(re.sub(uuid_re, b"-", ours), re.sub(uuid_re, b"-", theirs), name)
+            self.assertEqual(drx.read_ofx(theirs), dict(node["params"], plugin=cst.PLUGIN), name)
 
     def test_ofx_values(self):
-        """A bool and an int as {3: int}, a text as {5: text}; anything else is refused by name."""
-        out = decode_drx(drx.drx_text([drx.Node("FX", ofx=drx.Ofx("com.example.fx", {
-            "on": True, "count": 7, "mode": "MODE_A"}))]))
-        self.assertEqual(out[0][1]["ofx"], {"plugin": "com.example.fx", "on": 1, "count": 7, "mode": "MODE_A"})
+        """Each kind of value in its own field of Resolve's OFXParamValueType; anything else is refused by name."""
+        params = {"on": True, "off": False, "count": 7, "below": -3, "gain": 0.25, "mode": "MODE_A"}
+        out = decode_drx(drx.drx_text([drx.Node("FX", ofx=drx.Ofx("com.example.fx", params))]))
+        self.assertEqual(out[0][1]["ofx"], dict(params, plugin="com.example.fx"))
+        self.assertEqual([type(out[0][1]["ofx"][k]) for k in ("on", "count", "gain")], [bool, int, float])
+        self.assertEqual(drx.ofx_value(True), [(3, 0, 1)])
+        self.assertEqual(drx.ofx_value(-3), [(1, 0, 5)])  # sint32: zigzag
+        self.assertEqual(drx.ofx_value(0.25), [(2, 1, struct.pack("<d", 0.25))])
+        self.assertEqual(drx.ofx_value("A"), [(5, 2, b"A")])
         with self.assertRaises(ValueError) as caught:
             drx.Ofx(cst.PLUGIN, {"satKnee": [1]}).settings(1)
         self.assertIn("satKnee", str(caught.exception))
