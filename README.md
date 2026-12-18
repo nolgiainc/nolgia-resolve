@@ -790,12 +790,15 @@ installed. The in-app test installs the download with its installer and runs
 the NOLGIA window inside the open Resolve (through Fusion's `RunScript`, as
 the Scripts menu does) against the mock API. Both need External scripting
 set to Local. From WSL they use the Windows Resolve (paths through
-`wslpath`, variables through `WSLENV`):
+`wslpath`, variables through `WSLENV`). On Windows, the bring back test runs
+the window the same way, minimizes it, hides it and moves it off screen with
+Win32, chooses NOLGIA again and reads the window back:
 
 ```sh
 python3 tests/e2e_resolve.py
 python3 tests/inapp_resolve.py
 python3 tests/inapp_resolve.py --download ~/Downloads/nolgia-resolve-0.1.0   # a release, unzipped
+python3 tests/bringback_resolve.py
 ```
 
 Build the download (Python 3, standard library). Releases are tagged
