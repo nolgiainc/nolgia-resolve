@@ -157,6 +157,7 @@ class Window:
         self.layout = layout
         self.On = Handlers()
         self.shown = False
+        self.raised = 0
         self.relayouts = 0
         self.resized = []
         self.Geometry = list(props.get("Geometry") or [0, 0, 440, 860])
@@ -184,7 +185,7 @@ class Window:
         self.shown = False
 
     def Raise(self):
-        pass
+        self.raised += 1
 
     def fire(self, element_id, event="Clicked", **fields):
         """Resolve's event: with when= (seconds, time.monotonic()'s clock) as
@@ -267,3 +268,46 @@ class Bmd:
         disp = Dispatcher(ui)
         self.dispatchers.append(disp)
         return disp
+
+
+class Desktop:
+    """A stand-in for bringback.Win32Desktop: the screens' work areas and the
+    NOLGIA windows' places, by title. A minimized window's rect reads as
+    Windows gives it (-32000, -32000, ...)."""
+
+    def __init__(self, areas, windows=None):
+        self.areas = [tuple(a) for a in areas]
+        self.windows = {title: dict(rect=tuple(rect), minimized=False) for title, rect in (windows or {}).items()}
+        self.calls = []
+        self.front = None
+
+    def find(self, title):
+        return title if title in self.windows else None
+
+    def is_minimized(self, handle):
+        return self.windows[handle]["minimized"]
+
+    def restore(self, handle):
+        self.calls.append(("restore", handle))
+        self.windows[handle]["minimized"] = False
+        return True
+
+    def rect(self, handle):
+        window = self.windows[handle]
+        if window["minimized"]:
+            left, top, right, bottom = window["rect"]
+            return (-32000, -32000, -32000 + 160, -32000 + 28)
+        return window["rect"]
+
+    def work_areas(self):
+        return list(self.areas)
+
+    def move(self, handle, rect):
+        self.calls.append(("move", handle, tuple(rect)))
+        self.windows[handle]["rect"] = tuple(rect)
+        return True
+
+    def to_front(self, handle):
+        self.calls.append(("front", handle))
+        self.front = handle
+        return True
