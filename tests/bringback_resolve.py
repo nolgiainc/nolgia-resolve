@@ -118,7 +118,9 @@ def state(title):
     index = [x for x, t in order]
     fg = u.GetForegroundWindow()
     top = lambda x: bool(u.GetWindowLongW(x, -20) & 0x8)  # WS_EX_TOPMOST
-    return {"order": [[t, top(x)] for x, t in order][:6],"found": True, "iconic": bool(u.IsIconic(h)), "visible": bool(u.IsWindowVisible(h)), "rect": r,
+    owner = u.GetWindow(h, 4)  # GW_OWNER
+    return {"order": [[t, top(x)] for x, t in order][:6],
+            "owner": next((t for x, t, p in allw if x == owner), None) if owner else None,"found": True, "iconic": bool(u.IsIconic(h)), "visible": bool(u.IsWindowVisible(h)), "rect": r,
             "on_screen_pct": round(100.0 * sum(overlap(r, m) for m in monitors()) / area, 1),
             "above_resolve": bool(main) and h in index and index.index(h) < index.index(main[0]),
             "resolve_window": main[1] if main else None, "foreground": fg == h,
@@ -135,7 +137,15 @@ elif action == "mostly-off":
     m = monitors()[0]
     u.SetWindowPos(h, 0, m[2] - 60, m[3] - 40, 0, 0, 0x0001 | 0x0004 | 0x0010)
 elif action == "behind":
+    # As a click on Resolve's window would: NOLGIA to the bottom, Resolve's
+    # biggest window to the top (SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE).
     u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+    pid = wintypes.DWORD()
+    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    mains = [x for x, t, p in windows() if p == pid.value and t not in OWN and u.IsWindowVisible(x)]
+    if mains:
+        main = max(mains, key=lambda x: overlap(rect(x), rect(x)))
+        u.SetWindowPos(main, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 print("STATE " + json.dumps({"state": state(title), "monitors": monitors()}))
 '''
 
@@ -304,10 +314,15 @@ def run(host, work, stamp, checks, script):
         server.stop()
         return
 
+    staged = {"minimize": lambda b: b["iconic"], "offscreen": lambda b: b["on_screen_pct"] < 50,
+              "mostly-off": lambda b: b["on_screen_pct"] < 50, "behind": lambda b: not b["above_resolve"],
+              "read": lambda b: True}
+
     def case(title, action, bring_back):
-        def run():
-            before = win(action, title)["state"]
-            print("  %s %s: %s" % (title, action, before), flush=True)
+        def run(before=None):
+            if before is None:
+                before = win(action, title)["state"]
+                print("  %s %s: %s" % (title, action, before), flush=True)
             seconds, ending = bring_back()
             after = win("read", title)["state"]
             print("  then %s (%s s, %s): %s" % (bring_back.__doc__, seconds, ending, after), flush=True)
@@ -332,9 +347,23 @@ def run(host, work, stamp, checks, script):
         assert not state["visible"], state
         return case("NOLGIA", "read", again)()
 
+    def staged_check(name, title, action, bring_back):
+        """Puts the window in the state first; a case whose state could not
+        be made is skipped, never passed."""
+        try:
+            before = win(action, title)["state"]
+        except Exception as err:  # a failed setup is a failed check
+            def setup_failed(err=err):
+                raise err
+            return checks.check(name, setup_failed)
+        print("  %s %s: %s" % (title, action, before), flush=True)
+        if not staged[action](before):
+            return checks.skip(name, "Win32 could not put the window in that state (owner %r)" % before.get("owner"))
+        checks.check(name, lambda: case(title, action, bring_back)(before))
+
     for name, action in (("minimized", "minimize"), ("off every screen", "offscreen"),
                          ("mostly off the screen", "mostly-off"), ("behind Resolve", "behind")):
-        checks.check("NOLGIA chosen again: the window %s comes back" % name, case("NOLGIA", action, again))
+        staged_check("NOLGIA chosen again: the window %s comes back" % name, "NOLGIA", action, again)
     checks.check("NOLGIA chosen again: the window hidden comes back", hidden)
 
     def grade_button():
@@ -351,8 +380,8 @@ def run(host, work, stamp, checks, script):
 
     if checks.check("the Grade window opens", grade_opens):
         for name, action in (("minimized", "minimize"), ("off every screen", "offscreen")):
-            checks.check("Grade button: the Grade window %s comes back" % name, case("NOLGIA Grade", action, grade_button))
-            checks.check("NOLGIA chosen again: the Grade window %s comes back" % name, case("NOLGIA Grade", action, again))
+            staged_check("Grade button: the Grade window %s comes back" % name, "NOLGIA Grade", action, grade_button)
+            staged_check("NOLGIA chosen again: the Grade window %s comes back" % name, "NOLGIA Grade", action, again)
 
     def runs_ended():
         log = window_log()
