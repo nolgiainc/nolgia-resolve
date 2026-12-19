@@ -17,7 +17,7 @@ import uuid
 from . import bringback
 from .core.commands import CommandError
 from .grading import colour as C
-from .grading import engine, looks, thumbs, userluts
+from .grading import engine, lattice, looks, thumbs, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
 GRADE_TITLE = "NOLGIA Grade"
@@ -32,6 +32,10 @@ REFRESH = "Refresh pictures from the clip under the playhead"
 FOLLOW = "Pictures follow the Strength dial"
 PREVIEW_CLIP = "Preview on this clip"
 PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
+# The transform the window's grade uses (engine: Resolve's own Color Space Transform), so the pictures' too (NOL-2886).
+TRANSFORM = "native"
+READING_CST = ("Reading DaVinci Resolve's own Color Space Transform for the pictures (once for this version of "
+               "DaVinci Resolve)...")
 FOOT = ("Runs in DaVinci Resolve on this computer: no NOLGIA credits. Each clip gets a new color version, "
         "NOLGIA grade, with labelled nodes you can adjust; your own grade stays in the clip's Versions menu.")
 
@@ -43,14 +47,22 @@ class GradeWindow(object):
         self.disp = panel.disp
         self.win = None
         # The pictures (NOL-2859): the frame they show, what makes them, and each row's look.
-        self.frame = None
+        self.frame = None   # the clip's frame in its code values as DaVinci Resolve exports it, or the built-in frame
         self.want_frame = False
         self.painter = None
         self.sources = {}
+        self.display = {}   # a look's Source key: whether the look ends on a display picture (its CST OUT, NOL-2886)
         self.picture_rows = []
         self.pictures = {}  # the row's place in picture_rows: the picture's file
         self.painting_since = None
         self.preview = None  # the look preview (NOL-2861), made on the first Preview on this clip
+        # CST IN and CST OUT as the grade uses them (NOL-2886): Resolve's own read as lattices, else the DCTL math.
+        self.colors = None
+        self.frames = {}          # (frame key, CST IN key): the frame in DWG/DI
+        self.want_lattice = None  # the nodes to read from DaVinci Resolve on the next tick
+        self.lattice_why = None   # why they are not read, in words
+        self.approximate = False  # some picture shown uses NOLGIA's DCTL math in place of Resolve's own
+        self.force_lattice = False  # Refresh asks DaVinci Resolve again after a refusal
 
     def show(self):
         """Open the window, or bring it back when it is open: out of the Dock
@@ -161,6 +173,7 @@ class GradeWindow(object):
         on.FollowStrength.Clicked = self.panel._guard(lambda ev: self._queue_pictures())
         on.PreviewClip.Clicked = click("PreviewClip", lambda ev: self.preview_on_clip())
         on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._follow_preview())
+        on.Gamma.CurrentIndexChanged = self.panel._guard(lambda ev: self._gamma_changed())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
         return self.win
 
@@ -183,7 +196,7 @@ class GradeWindow(object):
         row.Text[2] = "Colour management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
-        self._picture_row(row, self._source_key("none", None), thumbs.NoLook)
+        self._picture_row(row, self._source_key("none", None), thumbs.NoLook, False)
         for look in looks.LOOKS:
             row = tree.NewItem()
             row.Text[0] = look.family
@@ -192,7 +205,8 @@ class GradeWindow(object):
             row.ToolTip[2] = look.description
             tree.AddTopLevelItem(row)
             self.rows.append(("look", look.slug))
-            self._picture_row(row, self._source_key("look", look.slug), lambda look=look: thumbs.look_source(look))
+            self._picture_row(row, self._source_key("look", look.slug), lambda look=look: thumbs.look_source(look),
+                              look.ends_on_display)
         self._add_lut_rows()
         self._queue_pictures()
 
@@ -215,8 +229,10 @@ class GradeWindow(object):
             row.ToolTip[2] = row.Text[2]
             tree.AddTopLevelItem(row)
             self.rows.append(("lut", e))
+            # as the grade lays it: anything but a working space LUT ends on a display picture (engine.look_path)
             self._picture_row(row, self._source_key("lut", e),
-                              lambda e=e: thumbs.cube_source(e["path"], e["input"], e["name"]))
+                              lambda e=e: thumbs.cube_source(e["path"], e["input"], e["name"]),
+                              e["input"] not in ("dwg", "acescct"))
         for item in userluts.OFFICIAL:
             row = tree.NewItem()
             row.Text[0] = "Free from the maker"
@@ -244,12 +260,110 @@ class GradeWindow(object):
             return "lut:%s:%s" % (value["path"], value["input"])
         return None
 
-    def _picture_row(self, row, key, make):
-        """A row that gets a picture: its look (one Source per look, shared by every picture of it)."""
+    def _picture_row(self, row, key, make, display):
+        """A row that gets a picture: its look (one Source per look, shared by every picture of it), and whether the
+        look ends on a display picture, which keeps NOLGIA's display DCTL as the grade's CST OUT."""
         source = self.sources.get(key)
         if source is None:
             source = self.sources[key] = make()
+        self.display[source.key] = bool(display)
         self.picture_rows.append((row, source))
+
+    # ......................................................... CST IN and CST OUT (NOL-2886)
+
+    def _colors(self):
+        if self.colors is None:
+            self.colors = lattice.Colors(lattice.Store(lattice.default_store_folder()), self.panel.log)
+        return self.colors
+
+    def picture_gamma(self):
+        """The output gamma the window's grade uses: the Output gamma menu ("auto": by the system)."""
+        if self.win is None:
+            return "auto"
+        return GAMMAS[max(0, min(len(GAMMAS) - 1, int(self.items["Gamma"].CurrentIndex)))][0]
+
+    def _frame_camera(self, frame):
+        """The camera whose CST IN the frame needs: its own for a clip ("rec709" when it is not log, or when the
+        project is color managed and the frame is as Resolve shows it), None for the built-in frame (in DWG/DI)."""
+        if frame is None or frame.source.get("kind") != "clip":
+            return None
+        return frame.source.get("camera") or "rec709"
+
+    def picture_input(self, frame, source):
+        """(the frame in DWG/DI, CST OUT, lattice.Pair) for a picture of `frame` with `source`'s look, as the grade
+        would convert it."""
+        colors = self._colors()
+        colors.transform, colors.output_gamma = TRANSFORM, self.picture_gamma()
+        pair = colors.pair(self._frame_camera(frame), self.display.get(source.key, False))
+        key = (frame.key, pair.cst_in.key if pair.cst_in is not None else "")
+        converted = self.frames.get(key)
+        if converted is None:
+            converted = thumbs.converted(frame, pair.cst_in)
+            if len(self.frames) > 4:
+                self.frames.pop(next(iter(self.frames)))
+            self.frames[key] = converted
+        return converted, pair.cst_out, pair
+
+    def lattices_needed(self, frame, ops):
+        """The nodes of DaVinci Resolve's own the pictures of this frame need and NOLGIA has not read; sets why they
+        cannot be read when that is so."""
+        colors = self._colors()
+        colors.transform, colors.output_gamma = TRANSFORM, self.picture_gamma()
+        self.lattice_why = None
+        if ops is None:
+            self.lattice_why = "NOLGIA is not connected to DaVinci Resolve"
+            return []
+        try:
+            project = ops.project()
+        except CommandError as err:
+            self.lattice_why = str(err).rstrip(".")
+            return []
+        except Exception as err:
+            self.lattice_why = "DaVinci Resolve did not give the project (%s)" % err
+            return []
+        colors.science = engine.Grader(ops).project_science(project)[0]
+        if engine.call(ops.resolve, "GetCurrentPage") is None:
+            # right after DaVinci Resolve starts: no page, and Resolve imports nothing (ops.require_page)
+            self.lattice_why = "DaVinci Resolve shows its Project Manager: open a project"
+            return []
+        try:
+            timeline = ops.timeline(project)  # CommandError when there is none
+        except Exception:
+            timeline = None
+        if timeline is None:
+            # an empty project (Resolve's Untitled Project at start): its temporary timeline would leave it with
+            # unsaved changes, and Resolve could ask to save it when the person opens their own. A lattice is kept
+            # on disk, so the first project with a timeline reads it once for every project after.
+            self.lattice_why = "it is read when a timeline is open"
+            return []
+        try:
+            colors.store.resolve_version = ops.app_version()
+        except Exception:
+            colors.store.resolve_version = ""
+        if not colors.store.resolve_version:
+            self.lattice_why = "DaVinci Resolve did not say its version"
+            return []
+        return colors.needed(self._frame_camera(frame))
+
+    def read_lattices(self, nodes, force=False):
+        """Ask DaVinci Resolve for these nodes' lattices now (lattice.make: a timeline of its own, deleted after)."""
+        ops = getattr(getattr(self.panel, "controller", None), "ops", None)
+        ok, why = self._colors().make_missing(ops, nodes, force=force)
+        if not ok:
+            self.lattice_why = why
+
+    def _gamma_changed(self):
+        """The Output gamma menu changed: the pictures and the preview follow it (CST OUT)."""
+        if self.win is None or self.frame is None:
+            return
+        ops = getattr(getattr(self.panel, "controller", None), "ops", None)
+        needed = self.lattices_needed(self.frame, ops)
+        if needed:
+            self.want_lattice = needed
+            self._pictures_line(READING_CST)
+            return
+        self._queue_pictures()
+        self._follow_preview()
 
     def _queue_pictures(self):
         """Ask for every row's picture of the frame: from the cache at once, else made a step at a time (tick)."""
@@ -264,8 +378,11 @@ class GradeWindow(object):
         self.painter.seconds = 0.0
         self.painting_since = time.monotonic()
         self.first_picture = None
+        self.approximate = False
         for tag, (row, source) in enumerate(self.picture_rows):
-            path = self.painter.add(tag, self.frame, source, self.picture_strength())
+            frame, out, pair = self.picture_input(self.frame, source)
+            self.approximate = self.approximate or pair.approximate
+            path = self.painter.add(tag, frame, source, self.picture_strength(), out)
             if path:
                 self._set_picture(tag, path)
         if not self.painter.busy:
@@ -304,7 +421,17 @@ class GradeWindow(object):
         if self.want_frame:
             self.want_frame = False
             self._read_frame()
+            if self.want_lattice:
+                self._pictures_line(READING_CST)  # shown while the next tick reads them
+            else:
+                self._queue_pictures()
+            return
+        if self.want_lattice:
+            nodes, self.want_lattice = self.want_lattice, None
+            self.read_lattices(nodes, force=getattr(self, "force_lattice", False))
+            self.force_lattice = False
             self._queue_pictures()
+            self._follow_preview()
             return
         if self.preview is not None and self.preview.tick():
             return  # the preview first: it is what the person is looking at
@@ -318,8 +445,14 @@ class GradeWindow(object):
         self._pictures_line()
 
     def refresh_pictures(self):
-        """The Refresh button: the frame of the clip under the playhead again, and every picture of it."""
+        """The Refresh button: the frame of the clip under the playhead again, and every picture of it (and DaVinci
+        Resolve's own Color Space Transform asked for again, if it could not be read before)."""
+        self.force_lattice = True
         self._read_frame()
+        if self.want_lattice:
+            self._pictures_line(READING_CST)
+            return
+        self.force_lattice = False
         self._queue_pictures()
 
     def _read_frame(self):
@@ -339,6 +472,8 @@ class GradeWindow(object):
         if frame is None:
             frame = self._reference()
         self.frame, self.frame_note = frame, why
+        self.frames = {}
+        self.want_lattice = self.lattices_needed(frame, ops) or None
         self._pictures_line()
 
     # ......................................................... the preview (NOL-2861)
@@ -377,6 +512,14 @@ class GradeWindow(object):
     def camera(self):
         return CAMERAS[max(0, int(self.items["Camera"].CurrentIndex))][0]
 
+    def approximate_note(self, approximate=None, subject="They are"):
+        """The words that say the pictures (subject) are approximate, and why (NOL-2886); "" when they are not."""
+        if not (self.approximate if approximate is None else approximate):
+            return ""
+        why = self.lattice_why or "it is read when the pictures are made with a project open"
+        return (" %s approximate: NOLGIA has not read DaVinci Resolve's own Color Space Transform (%s), so "
+                "NOLGIA's own color math stands in for it." % (subject, why.rstrip(".")))
+
     def _pictures_line(self, text=None):
         if text is None:
             if self.frame is None:
@@ -385,6 +528,7 @@ class GradeWindow(object):
                 text = "Pictures show %s." % self.frame.what
                 if getattr(self, "frame_note", None) and self.frame.source.get("kind") == "reference":
                     text = "Pictures show %s: %s." % (self.frame.what, self.frame_note.rstrip("."))
+                text += self.approximate_note()
                 if self.painter is not None and self.painter.busy:
                     text += " Making them: %d of %d." % (len(self.pictures), len(self.picture_rows))
         try:
@@ -550,10 +694,12 @@ def grade_on(item, tl):
 
 
 def clip_frame(ops, camera="auto", log=lambda message: None, box=thumbs.SIZE):
-    """The frame under the playhead as the grade would show it before its look: the still DaVinci Resolve exports
-    (ExportCurrentFrameAsStill), taken into DWG/DI with the clip's CST IN, as a small thumbs.Frame. Nothing in the
-    project changes. A clip that has a grade already is exported with it (grade_on), and `what` says so. Raises
-    CommandError (in words for the window) when there is no clip to read."""
+    """The frame under the playhead as the grade starts from it: the still DaVinci Resolve exports
+    (ExportCurrentFrameAsStill), in its code values, as a small thumbs.Frame whose source names the camera ("rec709"
+    when it is not log; None in a color managed project, where the frame is as Resolve shows it). The pictures take it
+    into DWG/DI with the grade's CST IN (GradeWindow.picture_input). Nothing in the project changes. A clip that has a
+    grade already is exported with it (grade_on), and `what` says so. Raises CommandError (in words for the window)
+    when there is no clip to read."""
     import contextlib
     page = getattr(ops, "playhead_page", None)  # the Media and Fusion pages have no playhead for scripts
     with page() if page is not None else contextlib.ExitStack():
@@ -579,11 +725,10 @@ def _clip_frame(ops, camera, log, box):
             camera = camera or "rec709"
         else:
             how = "the Camera menu"
-        to_dwg = C.display_to_dwg if camera == "rec709" else C.camera_to_dwg(camera)
         label = "Rec.709" if camera == "rec709" else C.CAMERAS[camera][0]
         read = "read as %s (%s)" % (label, how)
     else:
-        camera, to_dwg = None, C.display_to_dwg
+        camera = None
         read = "as DaVinci Resolve shows it (the project is color managed, %s)" % mode
     folder = tempfile.mkdtemp(prefix="nolgia-pictures-")
     try:
@@ -594,8 +739,8 @@ def _clip_frame(ops, camera, log, box):
         graded = grade_on(item, tl)
         if graded:
             what += ". The clip has %s already, so each picture shows the look on top of it" % graded
-        return thumbs.frame_from_tiff(path, to_dwg, what=what, box=box, source={
-            "kind": "clip", "clip": number, "name": name, "timecode": here, "camera": camera,
+        return thumbs.frame_from_tiff(path, None, what=what, box=box, source={
+            "kind": "clip", "clip": number, "name": name, "timecode": here, "camera": camera, "science": science,
             "item": call(item, "GetUniqueId"), "graded": graded})
     finally:
         shutil.rmtree(folder, ignore_errors=True)

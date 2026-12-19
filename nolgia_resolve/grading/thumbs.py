@@ -3,11 +3,13 @@
 """Pictures of the looks (NOL-2859): each look on one small frame, made on this computer by the plugin.
 
 A picture is what the grade would show: the frame in DaVinci Wide Gamut / Intermediate (after CST IN), the look at a
-strength mixed with it in that space (as the LOOK node's DCTL does), then CST OUT to Rec.709 gamma 2.4, in 8 bits.
+strength mixed with it in that space (as the LOOK node's DCTL does), then CST OUT to Rec.709 at the grade's output
+gamma, in 8 bits. CST IN and CST OUT are the grade's own (NOL-2886): DaVinci Resolve's Color Space Transform read
+from Resolve as a lattice, or NOLGIA's DCTL math where the grade uses a DCTL (lattice.py chooses and reads them).
 
-  * The frame: the clip under the playhead as DaVinci Resolve exports it (frame_from_tiff, CST IN in Python with the
-    clip's camera), or, with no clip, a reference frame made by code (reference_frame: neutral grays, skin tones, a
-    sky and saturated colors), so the list never shows empty.
+  * The frame: the clip under the playhead as DaVinci Resolve exports it (frame_from_tiff, code values), taken into
+    DWG/DI by the clip's CST IN (converted), or, with no clip, a reference frame made by code (reference_frame:
+    neutral grays, skin tones, a sky and saturated colors), so the list never shows empty.
   * The look: anything that takes DWG/DI to DWG/DI. NOLGIA's own looks (look_source) go through the same 33 point
     cube DaVinci Resolve is given (looks.cube_text), read between its points the way Resolve reads a cube (trilinear);
     a .cube on disk (cube_source: Resolve's own LUTs, the person's, or any file such as a shared film look) goes
@@ -31,6 +33,7 @@ import time
 
 from .. import still
 from . import colour as C
+from .lattice import Convert
 
 SIZE = (160, 90)          # a thumbnail, as the window shows it
 PNG_SCALE = 3             # the file is three times that (framed): see framed()
@@ -39,6 +42,8 @@ ROWS_PER_STEP = 6         # rows of a picture made in one step
 CUBE_LINES_PER_STEP = 6000
 CACHE_FILES = 3000        # pictures kept on disk; the oldest go first
 LOOKED_KEPT = 120         # looks whose answers on the frame are kept, for another strength (about 350 KB each)
+# CST OUT as NOLGIA's DCTL at Gamma 2.4 (colour.dwg_to_display): what a picture is drawn with when nothing else is said
+DISPLAY = Convert("dctl-out:gamma 2.4", C.dwg_to_display, "NOLGIA's DCTL DWG to Rec.709 (NOLGIA display).dctl")
 
 
 # ------------------------------------------------------------------ frames
@@ -154,8 +159,8 @@ def _rows_16(data, layout, y):
 
 def frame_from_tiff(path, to_dwg, width=None, height=None, what="", source=None, box=SIZE):
     """A frame from the still DaVinci Resolve exports (ExportCurrentFrameAsStill, an uncompressed 8 or 16 bit RGB
-    TIFF), scaled down with a box filter (up to 4 x 4 taps a pixel) and taken into DWG/DI with to_dwg (CST IN:
-    colour.camera_to_dwg for a camera log, colour.display_to_dwg for Rec.709)."""
+    TIFF), scaled down with a box filter (up to 4 x 4 taps a pixel) and taken through to_dwg (CST IN, such as
+    colour.camera_to_dwg; None keeps the code values as they are, for converted)."""
     from . import measure as M
     with open(path, "rb") as handle:
         data = handle.read()
@@ -179,8 +184,17 @@ def frame_from_tiff(path, to_dwg, width=None, height=None, what="", source=None,
                     g += row[p + 1]
                     b += row[p + 2]
             code = (r / count / scale, g / count / scale, b / count / scale)
-            pixels.append(tuple(to_dwg(code)))
+            pixels.append(code if to_dwg is None else tuple(to_dwg(code)))
     return Frame(width, height, pixels, what, source=dict(source or {}, still=[sw, sh]))
+
+
+def converted(frame, cst_in):
+    """A frame of code values taken into DWG/DI through CST IN (a lattice.Convert; None: it is in DWG/DI already),
+    as a Frame named by both, with the same words and source."""
+    if cst_in is None:
+        return frame
+    return Frame(frame.width, frame.height, [tuple(cst_in(p)) for p in frame.pixels], frame.what,
+                 key="%s|%s" % (frame.key, cst_in.key), source=frame.source)
 
 
 # ------------------------------------------------------------------ looks as functions
@@ -395,19 +409,19 @@ def function_source(key, fn, name=None):
 
 # ------------------------------------------------------------------ pictures
 
-def display_pixel(rgb_di, looked, strength):
+def display_pixel(rgb_di, looked, strength, out=DISPLAY):
     """One pixel as the grade shows it: the look mixed in the working space at the strength (the LOOK node's DCTL:
-    p + (look(p) - p) * strength), then CST OUT, in 8 bits."""
+    p + (look(p) - p) * strength), then CST OUT (out: a lattice.Convert), in 8 bits."""
     if strength >= 1.0:
         mixed = looked
     elif strength <= 0.0:
         mixed = rgb_di
     else:
         mixed = [a + (b - a) * strength for a, b in zip(rgb_di, looked)]
-    return [int(round(min(1.0, max(0.0, c)) * 255.0)) for c in C.dwg_to_display(mixed)]
+    return [int(round(min(1.0, max(0.0, c)) * 255.0)) for c in out(mixed)]
 
 
-def picture(frame, source, strength=1.0):
+def picture(frame, source, strength=1.0, out=DISPLAY):
     """The whole picture at once (tests, and anything that does not mind the wait): a still.Image."""
     for _ in source.prepare():
         pass
@@ -416,7 +430,7 @@ def picture(frame, source, strength=1.0):
     for y in range(frame.height):
         row = bytearray()
         for p in frame.pixels[y * w:(y + 1) * w]:
-            row.extend(display_pixel(p, source(p), strength))
+            row.extend(display_pixel(p, source(p), strength, out))
         rows.append(bytes(row))
     return still.Image(frame.width, frame.height, rows)
 
@@ -448,14 +462,15 @@ def framed(image, box=SIZE, scale=PNG_SCALE):
 
 # ------------------------------------------------------------------ the cache on disk
 
-def cache_key(frame_key, source_key, strength, size, version=None):
-    """The name of one picture in the cache: the frame, the look, the strength (whole percent), the size and the
-    plugin's version (a new version may draw a look differently, so its pictures are made again)."""
+def cache_key(frame_key, source_key, strength, size, version=None, out_key=DISPLAY.key):
+    """The name of one picture in the cache: the frame (with the CST IN it went through), the look, the strength
+    (whole percent), the size, the plugin's version (a new version may draw a look differently, so its pictures are
+    made again) and CST OUT (out_key: a lattice read from DaVinci Resolve, or NOLGIA's DCTL at a gamma)."""
     if version is None:
         from ..core import PLUGIN_VERSION
         version = PLUGIN_VERSION
     pct = int(round(max(0.0, min(1.0, strength)) * 100))
-    text = "%s|%s|%d|%dx%d|%s" % (frame_key, source_key, pct, size[0], size[1], version)
+    text = "%s|%s|%d|%dx%d|%s|%s" % (frame_key, source_key, pct, size[0], size[1], version, out_key)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
@@ -520,9 +535,9 @@ def default_cache():
 class Painter(object):
     """Pictures to make, in order, a few milliseconds at a time (step), on the thread that calls it.
 
-    add(tag, frame, source, strength) asks for one; a picture already in the cache is answered at once. A look is
-    shared by every row that shows it, and its answers on a frame are kept, so the same look at another strength
-    costs only the mix and CST OUT."""
+    add(tag, frame, source, strength, out) asks for one (out: CST OUT, a lattice.Convert); a picture already in the
+    cache is answered at once. A look is shared by every row that shows it, and its answers on a frame are kept, so
+    the same look at another strength costs only the mix and CST OUT."""
 
     def __init__(self, cache, log=lambda message: None, size=SIZE, scale=PNG_SCALE):
         self.cache, self.log, self.size, self.scale = cache, log, size, scale
@@ -543,20 +558,22 @@ class Painter(object):
         self._current = None
 
     def keep_frame(self, frame_key):
-        """Forget the looks' answers on every other frame (a new frame was read)."""
-        for lk in [lk for lk in self.looked if lk[0] != frame_key]:
+        """Forget the looks' answers on every other frame (a new frame was read); the frame taken through any CST IN
+        (converted: its key starts with the frame's) is the same frame."""
+        for lk in [lk for lk in self.looked if lk[0] != frame_key and not lk[0].startswith(frame_key + "|")]:
             del self.looked[lk]
 
-    def add(self, tag, frame, source, strength=1.0):
+    def add(self, tag, frame, source, strength=1.0, out=DISPLAY):
         """(path or None): the picture's file when it is already made; else it is queued and step() answers it."""
-        key = cache_key(frame.key, source.key, strength, (self.size[0] * self.scale, self.size[1] * self.scale))
+        key = cache_key(frame.key, source.key, strength, (self.size[0] * self.scale, self.size[1] * self.scale),
+                        out_key=out.key)
         path = self.cache.get(key) if self.cache is not None else None
         if path:
             self.cached += 1
             return path
         if source.key in self.failed:
             return None
-        self.queue.append((tag, frame, source, strength, key))
+        self.queue.append((tag, frame, source, strength, key, out))
         return None
 
     def step(self, budget=0.03):
@@ -587,7 +604,7 @@ class Painter(object):
         self.seconds += time.monotonic() - start
         return done
 
-    def _make(self, frame, source, strength, key):
+    def _make(self, frame, source, strength, key, out=DISPLAY):
         """A generator: yields None while it works, then ("done", the picture's path)."""
         for item in source.prepare():
             yield None
@@ -613,7 +630,7 @@ class Painter(object):
             row = bytearray()
             at = y * w * 3
             for x, p in enumerate(frame.pixels[y * w:(y + 1) * w]):
-                row.extend(display_pixel(p, looked[at + 3 * x:at + 3 * x + 3], strength))
+                row.extend(display_pixel(p, looked[at + 3 * x:at + 3 * x + 3], strength, out))
             rows.append(bytes(row))
             if y % (ROWS_PER_STEP * 3) == 0:
                 yield None
