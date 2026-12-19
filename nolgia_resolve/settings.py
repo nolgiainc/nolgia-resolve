@@ -71,13 +71,14 @@ class Settings:
         for key in changes:
             if key not in DEFAULTS:
                 raise KeyError(key)
+        # The file is written inside the lock: two saves at once (the sign in worker and a checkbox) then reach the
+        # disk in the order they were made, and the last change is the one kept (NOL-2904).
         with self._lock:
             before = dict(self._values)
             self._values.update(changes)
             changed = before != self._values
-            values = dict(self._values)
-        if changed:
-            self._write(values)
+            if changed:
+                self._write(dict(self._values))
         return changed
 
     def public(self):
