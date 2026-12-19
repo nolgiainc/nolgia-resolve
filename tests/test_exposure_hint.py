@@ -41,8 +41,8 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(h["about"], "about 2 stops dark")
         self.assertAlmostEqual(h["stops"], -2.0, places=2)
         self.assertEqual(h["grade_with"], {"clips": [4], "exposure": "keep", "exposure_trim": 2.0})
-        self.assertEqual(h["say"], "Clip 4 (Alley.mov) is about 2 stops dark against middle gray. To bring it to mid "
-                                   "grey: clips [4], exposure \"keep\", exposure_trim 2.0.")
+        self.assertEqual(h["say"], "Clip 4 (Alley.mov) is about 2 stops dark against middle gray. To bring it to "
+                                   "middle gray: clips [4], exposure \"keep\", exposure_trim 2.0.")
         self.assertIsNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** -1.49))
         self.assertIsNotNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** -1.5))
         self.assertIsNotNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** 1.5))
@@ -96,8 +96,8 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(hint["grade_with"], {"clips": [1], "exposure": "keep", "exposure_trim": 2.0})
         self.assertEqual(out["exposure_hint"]["clips"], [1])
         lines = out["exposure_hint"]["say"].split("\n")
-        self.assertEqual(lines[0], "Clip 1 (A_SLOG3.mov) is about 2 stops dark against middle gray. To bring it to mid "
-                                   "grey: clips [1], exposure \"keep\", exposure_trim 2.0.")
+        self.assertEqual(lines[0], "Clip 1 (A_SLOG3.mov) is about 2 stops dark against middle gray. To bring it to "
+                                   "middle gray: clips [1], exposure \"keep\", exposure_trim 2.0.")
         self.assertTrue(lines[1].startswith("Nothing was moved for it."))
         self.assertEqual(len(lines), 2)
 
@@ -151,7 +151,7 @@ class GradeTest(unittest.TestCase):
         self.assertNotIn("exposure_hint", out)
         self.assertEqual([item.nodes for item in self.items], named)
 
-    def test_the_raise_it_names_brings_the_clip_to_mid_grey(self):
+    def test_the_raise_it_names_brings_the_clip_to_middle_gray(self):
         first = self.grade(clips=[1])
         again = self.grade(**first["clips"][0]["exposure_hint"]["grade_with"])
         self.assertNotIn("exposure_hint", again)
