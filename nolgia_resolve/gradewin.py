@@ -27,6 +27,8 @@ SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), 
 NO_LOOK = "No look (correction only)"
 PICTURE = thumbs.SIZE  # each row's picture (NOL-2859): Tree.IconSize and TreeItem.Icon, in DaVinci Resolve 21.1.1
 REFRESH = "Refresh pictures from the clip under the playhead"
+FOLLOW = "Pictures follow the Strength dial"
+PREVIEW_CLIP = "Preview on this clip"
 PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
 FOOT = ("Runs in DaVinci Resolve on this computer: no NOLGIA credits. Each clip gets a new color version, "
         "NOLGIA grade, with labelled nodes you can adjust; your own grade stays in the clip's Versions menu.")
@@ -46,6 +48,7 @@ class GradeWindow(object):
         self.picture_rows = []
         self.pictures = {}  # the row's place in picture_rows: the picture's file
         self.painting_since = None
+        self.preview = None  # the look preview (NOL-2861), made on the first Preview on this clip
 
     def show(self):
         """Open the window, or bring it back when it is open: out of the Dock
@@ -55,6 +58,8 @@ class GradeWindow(object):
         bringback.bring_back(self.win, GRADE_TITLE)
 
     def hide(self):
+        if self.preview is not None:
+            self.preview.hide()
         if self.win is not None:
             try:
                 self.win.Hide()
@@ -71,6 +76,10 @@ class GradeWindow(object):
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "MinimumSize": [0, 36]}),
                 ui.Button({"ID": "RefreshPictures", "Text": REFRESH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.CheckBox({"ID": "FollowStrength", "Text": FOLLOW, "Checked": False, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "PreviewClip", "Text": PREVIEW_CLIP, "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.HGroup({"Weight": 0}, [
                 ui.LineEdit({"ID": "Folder", "PlaceholderText": "Add a folder of your LUTs (paste its path)",
@@ -139,6 +148,9 @@ class GradeWindow(object):
         on.AddFolder.Clicked = click("AddFolder", lambda ev: self._add_folder())
         on.OpenPage.Clicked = click("OpenPage", lambda ev: self._open_page())
         on.RefreshPictures.Clicked = click("RefreshPictures", lambda ev: self.refresh_pictures())
+        on.FollowStrength.Clicked = self.panel._guard(lambda ev: self._queue_pictures())
+        on.PreviewClip.Clicked = click("PreviewClip", lambda ev: self.preview_on_clip())
+        on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._follow_preview())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
         return self.win
 
@@ -146,6 +158,9 @@ class GradeWindow(object):
 
     def _on_strength(self, ev):
         self.items["StrengthValue"].Text = "%d%%" % int(self.items["Strength"].Value)
+        if self.items["FollowStrength"].Checked:
+            self._queue_pictures()  # each look's answers on the frame are kept: only the mix and CST OUT again
+        self._follow_preview()
 
     def _fill_tree(self):
         """NOLGIA's looks, then Resolve's own LUTs and the person's, then the makers' free LUTs."""
@@ -158,7 +173,7 @@ class GradeWindow(object):
         row.Text[2] = "Colour management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
-        self._picture_row(row, "none", thumbs.NoLook)
+        self._picture_row(row, self._source_key("none", None), thumbs.NoLook)
         for look in looks.LOOKS:
             row = tree.NewItem()
             row.Text[0] = look.family
@@ -167,7 +182,7 @@ class GradeWindow(object):
             row.ToolTip[2] = look.description
             tree.AddTopLevelItem(row)
             self.rows.append(("look", look.slug))
-            self._picture_row(row, "look:" + look.slug, lambda look=look: thumbs.look_source(look))
+            self._picture_row(row, self._source_key("look", look.slug), lambda look=look: thumbs.look_source(look))
         self._add_lut_rows()
         self._queue_pictures()
 
@@ -190,7 +205,7 @@ class GradeWindow(object):
             row.ToolTip[2] = row.Text[2]
             tree.AddTopLevelItem(row)
             self.rows.append(("lut", e))
-            self._picture_row(row, "lut:%s:%s" % (e["path"], e["input"]),
+            self._picture_row(row, self._source_key("lut", e),
                               lambda e=e: thumbs.cube_source(e["path"], e["input"], e["name"]))
         for item in userluts.OFFICIAL:
             row = tree.NewItem()
@@ -207,6 +222,17 @@ class GradeWindow(object):
         if getattr(self, "cache", None) is None:
             self.cache = thumbs.default_cache()
         return self.cache
+
+    @staticmethod
+    def _source_key(kind, value):
+        """The name a row's look has in self.sources: one Source per look, for its row and the preview."""
+        if kind == "none":
+            return "none"
+        if kind == "look":
+            return "look:" + value
+        if kind == "lut":
+            return "lut:%s:%s" % (value["path"], value["input"])
+        return None
 
     def _picture_row(self, row, key, make):
         """A row that gets a picture: its look (one Source per look, shared by every picture of it)."""
@@ -240,11 +266,17 @@ class GradeWindow(object):
         seconds = time.monotonic() - self.painting_since if self.painting_since else 0.0
         self.last_fill = {"rows": len(self.picture_rows), "pictures": len(self.pictures), "seconds": round(seconds, 2),
                           "first_seconds": self.first_picture, "made": self.painter.made, "cached": self.painter.cached}
-        self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, of %s." % (
+        strength = self.picture_strength()
+        if strength < 1.0 and not self.painter.made:
+            return  # the dial moved over pictures already made: nothing to note each time
+        self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, at %d%%, of %s." % (
             len(self.pictures), len(self.picture_rows), self.painter.made, self.painter.cached, seconds,
-            self.frame.what))
+            round(strength * 100), self.frame.what))
 
     def picture_strength(self):
+        """The strength the pictures show: the Strength dial's when Pictures follow the Strength dial is ticked."""
+        if self.win is not None and self.items["FollowStrength"].Checked:
+            return int(self.items["Strength"].Value) / 100.0
         return 1.0
 
     def _set_picture(self, tag, path):
@@ -264,6 +296,8 @@ class GradeWindow(object):
             self._read_frame()
             self._queue_pictures()
             return
+        if self.preview is not None and self.preview.tick():
+            return  # the preview first: it is what the person is looking at
         if self.painter is None or not self.painter.busy:
             return
         for tag, path, _why in self.painter.step(PICTURE_BUDGET):
@@ -296,6 +330,34 @@ class GradeWindow(object):
             frame = self._reference()
         self.frame, self.frame_note = frame, why
         self._pictures_line()
+
+    # ......................................................... the preview (NOL-2861)
+
+    def preview_on_clip(self):
+        """Preview on this clip: the preview window, with the clip under the playhead and the look picked."""
+        from .previewwin import PreviewWindow
+        if self.preview is None:
+            self.preview = PreviewWindow(self)
+        self.preview.show()
+        self._follow_preview()
+        self.preview.read()
+
+    def _follow_preview(self):
+        """The preview, when it is open, follows the look picked in the list and the Strength dial."""
+        if self.preview is None or not self.preview.visible:
+            return
+        sel = self._selected_row()
+        name = source = None
+        if sel is not None and sel[0] != "official":
+            kind, value = sel
+            source = self.sources.get(self._source_key(kind, value))
+            if kind == "none":
+                name = "No look"
+            elif kind == "look":
+                name = looks.BY_SLUG[value].name
+            else:
+                name = value["name"]
+        self.preview.follow(name if source is not None else None, source, int(self.items["Strength"].Value) / 100.0)
 
     def _reference(self):
         if getattr(self, "reference", None) is None:
@@ -473,7 +535,7 @@ def grade_on(item, tl):
     return " and ".join(said) or None
 
 
-def clip_frame(ops, camera="auto", log=lambda message: None):
+def clip_frame(ops, camera="auto", log=lambda message: None, box=thumbs.SIZE):
     """The frame under the playhead as the grade would show it before its look: the still DaVinci Resolve exports
     (ExportCurrentFrameAsStill), taken into DWG/DI with the clip's CST IN, as a small thumbs.Frame. Nothing in the
     project changes. A clip that has a grade already is exported with it (grade_on), and `what` says so. Raises
@@ -481,10 +543,10 @@ def clip_frame(ops, camera="auto", log=lambda message: None):
     import contextlib
     page = getattr(ops, "playhead_page", None)  # the Media and Fusion pages have no playhead for scripts
     with page() if page is not None else contextlib.ExitStack():
-        return _clip_frame(ops, camera, log)
+        return _clip_frame(ops, camera, log, box)
 
 
-def _clip_frame(ops, camera, log):
+def _clip_frame(ops, camera, log, box):
     from .ops import call
     project = ops.project()
     tl = ops.timeline(project)
@@ -518,7 +580,7 @@ def _clip_frame(ops, camera, log):
         graded = grade_on(item, tl)
         if graded:
             what += ". The clip has %s already, so each picture shows the look on top of it" % graded
-        return thumbs.frame_from_tiff(path, to_dwg, what=what, source={
+        return thumbs.frame_from_tiff(path, to_dwg, what=what, box=box, source={
             "kind": "clip", "clip": number, "name": name, "timecode": here, "camera": camera,
             "item": call(item, "GetUniqueId"), "graded": graded})
     finally:
