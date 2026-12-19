@@ -6,12 +6,14 @@ dial as they change.
 
 It only reads the project. DaVinci Resolve exports the frame under the playhead, as the look pictures do
 (gradewin.clip_frame, NOL-2859), and the plugin draws the look on it in Python (thumbs): no color version, no node.
+CST IN and CST OUT are the grade's own, as in the look pictures (GradeWindow.picture_input, NOL-2886).
 """
 
 import html
 
 from .core.commands import CommandError
 from .grading import thumbs
+from .gradewin import READING_CST
 
 PREVIEW_ID = "com.nolgia.resolve.preview"
 PREVIEW_TITLE = "NOLGIA Preview"
@@ -43,6 +45,7 @@ class PreviewWindow(object):
         self.source = None
         self.strength = 1.0
         self.shown = {}           # "before", "after": the file each label shows
+        self.approximate = False  # a picture shown uses NOLGIA's DCTL math in place of Resolve's own (NOL-2886)
 
     # ......................................................... the window
 
@@ -107,6 +110,11 @@ class PreviewWindow(object):
         if frame is None:
             frame = thumbs.reference_frame(*SIZE)
         self.frame, self.note = frame, why
+        # DaVinci Resolve's own Color Space Transform for this clip's camera, read now if it is not yet (a click)
+        needed = self.grade.lattices_needed(frame, ops)
+        if needed:
+            self._line(READING_CST)
+            self.grade.read_lattices(needed, force=True)
         if self.painter is None:
             self.painter = thumbs.Painter(self.grade._cache(), self.panel.log, SIZE, scale=1)
         self.painter.keep_frame(frame.key)
@@ -121,12 +129,15 @@ class PreviewWindow(object):
 
     def _queue(self):
         self.painter.clear()
+        self.approximate = False
         for tag, source, strength in (("before", thumbs.NoLook(), 1.0), ("after", self.source, self.strength)):
             if source is None:
                 self.shown.pop(tag, None)
                 self._set(tag, None)
                 continue
-            path = self.painter.add(tag, self.frame, source, strength)
+            frame, out, pair = self.grade.picture_input(self.frame, source)
+            self.approximate = self.approximate or pair.approximate
+            path = self.painter.add(tag, frame, source, strength, out)
             if path:
                 self._set(tag, path)
         self._line()
@@ -161,6 +172,7 @@ class PreviewWindow(object):
                 text = "The frame: %s." % self.frame.what
                 if self.note and self.frame.source.get("kind") == "reference":
                     text = "The frame: %s: %s." % (self.frame.what, self.note.rstrip("."))
+                text += self.grade.approximate_note(self.approximate, "It is")
                 if self.painter is not None and self.painter.busy:
                     text += " Drawing the preview..."
                 else:

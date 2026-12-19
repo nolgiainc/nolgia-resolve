@@ -10,7 +10,8 @@ import support  # noqa: F401
 from test_grading import FakeItem, FakeOps
 from test_thumbs import Folder, Panel, picture_pixels, run_ticks
 
-from nolgia_resolve.grading import looks, thumbs
+from nolgia_resolve.grading import colour as C
+from nolgia_resolve.grading import lattice, looks, thumbs
 
 
 def run_preview(window, limit=20000):
@@ -72,6 +73,9 @@ class PreviewTest(Folder):
         self.assertIn("%s at 30%%" % print_look.name, preview.items["After"].Text)
         self.assertEqual(picture_pixels(before)[:2], SIZE)
         source = thumbs.look_source(print_look)
+        # the frame in its code values, taken in by CST IN: NOLGIA's DCTL math while Resolve's own is not read
+        self.assertIn("It is approximate", line)
+        frame = thumbs.converted(frame, lattice.Convert("dctl-in:slog3", C.camera_to_dwg("slog3")))
         expected = thumbs.framed(thumbs.picture(frame, source, 0.3), SIZE, 1)
         self.assertEqual(picture_pixels(after)[2],
                          [tuple(r[3 * x:3 * x + 3]) for r in expected.rows for x in range(expected.width)])
