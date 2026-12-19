@@ -15,7 +15,9 @@ already there:
 - for what only NOLGIA Agent does here (the command kinds in core/commands.py
   that need the NOLGIA library or a NOLGIA sign in: import_asset, export and
   preview, open and save, dit), a request put in the chat box for the person
-  to change and send. Nothing is sent without their Send.
+  to change and send. Nothing is sent without their Send. These show before
+  the first message of a chat, in place of the chat's examples (panel.py,
+  _draw_can_do), so the window still fits its minimum height.
 """
 
 from collections import namedtuple

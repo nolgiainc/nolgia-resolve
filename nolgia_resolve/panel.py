@@ -823,14 +823,21 @@ class Panel:
         self._put_in_box(text if not held or held in ours else held + "\n" + text)
 
     def _draw_can_do(self, chat):
-        """What NOLGIA can do here: the requests show with the chat (they need a sign in); the Grade window's
-        buttons always. While the list is hidden, Grade shows beside the chat. Returns what _show returned."""
+        """What NOLGIA can do here. The Grade window's two buttons and the LUT menu line always show. The four
+        requests show where the chat's examples did, before the first message of a chat (they need a sign in, as
+        the chat does): with a conversation under way the chat is the way to ask, and its thread needs the room.
+        Measured in Resolve 21.1.1 on Windows with all six shown at MIN_HEIGHT: with a question's answers and a
+        request waiting the thread kept 3 lines and the window grew to 831; at the first look with a notice, the
+        examples too, it grew to 902. While the list is hidden, Grade shows beside the chat. Returns what _show
+        returned."""
         it = self.items
         on = self.can_do_shown()
+        view = self.controller.chat.view()
+        first_look = chat and view["loaded"] and view["empty"]
         it["CanToggle"].Text = cando.HIDE if on else cando.SHOW
         shown = [_show(it["Grade"], not on), _show(it["CanNote"], on)]
         for entry in cando.ENTRIES:
-            shown.append(_show(it[entry.id], on and (entry.kind != cando.REQUEST or chat)))
+            shown.append(_show(it[entry.id], on and (entry.kind != cando.REQUEST or first_look)))
         return shown
 
     def close(self):
@@ -1165,6 +1172,9 @@ class Panel:
         view = ctl.chat.view()
         notice = self._chat_notice(view) if visible else None
         intro = visible and view["loaded"] and view["empty"]
+        # The chat's own examples, while What NOLGIA can do here is hidden; while it shows, its requests take their
+        # place (_draw_can_do), so the window still fits MIN_HEIGHT (NOL-2867).
+        examples = intro and not self.can_do_shown()
         rows = view["rows"] if visible else []
         question = rows[-1]["question"] if rows and not notice and not view["busy"] else None
         options = [str(o.get("label") or "") for o in (question or {}).get("options", []) if isinstance(o, dict)]
@@ -1172,7 +1182,7 @@ class Panel:
         shown = [
             _show(it["ChatTitle"], visible),
             _show(it["NewChat"], visible and not view["empty"]),
-            _show(it["ChatIntro"], intro),
+            _show(it["ChatIntro"], examples),
             _show(it["Thread"], visible and bool(rows)),
             _show(it["ChatNotice"], bool(notice)),
             _show(it["ChatAction"], bool(notice and notice["label"])),
@@ -1183,7 +1193,7 @@ class Panel:
             _show(it["ChatCost"], visible),
         ]
         for i in range(len(chatview.EXAMPLES)):
-            shown.append(_show(it["Example%d" % i], intro))
+            shown.append(_show(it["Example%d" % i], examples))
         for i in range(OPTIONS):
             label = self._options[i] if i < len(self._options) else ""
             if label:

@@ -62,8 +62,10 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    Colour grading). **Add looks to the LUT menu** puts every look in a node's
    LUT menu. **Bring in from NOLGIA**, **Send to NOLGIA**, **Open or save a
    project** and **Copy camera cards** put a request for NOLGIA Agent in the
-   chat box, for you to change and send (they show once you are signed in).
-   **Hide** gives that room to the chat, and **Show** brings the list back.
+   chat box, for you to change and send. Those four show once you are signed
+   in, before the first message of a chat, in place of the chat's examples;
+   New chat brings them back. **Hide** gives that room to the chat (the
+   examples come back), and **Show** brings the list back.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what

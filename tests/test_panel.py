@@ -991,12 +991,15 @@ class PanelTest(unittest.TestCase):
             self.assertFalse(self.visible(element_id), "%s needs the chat, which needs a sign in" % element_id)
         self.assertFalse(self.visible("Grade"), "Grade beside the chat would say the same as the list")
         self.sign_in()
+        self.tick_until(lambda: self.controller.chat.loaded and self.visible("CanBringIn"))
         for element_id in self.can_do_ids():
             self.assertTrue(self.visible(element_id), element_id)
-        self.assertFalse(self.visible("Grade"))
+        for element_id in ("Grade", "ChatIntro", "Example0"):
+            self.assertFalse(self.visible(element_id), "%s: the list's requests stand in for the examples" % element_id)
 
     def test_hide_gives_the_chat_room_and_is_kept(self):
         self.sign_in()
+        self.tick_until(lambda: self.controller.chat.loaded and self.visible("CanBringIn"))
         before = self.win.relayouts
         self.win.fire("CanToggle")
         self.assertEqual(self.item("CanToggle").Text, "Show")
@@ -1004,6 +1007,7 @@ class PanelTest(unittest.TestCase):
             self.assertFalse(self.visible(element_id), element_id)
         self.assertTrue(self.visible("CanTitle") and self.visible("CanToggle"))
         self.assertTrue(self.visible("Grade"), "Grade comes back beside the chat")
+        self.assertTrue(self.visible("ChatIntro") and self.visible("Example0"), "and the chat's own examples")
         self.assertGreater(self.win.relayouts, before)
         self.assertIs(Settings(self.tmp)["show_can_do"], False)
         # The next time the window opens it stays hidden.
@@ -1018,7 +1022,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.item("CanToggle").Text, "Hide")
         for element_id in self.can_do_ids() + ["CanNote"]:
             self.assertTrue(self.visible(element_id), element_id)
-        self.assertFalse(self.visible("Grade"))
+        self.assertFalse(self.visible("Grade") or self.visible("Example0"))
         self.assertIs(Settings(self.tmp)["show_can_do"], True)
 
     def test_the_grade_entry_opens_nolgia_grade(self):

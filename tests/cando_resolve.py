@@ -56,7 +56,7 @@ AREA = r'''
 from nolgia_resolve import cando
 it = w.items
 ids = ["CanTitle", "CanToggle", "CanNote", "Grade", "ChatTitle", "Box", "Thread", "Option0", "Option1", "Waiting",
-       "Request", "ChatNotice", "ChatAction", "ChatIntro"] + [e.id for e in cando.ENTRIES]
+       "Request", "ChatNotice", "ChatAction", "ChatIntro", "Example0"] + [e.id for e in cando.ENTRIES]
 result = {"hidden": dict((i, bool(it[i].Hidden)) for i in ids),
           "text": dict((i, str(it[i].Text or "")) for i in ["CanTitle", "CanToggle", "CanNote"] + [e.id for e in cando.ENTRIES]),
           "box": str(it["Box"].PlainText or ""), "setting": w.can_do_shown(),
@@ -247,6 +247,7 @@ def main():
                   "CanProject", "CanCards"):
             assert not hidden[i], "%s is hidden" % i
         assert hidden["Grade"], "Grade beside the chat shows while the list does"
+        assert hidden["ChatIntro"] and hidden["Example0"], "the list's requests stand in for the chat's examples"
         assert "LUT > NOLGIA Grade > Looks" in got["text"]["CanNote"], got["text"]
         assert not hidden["ChatTitle"] and not hidden["Box"], "the chat is where it was"
         photograph("1-area")
@@ -325,13 +326,18 @@ def main():
 
     checks.check("Hide and Show", hide_and_show)
 
+    from nolgia_resolve import panel as panel_module
+
+    def to_minimum():
+        """The window resized to MIN_WIDTH x MIN_HEIGHT; what it is after (Qt keeps it taller when what it shows
+        needs more)."""
+        probe("w.win.Resize([%d, %d])\nw._relayout()\nresult = True" % (panel_module.MIN_WIDTH, panel_module.MIN_HEIGHT))
+        time.sleep(0.7)
+        return area()["geometry"]
+
     def at_minimum():
-        from nolgia_resolve import panel
-        probe("w.win.Resize([%d, %d])\nw._relayout()\nresult = True" % (panel.MIN_WIDTH, panel.MIN_HEIGHT))
-        time.sleep(0.5)
-        got = area()
-        numbers["minimum_geometry"] = got["geometry"]
-        print("  window geometry at its minimum: %s" % got["geometry"], flush=True)
+        numbers["minimum_geometry"] = to_minimum()
+        print("  window geometry at its minimum: %s" % numbers["minimum_geometry"], flush=True)
         # A chat with a question's answers and a request waiting.
         probe("w._put_in_box(%r)\nw._send_from_box()\nresult = True" % "Make an abstract piece")
         wait_area(lambda s: s["chat_busy"], "the turn working")
@@ -344,9 +350,17 @@ def main():
         probe("w.controller.set_setting('ask_before_run', True)\nresult = True")
         command_id = caller.enqueue("run", {"code": "result = 1"}, headers=AGENT)
         got = wait_area(lambda s: not s["hidden"]["Waiting"], "a request waiting")
-        numbers["question_and_request"] = {"geometry": got["geometry"], "hidden": got["hidden"]}
+        for i in ("CanBringIn", "CanSendOut", "CanProject", "CanCards"):
+            assert got["hidden"][i], "%s shows with a conversation under way" % i
+        assert not got["hidden"]["CanGrade"] and not got["hidden"]["CanNote"], got["hidden"]
+        shown_at = to_minimum()
+        numbers["question_and_request"] = {"geometry": shown_at, "hidden": got["hidden"]}
+        print("  a question and a request waiting, the list shown: %s" % shown_at, flush=True)
         photograph("3-minimum-question-request")
         probe("w.show_can_do(False)\nw.refresh(force=True)\nresult = True")
+        hidden_at = to_minimum()
+        numbers["question_and_request_hidden"] = {"geometry": hidden_at}
+        print("  the same, the list hidden: %s" % hidden_at, flush=True)
         photograph("4-minimum-question-request-hidden")
         probe("w.show_can_do(True)\nw.refresh(force=True)\nresult = True")
         probe("w.controller.executor.deny(%r)\nw._close_request()\nw.controller.set_setting('ask_before_run', False)\n"
@@ -359,10 +373,18 @@ def main():
     def first_look_with_notice():
         probe("w.controller.chat.new_chat()\nw.controller.set_setting('allow_agent', False)\nw.refresh(force=True)\n"
               "result = True")
-        got = wait_area(lambda s: not s["hidden"]["ChatNotice"] and not s["hidden"]["ChatIntro"], "the notice")
-        numbers["first_look_with_notice"] = {"geometry": got["geometry"], "hidden": got["hidden"]}
+        got = wait_area(lambda s: not s["hidden"]["ChatNotice"] and not s["hidden"]["CanBringIn"], "the notice")
+        assert got["hidden"]["ChatIntro"] and got["hidden"]["Example0"], got["hidden"]
+        shown_at = to_minimum()
+        numbers["first_look_with_notice"] = {"geometry": shown_at, "hidden": got["hidden"]}
+        print("  the first look with a notice, the list shown: %s" % shown_at, flush=True)
         photograph("5-minimum-first-look-notice")
         probe("w.show_can_do(False)\nw.refresh(force=True)\nresult = True")
+        got = area()
+        assert not got["hidden"]["ChatIntro"] and not got["hidden"]["Example0"], got["hidden"]
+        hidden_at = to_minimum()
+        numbers["first_look_with_notice_hidden"] = {"geometry": hidden_at}
+        print("  the same, the list hidden: %s" % hidden_at, flush=True)
         photograph("6-minimum-first-look-notice-hidden")
         probe("w.show_can_do(True)\nw.controller.set_setting('allow_agent', True)\nw.refresh(force=True)\n"
               "result = True")
