@@ -319,7 +319,8 @@ def main():
                     time.sleep(0.5)
                 assert caller.session_id, "no session within 60 s"
                 fn(caller)
-                res = caller.command("run", {"code": "import nolgia_resolve\nnolgia_resolve.disconnect()\nresult = 'bye'"})
+                bye = "import nolgia_resolve\nnolgia_resolve.disconnect()\nresult = 'bye'"
+                res = caller.command("run", {"code": bye})
                 assert res["status"] == "succeeded", res
                 assert proc.wait(timeout=60) == 0, "serve did not exit 0"
             finally:
@@ -368,8 +369,8 @@ def main():
                                          "residual": (clip.get("residual_after_first_pass") or {}).get("measured"),
                                          "finished": {"outside": fp.get("outside"), "rows": fp.get("rows"),
                                                       "waveform": fp.get("waveform")}}
-                    print("  %s, clip %d %s: %s" % (step, clip["clip"], clip["name"], json.dumps(out[clip["clip"]],
-                                                                                              sort_keys=True)), flush=True)
+                    line = json.dumps(out[clip["clip"]], sort_keys=True)
+                    print("  %s, clip %d %s: %s" % (step, clip["clip"], clip["name"], line), flush=True)
             with_plugin(which, step, fn)
 
         def applies():

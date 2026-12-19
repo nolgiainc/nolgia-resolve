@@ -264,6 +264,25 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((out["clips"][0]["camera"], out["clips"][0]["camera_sure"]), ("rec709", True))
         self.assertIn("the picture measures as not log", out["clips"][0]["camera_found_by"])
 
+    def test_a_log_verdict_between_bars_is_never_sure_by_itself(self):
+        """A maker with one log (Apple): log from the picture settles a full frame, but between bars it asks, Rec.709
+        among the choices: a Rec.709 picture's own crushed black at two edges looks like bars."""
+        apple = {"Camera Manufacturer": "Apple"}
+        out = self.run_grade([self.clip(FakeItem, "IMG_0001.MOV", props=apple)], {"correct": False})
+        self.assertEqual((out["clips"][0]["camera"], out["clips"][0]["camera_sure"]), ("applelog", True))
+        self.assertIn("the picture measures as log:", out["clips"][0]["camera_found_by"])
+        with self.assertRaises(CommandError) as caught:
+            self.run_grade([self.clip(BarredItem, "IMG_0001.MOV", props=apple)], {"correct": False})
+        need = caught.exception.result["needs_camera"]
+        self.assertEqual(need[0]["camera_choices"], ["applelog", "rec709"])
+        self.assertIn("but black bars were left out of it, so the picture alone does not settle it",
+                      need[0]["camera_found_by"])
+        self.assertIn("Which is clip 1 (IMG_0001.MOV): Apple Log / Rec.2020 (applelog) or Rec.709 (not log) (rec709)?",
+                      str(caught.exception))
+        # A name that names the log still settles it between bars.
+        out = self.run_grade([self.clip(BarredItem, "IMG_0001_SLOG3.MOV", props=apple)], {"correct": False})
+        self.assertEqual((out["clips"][0]["camera"], out["clips"][0]["camera_sure"]), ("slog3", True))
+
     def correction(self, kind, before=False):
         if before:
             self.as_before()

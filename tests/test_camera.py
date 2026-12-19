@@ -222,6 +222,21 @@ class IdentifyTest(Folder):
         self.assertEqual(K.decide(a, "log", "lifted")["camera"], "dlogm")
         self.assertTrue(K.decide(a, "log", "lifted")["sure"])
 
+    def test_a_log_between_black_bars_asks(self):
+        """bars: the frames had black bars left out. Log from the picture alone then never settles a camera; a name
+        that names the log still does, and not log is as without bars."""
+        path = self.file("DJI_0002.MP4", box(b"moov", box(b"udta", qt_text(b"\xa9mak", "DJI") + qt_text(b"\xa9mod", "OSMO POCKET 3"))))
+        a = self.answer(path=path, name="DJI_0002.MP4")
+        self.assertEqual(K.decide(a, "log", "lifted"), K.decide(a, "log", "lifted", bars=False))
+        b = K.decide(a, "log", "lifted", bars=True)
+        self.assertEqual((b["camera"], b["sure"], b["choices"]), ("dlogm", False, ["dlogm", "rec709"]))
+        self.assertEqual(b["ask"], "Which is this clip: DJI D-Log M (dlogm) or Rec.709 (not log) (rec709)?")
+        self.assertIn("but black bars were left out of it", b["found_by"])
+        self.assertEqual(K.decide(a, "not log", "deep", bars=True), K.decide(a, "not log", "deep"))
+        a = self.answer(name="A_SLOG3.mov")
+        self.assertEqual(K.decide(a, "log", "lifted", bars=True), K.decide(a, "log", "lifted"))
+        self.assertTrue(K.decide(a, "log", "lifted", bars=True)["sure"])
+
     def test_a_file_name_is_a_hint_the_picture_must_confirm(self):
         a = self.answer(name="A_SLOG3.mov")
         self.assertEqual((a["camera"], a["sure"], a["choices"]), ("slog3", False, ["slog3", "rec709"]))

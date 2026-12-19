@@ -868,8 +868,10 @@ class Grader(object):
         return out
 
     def picture_verdict(self, project, tl, facts, item, folder):
-        """camera.log_verdict on CAMERA_FRAMES frames of the clip as DaVinci Resolve exports them: (verdict, why)."""
+        """camera.log_verdict on CAMERA_FRAMES frames of the clip as DaVinci Resolve exports them, without their black
+        bars: (verdict, why, whether bars were left out), as camera.decide takes them."""
         pixels = []
+        bars = False
         for k, offset in enumerate(self.frame_offsets(item, facts, CAMERA_FRAMES)):
             path = os.path.join(folder, "camera%d.tif" % k)
             if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
@@ -877,7 +879,9 @@ class Grader(object):
             if not self.ops._export_still(project, path):
                 continue
             try:
-                pixels.extend(M.read_clip_grid(path))  # its black bars left out: they are no camera's black
+                grid, box = M.read_clip(path)  # its black bars left out: they are no camera's black
+                pixels.extend(grid)
+                bars = bars or box is not None
             except Exception:  # a still NOLGIA cannot read is a frame less, said below when none is left
                 pass
             finally:
@@ -886,8 +890,8 @@ class Grader(object):
                 except OSError:
                     pass
         if not pixels:
-            return "unclear", "DaVinci Resolve exported no frame of it to measure"
-        return K.log_verdict(K.picture_stats(pixels))
+            return "unclear", "DaVinci Resolve exported no frame of it to measure", False
+        return K.log_verdict(K.picture_stats(pixels)) + (bars,)
 
     def measure_cameras(self, answers, clips, project, tl, facts, folder, science, in_version=False):
         """Measures the picture of each clip whose answer asks for it, and decides (camera.decide). A colour managed

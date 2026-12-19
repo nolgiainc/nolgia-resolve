@@ -610,8 +610,11 @@ def log_verdict(stats, rule=RULE):
     return "unclear", "the picture could be either (%s)" % nums
 
 
-def decide(a, verdict, why):
-    """The answer once the picture is measured (verdict from log_verdict)."""
+def decide(a, verdict, why, bars=False):
+    """The answer once the picture is measured (verdict from log_verdict). bars: black bars were left out of the
+    frames measured (measure.clip_box). A Rec.709 picture's own black crushed at two edges looks like bars, and what is
+    left of it can measure as log, so then the picture alone never settles a log: the clip is asked about, with its
+    choices, Rec.709 among them. A name that names the log (a hint) still settles it."""
     out = dict(a)
     out.pop("measure", None)
     out["measured"] = {"verdict": verdict, "why": why}
@@ -622,6 +625,10 @@ def decide(a, verdict, why):
         else:
             out.update(camera="rec709", label=label("rec709"), sure=True, choices=None, ask=None,
                        found_by="%s; the picture measures as not log: %s" % (a["found_by"], why))
+    elif verdict == "log" and len(choices) == 1 and bars and not a.get("hint"):
+        out.update(sure=False, found_by="%s; the picture measures as log (%s), but black bars were left out of it, "
+                                        "so the picture alone does not settle it" % (a["found_by"], why))
+        out["ask"] = None
     elif verdict == "log" and len(choices) == 1:
         cam = choices[0]
         out.update(camera=cam, label=label(cam), sure=True, choices=None, ask=None,
