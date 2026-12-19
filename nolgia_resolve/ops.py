@@ -767,6 +767,11 @@ class Ops:
         refuses it instead of grading without the LUT."""
         return grading_engine.Grader(self, self.log).run(args)
 
+    def do_grade_ref(self, args, prepared, command):
+        """grade matched to reference pictures (`reference`, NOL-2878): the kind NOLGIA's API sends when `reference`
+        is given. Its own kind, so an older plugin, which would grade without the match, refuses it by kind."""
+        return grading_engine.Grader(self, self.log).run(args)
+
     def do_grade_fx(self, args, prepared, command):
         """grade's action fx: a Resolve FX (the Color Space Transform first) put on a node of each clip's grade. Its
         own kind, so NOLGIA's API sends it only to a plugin that has it, and an older plugin refuses it by kind."""

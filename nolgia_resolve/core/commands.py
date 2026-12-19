@@ -15,7 +15,7 @@ from .util import parse_time, cut_text
 # Every kind this plugin implements, in the order the spec lists them. The
 # plugin advertises exactly these in `capabilities`.
 CAPABILITIES = ("info", "run", "preview", "import_asset", "export", "save", "open", "dit", "grade", "grade_lut",
-                "grade_fx")
+                "grade_fx", "grade_ref")
 
 EXPORT_FORMATS = ("png", "mp4")
 LUT_TARGETS = ("current", "selected", "current_track", "all")
@@ -268,11 +268,13 @@ def validate(kind, args):
             return validate_args(args)
         except DitError as err:
             raise CommandError(str(err))
-    elif kind in ("grade", "grade_lut", "grade_fx"):
+    elif kind in ("grade", "grade_lut", "grade_fx", "grade_ref"):
         from ..grading.engine import validate_args as validate_grade
         out = validate_grade(args)
         if (kind == "grade_fx") != (out["action"] == "fx"):
             raise CommandError("The command kind grade_fx goes with action \"fx\", and action \"fx\" with grade_fx.")
+        if kind == "grade_ref" and not out.get("reference"):
+            raise CommandError("The command kind grade_ref goes with `reference`, the pictures to match.")
         return out
     return out
 

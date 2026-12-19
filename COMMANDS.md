@@ -306,7 +306,10 @@ fitted and every clip gets its two files. The clip is measured again with the
 two nodes on: `reference_match` has `before` and `after` (black, mid and white
 per channel, chroma per band, skin) and their `gap` from the pictures. A
 picture DaVinci Resolve cannot read stops the grade before anything changes.
-`inspect` with `reference` reads the pictures' numbers only.
+`inspect` with `reference` reads the pictures' numbers only. The command
+kind `grade_ref` is `grade` with `reference`: NOLGIA's API sends it when
+`reference` is given, so a plugin without the match refuses it instead of
+grading without it. The Grade window's own grade sends `reference` in `grade`.
 
 **CST IN and CST OUT (`transform`).** By default both are DaVinci Resolve's
 own Color Space Transform (Resolve FX), written into the .drx as Resolve

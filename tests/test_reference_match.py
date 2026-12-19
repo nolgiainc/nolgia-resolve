@@ -244,6 +244,34 @@ class KeptTest(Settings):
         self.assertIsNone(R.cached(a, "native|gamma 2.4"))
 
 
+class KindTest(Settings):
+    def test_the_api_sends_a_reference_grade_as_grade_ref_and_it_waits_for_the_click(self):
+        import fake_resolve as fake
+        from nolgia_resolve import progress
+        from nolgia_resolve.core.commands import CAPABILITIES, Command, validate
+        from nolgia_resolve.core.mainthread import Ticket
+        from nolgia_resolve.ops import Ops
+        from nolgia_resolve.runtime import Controller
+        a = self.picture("warm.png")
+        self.assertIn("grade_ref", CAPABILITIES)  # NOLGIA's API sends `reference` only to a plugin with this kind
+        self.assertEqual(validate("grade_ref", {"reference": a})["reference"], [a])
+        self.assertEqual(validate("grade", {"reference": a})["reference"], [a])  # the Grade window's own grade
+        with self.assertRaises(CommandError):
+            validate("grade_ref", {"action": "apply"})
+        self.assertTrue(callable(getattr(Ops, "do_grade_ref", None)))
+        self.assertEqual(progress.done_note("grade_ref", {"clips": [1, 2]}), "graded 2 clips")
+        controller = Controller(fake.sample(), env={"NOLGIA_CONFIG_DIR": os.path.join(self.dir, "c"),
+                                                    "NOLGIA_KEEPER": "0"}, log=lambda message: None)
+        for action, waits in (("apply", True), ("inspect", False)):
+            command = Command({"id": "cmd-1", "kind": "grade_ref", "args": {"action": action, "reference": a},
+                               "timeout_seconds": 60})
+            command.args = validate("grade_ref", command.args)
+            request = controller._needs_approval(Ticket(command))
+            self.assertEqual(request is not None, waits, action)
+            if waits:
+                self.assertEqual(request.approve_label, "Grade clips")
+                self.assertIn("Reference picture: warm.png.", " ".join(request.lines))
+
 # ------------------------------------------------------------ the grade, with a stand-in Resolve
 
 class RefItem(FakeItem):

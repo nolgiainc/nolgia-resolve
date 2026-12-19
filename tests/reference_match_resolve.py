@@ -506,7 +506,8 @@ def main():
             return handle.read()
 
     def grade(args, timeout=900):
-        cmd = caller.command("grade", args, timeout=timeout)
+        # As NOLGIA's API: a grade with `reference` goes in its own kind, grade_ref.
+        cmd = caller.command("grade_ref" if args.get("reference") else "grade", args, timeout=timeout)
         assert cmd["status"] == "succeeded", "status %s, error: %s" % (cmd["status"], cmd.get("error"))
         return cmd["result"]
 
