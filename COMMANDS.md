@@ -400,7 +400,10 @@ clip three stops under gets no move. The grade names such a clip instead and
 moves nothing for it. Its level is the key the correction already measured
 (the mid tones' geometric mean in scene light, after CST IN), moved by the
 stops on its 03 EXPOSURE node (the correction's and `exposure_trim`), against
-middle gray (0.18 in scene light, 0.336 in DaVinci Intermediate). At 1.5 stops
+middle gray (0.18 in scene light, 0.336 in DaVinci Intermediate). That node is
+an Offset in DaVinci Intermediate, which doubles scene light plus 0.0075 per
+stop, so in the shadows a stop of trim raises the key by more than a stop: a
+clip two stops under reaches middle gray with a trim of 1.8. At 1.5 stops
 or more either way, the clip gets `exposure_hint`: `stops` (negative is
 dark), `about` ("about 2 stops dark", one decimal at most), `key`, `say` and
 `grade_with`, the arguments that bring it to middle gray: `{clips: [n],

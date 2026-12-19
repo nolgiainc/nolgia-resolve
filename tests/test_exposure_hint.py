@@ -40,15 +40,16 @@ class WordsTest(unittest.TestCase):
         h = EH.hint(4, "Alley.mov", key)
         self.assertEqual(h["about"], "about 2 stops dark")
         self.assertAlmostEqual(h["stops"], -2.0, places=2)
-        self.assertEqual(h["grade_with"], {"clips": [4], "exposure": "keep", "exposure_trim": 2.0})
+        self.assertEqual(h["grade_with"], {"clips": [4], "exposure": "keep", "exposure_trim": 1.8})
         self.assertEqual(h["say"], "Clip 4 (Alley.mov) is about 2 stops dark against middle gray. To bring it to "
-                                   "middle gray: clips [4], exposure \"keep\", exposure_trim 2.0.")
+                                   "middle gray: clips [4], exposure \"keep\", exposure_trim 1.8.")
         self.assertIsNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** -1.49))
         self.assertIsNotNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** -1.5))
         self.assertIsNotNone(EH.hint(1, "a", EH.MIDDLE_GRAY * 2 ** 1.5))
         # The level is the key moved by what 03 EXPOSURE carries: the correction's stops and the trim.
         self.assertIsNone(EH.hint(1, "a", key, exposure_stops=1.0, trim=0.6))
-        self.assertEqual(EH.hint(1, "a", key, exposure_stops=0.4)["about"], "about 1.6 stops dark")
+        # Through DaVinci Intermediate: 0.4 stop of Offset on a key two stops under leaves it about 1.5 under.
+        self.assertEqual(EH.hint(1, "a", key, exposure_stops=0.4)["about"], "about 1.5 stops dark")
 
     def test_a_raise_past_the_trims_range(self):
         h = EH.hint(2, "Night.mov", EH.MIDDLE_GRAY * 2 ** -4.2)
@@ -65,6 +66,14 @@ class WordsTest(unittest.TestCase):
             self.assertNotIn("\u2014", text)
             self.assertNotIn("\u2013", text)
             self.assertNotIn(" - ", text)
+
+    def test_a_dark_key_takes_less_than_its_stops(self):
+        # 03 EXPOSURE is an Offset in DaVinci Intermediate (log2 of scene light plus 0.0075): on a key two stops
+        # under, a trim of 2 lands about 0.17 stop over; the hint's 1.8 lands within 0.05.
+        key = EH.MIDDLE_GRAY * 2 ** -2.0
+        self.assertAlmostEqual(EH.as_shot(EH.moved(key, 2.0)), 0.17, delta=0.01)
+        self.assertAlmostEqual(EH.as_shot(EH.moved(key, EH.trim_for(key)[0])), 0.0, delta=0.05)
+        self.assertAlmostEqual(EH.moved(key, 0.0), key, places=9)
 
 
 class GradeTest(unittest.TestCase):
@@ -95,11 +104,11 @@ class GradeTest(unittest.TestCase):
         hint = clip["exposure_hint"]
         self.assertAlmostEqual(hint["stops"], -2.0, delta=0.02)
         self.assertEqual(hint["about"], "about 2 stops dark")
-        self.assertEqual(hint["grade_with"], {"clips": [1], "exposure": "keep", "exposure_trim": 2.0})
+        self.assertEqual(hint["grade_with"], {"clips": [1], "exposure": "keep", "exposure_trim": 1.8})
         self.assertEqual(out["exposure_hint"]["clips"], [1])
         lines = out["exposure_hint"]["say"].split("\n")
         self.assertEqual(lines[0], "Clip 1 (A_SLOG3.mov) is about 2 stops dark against middle gray. To bring it to "
-                                   "middle gray: clips [1], exposure \"keep\", exposure_trim 2.0.")
+                                   "middle gray: clips [1], exposure \"keep\", exposure_trim 1.8.")
         self.assertTrue(lines[1].startswith("Nothing was moved for it."))
         self.assertEqual(len(lines), 2)
 
@@ -117,18 +126,22 @@ class GradeTest(unittest.TestCase):
 
     def test_mixed_clips_each_read_with_what_its_exposure_carries(self):
         # Evened, each moves halfway to the clips' median white (here clip D's), at most a stop: A from 3 stops dark
-        # to 2, B from 1.4 to 0.7, C from 2.6 bright to 1.6.
+        # to about 1.8 (03 EXPOSURE is an Offset in DaVinci Intermediate, exposurehint.moved), B from 1.4 to about
+        # 0.6, C from 2.6 bright to 1.6.
         self.use(-3.0, -1.4, 2.6, 0.0)
         out = self.grade(clips="all")
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
         self.assertEqual([c["exposure_hint"]["about"] for c in out["clips"] if "exposure_hint" in c],
-                         ["about 2 stops dark", "about 1.6 stops bright"])
+                         ["about 1.8 stops dark", "about 1.6 stops bright"])
         for clip, made in zip(out["clips"], (-3.0, -1.4, 2.6, 0.0)):
-            level = made + clip["exposure_stops"]  # evened: halfway to the clips' median white, at most a stop
+            key = EH.MIDDLE_GRAY * 2 ** made
+            level = EH.as_shot(EH.moved(key, clip["exposure_stops"]))
             if abs(level) >= EH.HINT_STOPS:
                 self.assertAlmostEqual(clip["exposure_hint"]["stops"], level, delta=0.03, msg=clip["clip"])
-                # Graded on its own with exposure "keep", the trim counts from the clip as shot.
-                self.assertAlmostEqual(clip["exposure_hint"]["grade_with"]["exposure_trim"], -made, delta=0.05)
+                # Graded on its own with exposure "keep", the trim counts from the clip as shot and lands it at
+                # middle gray (to the trim's one decimal).
+                trim = clip["exposure_hint"]["grade_with"]["exposure_trim"]
+                self.assertAlmostEqual(EH.as_shot(EH.moved(key, trim)), 0.0, delta=0.06, msg=clip["clip"])
             else:
                 self.assertNotIn("exposure_hint", clip, clip["clip"])
         lines = out["exposure_hint"]["say"].split("\n")
@@ -158,15 +171,15 @@ class GradeTest(unittest.TestCase):
         again = self.grade(**first["clips"][0]["exposure_hint"]["grade_with"])
         self.assertNotIn("exposure_hint", again)
         self.assertAlmostEqual(again["clips"][0]["exposure_stops"], 0.0)
-        self.assertEqual(again["steps"]["exposure_trim_stops"], 2.0)
+        self.assertEqual(again["steps"]["exposure_trim_stops"], 1.8)
         self.assertEqual(self.items[0].current, "NOLGIA grade 2")
 
     def test_a_trim_the_person_gave_counts(self):
         out = self.grade(clips=[1], exposure_trim=1.0)
         self.assertNotIn("exposure_hint", out)  # 2 stops dark, raised 1: within the line
         out = self.grade(clips=[1], exposure_trim=-0.5)
-        self.assertEqual(out["clips"][0]["exposure_hint"]["about"], "about 2.5 stops dark")
-        self.assertEqual(out["clips"][0]["exposure_hint"]["grade_with"]["exposure_trim"], 2.0)
+        self.assertEqual(out["clips"][0]["exposure_hint"]["about"], "about 2.6 stops dark")
+        self.assertEqual(out["clips"][0]["exposure_hint"]["grade_with"]["exposure_trim"], 1.8)
 
     def test_a_hero_and_a_reference_add_their_words(self):
         out = self.grade(clips="all", match=1)  # every clip taken to the dark hero's level (at most 2 stops)
@@ -187,7 +200,7 @@ class GradeTest(unittest.TestCase):
         self.assertEqual([item.events for item in self.items], before)  # no node switched, applied or exported
         clips = {c["clip"]: c for c in out["clips"]}
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
-        self.assertEqual(clips[1]["exposure_hint"]["about"], "about 2 stops dark")  # evened up a stop
+        self.assertEqual(clips[1]["exposure_hint"]["about"], "about 1.8 stops dark")  # evened up a stop
         self.assertIn("NOLGIA's grade that made this color version", clips[1]["exposure_hint"]["from"])
         self.assertNotIn("exposure_hint", clips[2])
         # The person's own version: the level kept is the NOLGIA version's, so nothing is said.
@@ -248,7 +261,7 @@ class StatusLineTest(unittest.TestCase):
         text = summary(result, "apply", 4.0)
         self.assertIn("Clip 1 (Alley.mov) is about 2 stops dark against middle gray; nothing was moved for it. If that "
                       "is not meant, raise it on its 03 EXPOSURE node, or ask NOLGIA in the chat for an exposure "
-                      "trim of +2.0 on it.", text)
+                      "trim of +1.8 on it.", text)
         result = {"clips": [self.clip(2, "Beach.mov", 1.7)], "exposure_hint": {"clips": [2]}}
         self.assertIn("lower it on its 03 EXPOSURE node, or ask NOLGIA in the chat for an exposure trim of -1.7 on "
                       "it.", summary(result, "apply", 4.0))

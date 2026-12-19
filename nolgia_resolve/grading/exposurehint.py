@@ -9,9 +9,11 @@ answer, in the NOLGIA Grade window's status line and in inspect. The raise stays
 
 The measure is the key the correction already reads (measure.py): the geometric mean of the mid tones' scene light
 (20th to 95th percentile), after CST IN, with BALANCE and EXPOSURE empty. A clip's level is that key moved by the
-stops 03 EXPOSURE carries (the correction's and the trim; an Offset in DaVinci Intermediate is a gain in scene
-light), read against middle gray: 0.336 in DaVinci Intermediate (engine.PIVOT_DI, the color standard's figure), 0.18
-in scene light. At HINT_STOPS or more either way, the clip is named. The stops are said as "about": a key is one
+stops 03 EXPOSURE carries (the correction's and the trim), read against middle gray: 0.336 in DaVinci Intermediate (engine.PIVOT_DI, the color standard's figure), 0.18
+in scene light. 03 EXPOSURE is an Offset in DaVinci Intermediate, whose log part is log2 of scene light plus
+0.0075: a stop of Offset doubles scene light plus 0.0075, not scene light, which matters in the shadows (a trim of 2
+on a key two stops under middle gray lands about 0.2 stop over). So the level and the trim that brings a clip to
+middle gray go through DaVinci Intermediate (moved). At HINT_STOPS or more either way, the clip is named. The stops are said as "about": a key is one
 figure for a whole frame, and a night scene or a bright beach sits off middle gray on purpose.
 
 The rule is the one agreed for every NOLGIA editor on NOL-2160 (2026-12-04): a hint at 1.5 stops or more, said as
@@ -26,6 +28,8 @@ import json
 import math
 import os
 import time
+
+from . import colour as C
 
 MIDDLE_GRAY = 0.18       # scene light; 0.336 in DaVinci Intermediate
 HINT_STOPS = 1.5         # a clip this far from middle gray, or farther, is named
@@ -47,10 +51,15 @@ def about(stops):
     return "about %s stop%s %s" % (figure, "" if n == 1 else "s", "dark" if stops < 0 else "bright")
 
 
+def moved(key, stops):
+    """The key after stops of Offset on 03 EXPOSURE, through DaVinci Intermediate (scene light)."""
+    return C.di_decode(C.di_encode(max(key, 1e-6)) + stops * C.DI_STOP)
+
+
 def trim_for(key):
     """The exposure_trim that takes the clip, graded on its own with exposure "keep", to middle gray, in the trim's
     range: (trim, True when the trim's range cut it)."""
-    want = round(-as_shot(key), 1)
+    want = round((C.di_encode(MIDDLE_GRAY) - C.di_encode(max(key, 1e-6))) / C.DI_STOP, 1)
     trim = max(-TRIM_STOPS, min(TRIM_STOPS, want))
     return trim, trim != want
 
@@ -58,7 +67,7 @@ def trim_for(key):
 def hint(clip, name, key, exposure_stops=0.0, trim=0.0):
     """The hint for one clip, or None when it sits within HINT_STOPS of middle gray. key: as measured as shot;
     exposure_stops and trim: what its 03 EXPOSURE carries in this grade."""
-    stops = as_shot(key) + (exposure_stops or 0.0) + (trim or 0.0)
+    stops = as_shot(moved(key, (exposure_stops or 0.0) + (trim or 0.0)))
     if abs(stops) < HINT_STOPS - 1e-9:
         return None
     to, cut = trim_for(key)

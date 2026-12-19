@@ -443,7 +443,7 @@ def main():
                 json.dumps(call), numbers["dark_clip_before_the_raise_stops"],
                 numbers["dark_clip_after_the_raise_stops"], "exposure_hint" in res), flush=True)
             assert "exposure_hint" not in res, res.get("exposure_hint")
-            assert abs(numbers["dark_clip_after_the_raise_stops"]) <= 0.25, numbers
+            assert abs(numbers["dark_clip_after_the_raise_stops"]) <= 0.1, numbers
 
         checks.check("the call it names brings the clip to middle gray", raise_it)
     finally:
