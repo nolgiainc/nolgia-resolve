@@ -72,10 +72,10 @@ class PanelTest(unittest.TestCase):
 
     @staticmethod
     def looks_off(request):
-        styles = {request.Find(bid).props.get("StyleSheet") for bid in ("Approve", "Deny")}
-        if styles == {panel_module.REQUEST_OFF_STYLE}:
+        styles = dict((bid, request.Find(bid).props.get("StyleSheet")) for bid in ("Approve", "Deny"))
+        if styles == panel_module.REQUEST_OFF_STYLES:
             return True
-        assert styles == {""}, styles
+        assert styles == panel_module.REQUEST_STYLES, styles
         return False
 
     @staticmethod
@@ -87,7 +87,7 @@ class PanelTest(unittest.TestCase):
     def sign_in(self):
         self.win.fire("SignIn")
         self.tick_until(lambda: self.controller.connected and self.controller.worker.state == "connected"
-                        and self.item("Account").Text == "Signed in as test@nolgia.ai")
+                        and self.item("Account").ToolTip == "Signed in as test@nolgia.ai")
 
     def command(self, kind, args=None):
         status, data = support.call(self.server, "POST", "/v1/bridge/commands",
@@ -331,10 +331,10 @@ class PanelTest(unittest.TestCase):
         self.win.fire("Pause")
         self.assertTrue(self.controller.connected)
         self.assertIn("Ignored a click on Pause: it waited while DaVinci Resolve was busy.", self.lines)
-        self.item("Connected").Checked = False  # the switch moved under the late click
-        self.win.fire("Connected")
-        self.assertTrue(self.controller.connected)
-        self.assertTrue(self.item("Connected").Checked, "the switch shows what it is again")
+        self.item("AllowAgent").Checked = False  # the switch moved under the late click
+        self.win.fire("AllowAgent")
+        self.assertTrue(self.controller.setting("allow_agent"))
+        self.assertTrue(self.item("AllowAgent").Checked, "the switch shows what it is again")
         self.ticks_for(panel_module.STALE_CLICK_SECONDS + 0.1)
         self.win.fire("Pause")
         self.assertFalse(self.controller.connected, "a fresh click works")
@@ -496,27 +496,31 @@ class PanelTest(unittest.TestCase):
 
     def test_layout_and_signed_out_state(self):
         self.assertEqual(self.win.props["WindowTitle"], "NOLGIA")
-        for element_id in ("Status", "SignIn", "SignOut", "Connected", "AllowAgent", "AskBeforeRun", "Details",
-                           "Pause", "Footer", "Review"):
+        for element_id in ("Connection", "Status", "SignIn", "SignOut", "Settings", "AllowAgent", "AskBeforeRun",
+                           "Details", "Pause", "Review"):
             self.assertIsNotNone(self.item(element_id), element_id)
         self.assertTrue(self.fusion.UIManager.timers[0].started)
-        self.assertEqual(self.item("Status").Text, "Not signed in.")
+        self.assertEqual(self.item("Connection").Text, "<b>Not signed in</b>")
+        self.assertFalse(self.visible("Status"), "nothing more to say than the top line")
         self.assertTrue(self.visible("SignIn"))
-        for element_id in ("SignOut", "Connected", "AllowAgent", "AskBeforeRun", "Review", "Pause"):
+        for element_id in ("SignOut", "Settings", "AllowAgent", "AskBeforeRun", "Review", "Pause"):
             self.assertFalse(self.visible(element_id), element_id)
-        self.assertEqual(self.item("Details").header, ["Time", "What", "Status", "Detail"])
+        self.assertEqual(self.item("Details").header, ["State", "What", "Detail", "Time"])
         self.assertFalse(self.visible("Details"), "Details is hidden until the person shows it")
         self.assertFalse(self.visible("Request"), "no request yet")
         self.win.fire("DetailsButton")
         self.assertEqual(self.item("Details").rows[0].Text[1], "Nothing yet.")
-        self.assertIn("this window is open", self.item("Footer").Text)
-        # The Status label's minimum width sets the window width (UIManager sizes
-        # the window to its widest child), and the wrapping labels have two
-        # lines of height: a long retry message once spilled over the title bar
-        # in a 230 px wide window.
-        self.assertGreaterEqual(self.item("Status").props["MinimumSize"][0], 380)
+        # The footer's sentence is Pause's tooltip (NOL-2876).
+        self.assertIn("this window is open", self.item("Pause").ToolTip)
+        self.assertEqual(self.item("Pause").ToolTip, panel_module.FOOTER)
+        # The rule under the top line, always shown, sets the window width
+        # (UIManager sizes the window to its widest child), and the wrapping
+        # labels have two lines of height: a long retry message once spilled
+        # over the title bar in a 230 px wide window.
+        self.assertGreaterEqual(self.item("TopRule").props["MinimumSize"][0], 380)
+        self.assertEqual(self.item("TopRule").props["MaximumSize"][1], 1)
         self.assertGreaterEqual(self.win.props["MinimumSize"][0], 400)
-        for element_id in ("Status", "CodeHint", "Footer"):
+        for element_id in ("Status", "CodeHint", "ChatCost"):
             self.assertTrue(self.item(element_id).props["WordWrap"], element_id)
             self.assertGreaterEqual(self.item(element_id).props["MinimumSize"][1], 32, element_id)
             self.assertTrue(self.item(element_id).props["Alignment"]["AlignTop"], element_id)
@@ -530,12 +534,19 @@ class PanelTest(unittest.TestCase):
         self.win.fire("SignIn")
         self.tick_until(lambda: self.item("Code").Text != "")
         self.assertIn("Enter code", self.item("Status").Text)
+        self.assertTrue(self.visible("Status"))
+        self.assertIn("Signing in", self.item("Connection").Text)
         self.assertTrue(self.visible("OpenPage") and self.visible("CancelSignIn"))
         self.assertGreater(self.win.relayouts, before, "the code card appeared: the layout was recalculated")
         self.assertEqual(len(self.opened), 1)
-        self.tick_until(lambda: self.controller.connected and self.item("Account").Text.startswith("Signed in as"))
-        self.tick_until(lambda: self.item("Status").Text == "Connected. NOLGIA can work in this DaVinci Resolve.")
-        self.assertTrue(self.item("Connected").Checked)
+        self.tick_until(lambda: self.controller.connected and self.item("Account").ToolTip.startswith("Signed in as"))
+        self.tick_until(lambda: "<b>Connected</b>" in self.item("Connection").Text)
+        self.assertEqual(self.item("Account").Text, u"\u00b7 test@nolgia.ai")
+        self.assertIn("connected.png", self.item("Connection").Text)
+        self.assertFalse(self.visible("Status"), "Connected says it all")
+        self.assertTrue(self.visible("Settings"))
+        for element_id in ("AllowAgent", "AskBeforeRun", "SignOut"):
+            self.assertFalse(self.visible(element_id), "%s is folded under Settings" % element_id)
         self.assertTrue(self.item("AllowAgent").Checked)
         self.assertFalse(self.item("AskBeforeRun").Checked)
         self.assertEqual(self.item("Pause").Text, "Pause")
@@ -544,15 +555,20 @@ class PanelTest(unittest.TestCase):
         self.win.fire("Pause")
         self.tick_until(lambda: self.controller.worker is None)
         self.assertEqual(self.item("Pause").Text, "Resume")
-        self.assertFalse(self.item("Connected").Checked)
+        self.assertIn("<b>Paused</b>", self.item("Connection").Text)
+        self.assertIn("paused.png", self.item("Connection").Text)
         self.assertFalse(Settings(self.tmp)["connected"])
-        self.item("Connected").Checked = True
-        self.win.fire("Connected")
+        self.win.fire("Pause")  # Resume: what the Connected box did
         self.tick_until(lambda: self.controller.connected)
         self.assertTrue(Settings(self.tmp)["connected"])
+        self.win.fire("Settings")
+        for element_id in ("AllowAgent", "AskBeforeRun", "SignOut"):
+            self.assertTrue(self.visible(element_id), "%s shows under Settings" % element_id)
         self.win.fire("SignOut")
         self.tick_until(lambda: self.controller.worker is None)
         self.assertEqual(self.item("Status").Text, "Signed out.")
+        self.assertEqual(self.item("Connection").Text, "<b>Not signed in</b>")
+        self.assertFalse(self.visible("Settings") or self.visible("SignOut"))
         self.assertTrue(self.visible("SignIn"))
         self.assertEqual(Settings(self.tmp)["token"], "")
 
@@ -565,7 +581,9 @@ class PanelTest(unittest.TestCase):
         self.tick_until(lambda: self.panel.request_win is not None)
         request = self.panel.request_win
         self.assertEqual(request.props["WindowTitle"], "NOLGIA request")
-        self.assertEqual(request.Find("RequestTitle").Text, "Your agent wants to run Python in DaVinci Resolve")
+        title = request.Find("RequestTitle").Text
+        self.assertIn("waiting.png", title)
+        self.assertIn("<b>Waiting for you</b></span>: your agent wants to run Python in DaVinci Resolve.", title)
         self.assertEqual(request.Find("RequestCode").PlainText, "result = 6 * 7")
         self.assertFalse(request.Find("RequestCode").Hidden)
         self.assertEqual(request.Find("RequestCode").Lexer, "python")
@@ -573,8 +591,9 @@ class PanelTest(unittest.TestCase):
         self.assertFalse(request.Find("CodeNote").Hidden)
         self.assertEqual(request.Find("Approve").Text, "Run code")
         self.assertTrue(self.visible("Review"))
-        self.assertEqual(self.item("Waiting").Text, "1 request waiting for you.")
-        self.assertEqual(self.item("Status").Text, "Waiting for you to approve a request.")
+        self.assertEqual(self.item("Review").ToolTip,
+                         "1 request waiting for you. Shows the first in the NOLGIA request window.")
+        self.assertIn("<b>Connected</b>", self.item("Connection").Text, "the request line says what waits")
         self.assertEqual(self.controller.progress.line()["text"],
                          "Waiting for you: running code needs your OK in the NOLGIA request window.")
         self.assertIn("Waiting for you</b>", self.item("Request").Text)
@@ -609,7 +628,9 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.status_of(second)["error"], "The person at DaVinci Resolve clicked Deny, so this did not run.")
         # Both came from the person's own agent, one after the other: one request, both steps under it.
         self.win.fire("DetailsButton")
-        self.tick_until(lambda: [c.Text[2] for c in self.item("Details").rows[0].children] == ["Done", "Failed"])
+        self.tick_until(lambda: [c.Text[0] for c in self.item("Details").rows[0].children] == ["Done", "Failed"])
+        self.assertEqual([c.Icon[0]["File"].rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+                          for c in self.item("Details").rows[0].children], ["finished.png", "failed.png"])
         self.assertEqual(self.item("Details").rows[0].Text[1], "Outside agent")
         self.assertEqual([c.Text[1] for c in self.item("Details").rows[0].children], ["run", "run"])
         self.assertIn("Running code failed (The person at DaVinci Resolve clicked Deny, so this did not run).",
@@ -956,7 +977,11 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.item("CanTitle").Text, "What NOLGIA can do here")
         self.assertEqual(self.item("CanToggle").Text, "Hide")
         order = [e.props.get("ID") for e in self.win.layout.walk() if e.props.get("ID")]
-        self.assertLess(order.index("Review"), order.index("CanTitle"))
+        self.assertLess(order.index("SignOut"), order.index("CanTitle"), "under the top line and its Settings")
+        # Two labeled groups (NOL-2876): what runs here with no credits, then what asks NOLGIA Agent.
+        self.assertLess(order.index("CanLocal"), order.index("CanGrade"))
+        self.assertLess(order.index("CanNote"), order.index("CanAsk"))
+        self.assertLess(order.index("CanAsk"), order.index("CanBringIn"))
         self.assertLess(order.index("CanNote"), order.index("ChatTitle"), "the chat stays under it, where it was")
         self.assertEqual(sorted(order.index(i) for i in self.can_do_ids()),
                          [order.index(i) for i in self.can_do_ids()], "in the order cando.ENTRIES gives")
@@ -976,7 +1001,8 @@ class PanelTest(unittest.TestCase):
             self.assertEqual(bool(entry.text), entry.kind == cando.REQUEST, entry.id)
         self.assertIn("LUT > NOLGIA Grade > Looks", self.item("CanNote").Text)
         self.assertIn("Add looks to the LUT menu", self.item("CanNote").Text)
-        texts = [cando.TITLE, cando.NOTE, cando.TOGGLE_TIP] + [t for e in cando.ENTRIES for t in (e.label, e.tip,
+        texts = [cando.TITLE, cando.NOTE, cando.TOGGLE_TIP, panel_module.CAN_LOCAL, panel_module.CAN_ASK,
+                 panel_module.THREAD_HINT] + [t for e in cando.ENTRIES for t in (e.label, e.tip,
                                                                                                   e.text or "")]
         for text in texts:
             for dash in (" - ", chr(0x2013), chr(0x2014)):

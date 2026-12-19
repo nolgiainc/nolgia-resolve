@@ -29,10 +29,17 @@ def anchor(message_id):
 END = "end"
 
 
-def thread_html(view):
+# The speaker names, YOU and NOLGIA AGENT, in the same light gray (NOL-2876): hue is kept for the request states.
+SPEAKER = "#8a8a8a"
+
+
+def thread_html(view, hint=None):
     """The thread (core/chat.py's view()) as HTML. A reply still being
-    worked on is not drawn: the line under the thread says what it is doing."""
+    worked on is not drawn: the line under the thread says what it is doing.
+    An empty thread shows `hint`, what to do, in gray."""
     out = []
+    if hint and not view["rows"] and not view["hidden"]:
+        return '<p style="color:#8a8a8a">%s</p>' % html.escape(hint)
     if view["hidden"]:
         out.append('<p style="color:#8a8a8a">Earlier messages are on nolgia.ai.</p>')
     for row in view["rows"]:
@@ -48,14 +55,16 @@ def thread_html(view):
             continue
         if row["role"] != "agent":
             text = html.escape(row["text"]).replace("\n", "<br>")
-            out.append('<p style="margin-top:10px"><span style="color:#8a8a8a; font-size:small"><b>YOU</b></span>'
-                       "<br>%s</p>" % text)
+            out.append('<p style="margin-top:10px"><span style="color:%s; font-size:small"><b>YOU</b></span>'
+                       "<br>%s</p>" % (SPEAKER, text))
             continue
-        out.append('<p style="margin-top:10px"><span style="color:#ff6a1a; font-size:small"><b>NOLGIA AGENT</b>'
-                   "</span></p>")
-        for block in row["blocks"] or []:
+        # The name sits right over what NOLGIA Agent said (4 px), as YOU does over the person's words.
+        out.append('<p style="margin-top:10px; margin-bottom:0px"><span style="color:%s; font-size:small">'
+                   "<b>NOLGIA AGENT</b></span></p>" % SPEAKER)
+        for i, block in enumerate(row["blocks"] or []):
             body = "".join(_part_html(p) for p in block["parts"])
-            out.append("<p>%s%s</p>" % ("&#8226; " if block["type"] == "li" else "", body))
+            out.append('<p style="margin-top:%dpx">%s%s</p>' % (4 if i == 0 else 6,
+                                                                 "&#8226; " if block["type"] == "li" else "", body))
         if row["failure"]:
             out.append('<p style="color:#ff8a80">%s</p>' % html.escape(row["failure"]))
         # The answer buttons show only for a question that offers answers; an
@@ -92,3 +101,25 @@ def _part_html(part):
 
 def _number(value):
     return str(int(value)) if float(value).is_integer() else str(value)
+
+
+# The cost sentence (core/chat.py's cost_line, the Blender plugin's too) split for the NOLGIA window (NOL-2876): the
+# price of a turn beside Send, the rest in one small line under it. A sentence worded otherwise stays whole, under.
+_PRICE_TYPICAL = re.compile(r"^NOLGIA Agent works right here, about (\d+) credits a turn on your model"
+                            r"(?:, never more than (\d+) for its own work)?\. (.*)$", re.S)
+_PRICE_FROM = re.compile(r"^NOLGIA Agent works right here, each turn from (\d+) credits on your model\. (.*)$", re.S)
+
+
+def price_parts(cost_line):
+    """(beside Send, under it) from the cost sentence."""
+    text = str(cost_line or "")
+    m = _PRICE_TYPICAL.match(text)
+    if m:
+        typical, cap, rest = m.groups()
+        first = "On your model, never more than %s for its own work. " % cap if cap else "On your model. "
+        return "about %s credits a turn" % typical, first + rest
+    m = _PRICE_FROM.match(text)
+    if m:
+        credits, rest = m.groups()
+        return "from %s credits a turn" % credits, "On your model. " + rest
+    return "", text

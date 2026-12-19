@@ -48,7 +48,8 @@ def package_files():
     for folder, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
         for name in sorted(files):
-            if name.endswith(".py"):
+            # The modules, and the state signs' pictures (nolgia_resolve/signs, NOL-2876: tools/make_signs.py).
+            if name.endswith(".py") or (name.endswith(".png") and os.path.basename(folder) == "signs"):
                 path = os.path.join(folder, name)
                 out.append((os.path.relpath(path, HERE).replace(os.sep, "/"), path))
     return out

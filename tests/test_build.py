@@ -50,7 +50,13 @@ class Build(unittest.TestCase):
             names = library.namelist()
         self.assertIn("nolgia_resolve/__init__.py", names)
         self.assertIn("nolgia_resolve/core/worker.py", names)
-        self.assertFalse([n for n in names if "__pycache__" in n or "tests" in n or not n.endswith(".py")], names)
+        self.assertFalse([n for n in names if "__pycache__" in n or "tests" in n
+                          or not (n.endswith(".py") or n.startswith("nolgia_resolve/signs/") and n.endswith(".png"))],
+                         names)
+        # The state signs' pictures ship with the plugin (NOL-2876).
+        from nolgia_resolve import signs
+        self.assertEqual(sorted(n for n in names if n.endswith(".png")),
+                         sorted("nolgia_resolve/signs/%s.png" % name for name in signs.NAMES))
 
     def test_reproducible(self):
         again = build.build(os.path.join(self.tmp, "again"))

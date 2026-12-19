@@ -214,8 +214,10 @@ class Controller:
         if not self.signed_in or self.login is not None:
             return None
         if not self.connected or self.lease is None:
-            return {"kind": "connect", "label": "Turn on Connected",
-                    "text": "Turn on Connected so NOLGIA Agent can work in this DaVinci Resolve."}
+            # The NOLGIA window's top line says Paused, with Resume beside it (NOL-2876: Resume does what the
+            # Connected box did).
+            return {"kind": "connect", "label": "Resume",
+                    "text": "NOLGIA is paused. Resume so NOLGIA Agent can work in this DaVinci Resolve."}
         if not self.setting("allow_agent"):
             return {"kind": "allow_agent", "label": "Allow NOLGIA Agent",
                     "text": "NOLGIA Agent can work here only while Allow NOLGIA Agent is on."}

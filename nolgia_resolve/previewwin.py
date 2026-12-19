@@ -11,6 +11,7 @@ CST IN and CST OUT are the grade's own, as in the look pictures (GradeWindow.pic
 
 import html
 
+from . import style
 from .core.commands import CommandError
 from .grading import thumbs
 from .gradewin import READING_CST
@@ -171,20 +172,36 @@ class PreviewWindow(object):
             label.Text = "No picture of %s: %s" % (self.name, html.escape(why))
 
     def _line(self, text=None):
+        """The words under the pictures. For a clip, two lines (NOL-2876): the clip, the time and the camera; then,
+        small, how NOLGIA knows (what it measured) and that nothing in the project changes."""
         if text is None:
             if self.frame is None:
                 text = ""
             else:
-                text = "The frame: %s." % self.frame.what
-                if self.note and self.frame.source.get("kind") == "reference":
-                    text = "The frame: %s: %s." % (self.frame.what, self.note.rstrip("."))
-                text += self.grade.approximate_note(self.approximate, "It is")
-                if self.painter is not None and self.painter.busy:
-                    text += " Drawing the preview..."
+                source = self.frame.source
+                if source.get("short"):
+                    first, second = "The frame: %s." % source["short"], _sentence(source.get("how") or "")
+                    if source.get("graded"):
+                        second += " The clip has %s already, so the look shows on top of it." % source["graded"]
                 else:
-                    text += " NOLGIA draws it here: nothing in the project changes."
+                    first, second = "The frame: %s." % self.frame.what, ""
+                    if self.note and source.get("kind") == "reference":
+                        first = "The frame: %s: %s." % (self.frame.what, self.note.rstrip("."))
+                second += self.grade.approximate_note(self.approximate, "It is")
+                if self.painter is not None and self.painter.busy:
+                    second += " Drawing the preview..."
+                else:
+                    second += " NOLGIA draws it here: nothing in the project changes."
+                text = '%s<br><span style="color:%s; font-size:small">%s</span>' % (
+                    html.escape(first), style.SECONDARY, html.escape(second.strip()))
         if self.win is not None:
             try:
                 self.items["PreviewLine"].Text = text
             except Exception:
                 pass
+
+
+def _sentence(text):
+    """How NOLGIA knows, as a sentence: its first letter up, one stop at the end."""
+    text = text.strip().rstrip(".")
+    return (text[:1].upper() + text[1:] + ".") if text else ""

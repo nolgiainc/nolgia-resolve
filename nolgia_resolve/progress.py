@@ -464,7 +464,9 @@ class Progress(object):
     def details(self, now=None, requests=8, steps_newest=20, steps_older=6):
         """The requests for Details, newest first: each {"number", "title",
         "state", "word", "started", "summary", "steps": [{"time", "kind",
-        "status", "detail"}], "earlier": steps left out}. The newest request
+        "code", "status", "detail"}], "earlier": steps left out}; a step's
+        code is its status as the activity list has it ("succeeded"), its
+        status that in words ("Done"). The newest request
         lists up to `steps_newest` steps, older ones `steps_older` (the
         newest of them)."""
         with self._lock:
@@ -475,7 +477,7 @@ class Progress(object):
                 state = self._state(request)
                 keep = steps_newest if i == 0 else steps_older
                 shown = request.steps[-keep:] if keep else []
-                rows = [{"time": s.started, "kind": s.kind,
+                rows = [{"time": s.started, "kind": s.kind, "code": s.status,
                          "status": ActivityLog.STATUS_LABELS.get(s.status, s.status),
                          "detail": s.detail if s.status in FAILURES or not s.note else s.note} for s in shown]
                 summary = self._rest(request, state, now).lstrip(":. ")

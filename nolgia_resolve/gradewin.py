@@ -14,7 +14,7 @@ import tempfile
 import time
 import uuid
 
-from . import bringback
+from . import bringback, signs, style
 from .core.commands import CommandError
 from .grading import camera as K
 from .grading import colour as C
@@ -33,6 +33,9 @@ GAMMAS = [("auto", "Automatic"), ("gamma 2.4", "Gamma 2.4"), ("rec709-a", "Rec.7
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
 NO_LOOK = "No look (correction only)"
 PICTURE = thumbs.SIZE  # each row's picture (NOL-2859): Tree.IconSize and TreeItem.Icon, in DaVinci Resolve 21.1.1
+# Each row's picture as the list shows it in the look column (NOL-2876): smaller than PICTURE, so DaVinci Resolve
+# shrinks the picture to fit with its shape kept, and more looks show at once.
+ICON = (112, 63)
 REFRESH = "Refresh pictures from the clip under the playhead"
 FOLLOW = "Pictures follow the Strength dial"
 PREVIEW_CLIP = "Preview on this clip"
@@ -57,7 +60,14 @@ TRANSFORM = "native"
 READING_CST = ("Reading DaVinci Resolve's own Color Space Transform for the pictures (once for this version of "
                "DaVinci Resolve)...")
 FOOT = ("Runs in DaVinci Resolve on this computer: no NOLGIA credits. Each clip gets a new color version, "
-        "NOLGIA grade, with labelled nodes you can adjust; your own grade stays in the clip's Versions menu.")
+        "NOLGIA grade, with labeled nodes you can adjust; your own grade stays in the clip's Versions menu.")
+HINT = "Pick a look, or none, then Correct and grade."
+# The window (NOL-2876): two columns, each control's label this wide; the window is never narrower than its widest
+# row (UIManager), which sets its smallest width, not MIN_WIDTH.
+LABEL_WIDTH = 110
+MIN_WIDTH = 620
+# The band's status: a sign and its word by what happened (signs.py). A hint carries no sign.
+WORKING, FINISHED, FAILED = signs.WORKING, signs.FINISHED, signs.FAILED
 
 
 class GradeWindow(object):
@@ -110,97 +120,130 @@ class GradeWindow(object):
 
     def build(self):
         ui = self.ui
-        bold = ui.Font({"Bold": True})
-        layout = ui.VGroup({"Spacing": 6}, [
-            ui.Label({"Text": "Film look library", "Font": bold, "Weight": 0}),
-            ui.Tree({"ID": "Looks", "Weight": 1, "RootIsDecorated": False, "AlternatingRowColors": True,
-                     "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS, "IconSize": list(PICTURE)}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "MinimumSize": [0, 36]}),
-                ui.Button({"ID": "RefreshPictures", "Text": REFRESH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+        small = ui.Font({"PointSize": style.SMALL_PT})
+        small_bold = ui.Font({"PointSize": style.SMALL_PT, "Bold": True})
+        title = ui.Font({"PointSize": 10, "Bold": True})
+
+        def label(text, width=LABEL_WIDTH):
+            return ui.Label({"Text": text, "Weight": 0, "MinimumSize": [width, 0]})
+
+        def quiet(element_id, text):
+            return ui.Button({"ID": element_id, "Text": text, "Weight": 0, "FocusPolicy": NO_FOCUS,
+                              "StyleSheet": style.QUIET_BUTTON})
+
+        def heading(text):
+            return ui.Label({"Text": text, "Weight": 0, "Font": small_bold, "StyleSheet": style.SECTION_LABEL})
+
+        # Two columns in the order of the work (NOL-2876): 1 Clips and camera, then 2 Look; one band under them with
+        # what happened and the buttons that grade, Correct and grade the one filled button.
+        clips = ui.VGroup({"Weight": 1, "Spacing": 8}, [
+            ui.Label({"Text": "1  Clips and camera", "Font": title, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [label("Clips"), ui.ComboBox({"ID": "Clips", "FocusPolicy": NO_FOCUS})]),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label("Camera"),
+                ui.ComboBox({"ID": "Camera", "FocusPolicy": NO_FOCUS}),
+                quiet("FindCameras", FIND_CAMERAS),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.CheckBox({"ID": "FollowStrength", "Text": FOLLOW, "Checked": False, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "PreviewClip", "Text": PREVIEW_CLIP, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ui.Tree({"ID": "ClipCameras", "Weight": 1, "MinimumSize": [0, 96], "RootIsDecorated": False,
+                     "AlternatingRowColors": True, "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label("Selected"),
+                ui.ComboBox({"ID": "ClipCamera", "FocusPolicy": NO_FOCUS}),
+                quiet("SetClipCamera", SET_CLIP_CAMERA),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "ImportLook", "Text": IMPORT_LOOK, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "ImportFolder", "Text": IMPORT_FOLDER, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "RemoveLook", "Text": REMOVE_LOOK, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Label({"Text": "Made for", "Weight": 0, "Alignment": {"AlignRight": True, "AlignVCenter": True},
-                          "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "MadeFor", "FocusPolicy": NO_FOCUS, "Enabled": False}),
+            ui.VGap(8, 0),
+            heading("CORRECTION"),
+            ui.CheckBox({"ID": "Correct", "Text": "Balance and expose each clip", "Checked": True,
+                         "FocusPolicy": NO_FOCUS, "Weight": 0}),
+            ui.CheckBox({"ID": "Skin", "Text": "Skin line", "Checked": True, "FocusPolicy": NO_FOCUS, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label("Match to clip"),
+                ui.SpinBox({"ID": "Hero", "Minimum": 0, "Maximum": 999, "Value": 0, "FocusPolicy": NO_FOCUS,
+                            "SpecialValueText": "none (balance each clip)"}),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.LineEdit({"ID": "Folder", "PlaceholderText": "Or paste the path of a .cube file or a folder of them",
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label("Match to pictures"),
+                ui.ComboBox({"ID": "RefPictures", "FocusPolicy": NO_FOCUS}),
+            ]),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label(""),
+                quiet("AddRef", ADD_REF),
+                quiet("RemoveRef", REMOVE_REF),
+                ui.LineEdit({"ID": "RefPath", "PlaceholderText": "Or paste the path of a picture",
                              "FocusPolicy": {"ClickFocus": True}}),
-                ui.Button({"ID": "AddFolder", "Text": ADD_PATH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "OpenPage", "Text": "Open download page", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                quiet("AddRefPath", ADD_PATH),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Strength", "Weight": 0, "MinimumSize": [90, 0]}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [label("Output gamma"), ui.ComboBox({"ID": "Gamma", "FocusPolicy": NO_FOCUS})]),
+        ])
+        look = ui.VGroup({"Weight": 1, "Spacing": 8}, [
+            ui.Label({"Text": "2  Look", "Font": title, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                # Three lines of small type: the frame, the camera and how NOLGIA knows (the whole line fits, NOL-2876).
+                ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "MinimumSize": [0, 40], "Font": small,
+                          "StyleSheet": style.NOTE_LABEL, "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                quiet("RefreshPictures", REFRESH),
+            ]),
+            ui.Tree({"ID": "Looks", "Weight": 1, "RootIsDecorated": False, "AlternatingRowColors": True,
+                     "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS, "IconSize": list(ICON)}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                label("Strength", 64),
                 ui.Slider({"ID": "Strength", "Minimum": 0, "Maximum": 100, "Value": 100, "Orientation": "Horizontal",
                            "FocusPolicy": NO_FOCUS}),
                 ui.Label({"ID": "StrengthValue", "Text": "100%", "Weight": 0, "MinimumSize": [44, 0]}),
             ]),
-            ui.Label({"Text": "Correction", "Font": bold, "Weight": 0}),
             ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Camera", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "Camera", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "FindCameras", "Text": FIND_CAMERAS, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.CheckBox({"ID": "FollowStrength", "Text": FOLLOW, "Checked": False, "FocusPolicy": NO_FOCUS}),
+                quiet("PreviewClip", PREVIEW_CLIP),
             ]),
-            ui.Tree({"ID": "ClipCameras", "Weight": 0, "MinimumSize": [0, 96], "RootIsDecorated": False,
-                     "AlternatingRowColors": True, "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "ClipCamera", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "SetClipCamera", "Text": SET_CLIP_CAMERA, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ui.VGap(8, 0),
+            heading("YOUR LUTS"),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                quiet("ImportLook", IMPORT_LOOK),
+                quiet("ImportFolder", IMPORT_FOLDER),
+                quiet("RemoveLook", REMOVE_LOOK),
+                ui.HGap(0, 1),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Clips", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "Clips", "FocusPolicy": NO_FOCUS}),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                ui.Label({"Text": "Made for", "Weight": 0, "Alignment": {"AlignLeft": True, "AlignVCenter": True},
+                          "MinimumSize": [64, 0]}),
+                ui.ComboBox({"ID": "MadeFor", "FocusPolicy": NO_FOCUS, "Enabled": False}),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Output gamma", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "Gamma", "FocusPolicy": NO_FOCUS}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Match to clip", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.SpinBox({"ID": "Hero", "Minimum": 0, "Maximum": 999, "Value": 0, "FocusPolicy": NO_FOCUS,
-                            "SpecialValueText": "none (balance each clip)"}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Match to pictures", "Weight": 0, "MinimumSize": [90, 0]}),
-                ui.ComboBox({"ID": "RefPictures", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "AddRef", "Text": ADD_REF, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "RemoveRef", "Text": REMOVE_REF, "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.LineEdit({"ID": "RefPath", "PlaceholderText": "Or paste the path of a picture",
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [
+                ui.LineEdit({"ID": "Folder", "PlaceholderText": "Or paste the path of a .cube file or a folder of them",
                              "FocusPolicy": {"ClickFocus": True}}),
-                ui.Button({"ID": "AddRefPath", "Text": ADD_PATH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                quiet("AddFolder", ADD_PATH),
+                quiet("OpenPage", "Open download page"),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.CheckBox({"ID": "Correct", "Text": "Balance and expose each clip", "Checked": True,
-                             "FocusPolicy": NO_FOCUS}),
-                ui.CheckBox({"ID": "Skin", "Text": "Skin line", "Checked": True, "FocusPolicy": NO_FOCUS}),
+        ])
+        layout = ui.VGroup({"Spacing": 8}, [
+            ui.HGroup({"Weight": 1, "Spacing": 24}, [clips, look]),
+            ui.Label({"Text": "", "Weight": 0, "StyleSheet": style.RULE, "MinimumSize": [10, 1],
+                      "MaximumSize": style.RULE_MAX}),
+            # The band: what happened, with its sign, then the buttons, Correct and grade filled and last.
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"ID": "GradeSign", "Text": "", "Weight": 0,
+                          "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                ui.Label({"ID": "GradeStatus", "Text": HINT, "WordWrap": True, "MinimumSize": [0, 36],
+                          "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                quiet("InstallAll", "Add all looks to the LUT list"),
+                ui.Button({"ID": "LookOnly", "Text": "Change look only", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "Apply", "Text": "Correct and grade", "Weight": 0, "FocusPolicy": NO_FOCUS,
+                           "StyleSheet": style.MAIN_BUTTON}),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "Apply", "Text": "Correct and grade", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "LookOnly", "Text": "Change look only", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "InstallAll", "Text": "Add all looks to the LUT list", "FocusPolicy": NO_FOCUS}),
-            ]),
-            ui.Label({"ID": "GradeStatus", "Text": "Pick a look, or none, then Correct and grade.", "WordWrap": True,
-                      "Weight": 0, "MinimumSize": [0, 54]}),
-            ui.Label({"Text": FOOT, "WordWrap": True, "Weight": 0, "MinimumSize": [0, 54]}),
+            ui.Label({"Text": FOOT, "WordWrap": True, "Weight": 0, "MinimumSize": [0, 30], "Font": small,
+                      "StyleSheet": style.NOTE_LABEL, "Alignment": {"AlignTop": True, "AlignLeft": True}}),
             ui.Label({"ID": "NamesNote", "Text": looks.NON_AFFILIATION, "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, 36]}),
+                      "MinimumSize": [0, 30], "Font": small, "StyleSheet": style.NOTE_LABEL,
+                      "Alignment": {"AlignTop": True, "AlignLeft": True}}),
         ])
         self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": GRADE_TITLE,
-                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [620, 600]}, layout)
+                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [MIN_WIDTH, 600]}, layout)
         items = self.items = self.win.GetItems()
+        _show(items["GradeSign"], False)  # a hint first: no sign
         tree = items["Looks"]
         tree.ColumnCount = 3
         tree.SetHeaderLabels(["Family", "Look", "What it does"])
-        for column, width in enumerate((130, PICTURE[0] + 250, 600)):
+        for column, width in enumerate((70, ICON[0] + 190, 420)):  # the look column's half of the window
             tree.ColumnWidth[column] = width
         # The first tick after the window shows reads the frame (the clip under the playhead, else the built-in one),
         # so the window is on screen before DaVinci Resolve exports it.
@@ -215,8 +258,8 @@ class GradeWindow(object):
             items["ClipCamera"].AddItem(label)
         clip_tree = items["ClipCameras"]
         clip_tree.ColumnCount = 3
-        clip_tree.SetHeaderLabels(["Clip", "Camera", "Found by"])
-        for column, width in enumerate((200, 260, 560)):
+        clip_tree.SetHeaderLabels(["Clip", "Camera", "How NOLGIA knows"])
+        for column, width in enumerate((150, 190, 520)):
             clip_tree.ColumnWidth[column] = width
         self._show_cameras({})
         self._fill_refs()
@@ -267,7 +310,7 @@ class GradeWindow(object):
         row = tree.NewItem()
         row.Text[0] = ""
         row.Text[1] = NO_LOOK
-        row.Text[2] = "Colour management and correction, no look."
+        row.Text[2] = "Color management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
         self._picture_row(row, self._source_key("none", None), thumbs.NoLook, False)
@@ -745,7 +788,7 @@ class GradeWindow(object):
         except Exception as err:
             self.panel.log("%s: DaVinci Resolve's file dialog did not open: %r" % (what, err))
             self._status("DaVinci Resolve did not open its file dialog (%s). Paste the path of the file or the folder in "
-                         "the box below, then Add." % err)
+                         "the box below, then Add." % err, FAILED)
             return None
         paths = picked_paths(got)
         self.panel.log("%s: the file dialog gave %d path%s in %.1f s (as %s)." % (
@@ -756,7 +799,7 @@ class GradeWindow(object):
         """Read each file whole, list the good ones under Your LUTs (in place, never copied), and say what came in and
         what was refused, by name, with the reason. True when something came in."""
         self._status("Reading %s..." % (os.path.basename(given[0].rstrip("/\\")) or given[0] if len(given) == 1
-                                         else "%d files" % len(given)))
+                                         else "%d files" % len(given)), WORKING)
         try:
             self.win.RecalcLayout()
         except Exception:
@@ -764,12 +807,13 @@ class GradeWindow(object):
         try:
             report = userluts.import_paths(given)
         except Exception as err:  # shown, logged, never raised into Resolve
-            self._status("NOLGIA could not import that: %s" % err)
+            self._status("NOLGIA could not import that: %s" % err, FAILED)
             self.panel.log("Import a look raised: %r" % err)
             return False
         self._fill_tree()
         text = import_words(report, dict((userluts.same_path(v["path"]), v) for k, v in self.rows if k == "lut"))
-        self._status(text)
+        added = bool(report["added"] or any(f["luts"] for f in report["folders"]))
+        self._status(text, FINISHED if added else (FAILED if report["refused"] else None))
         self.panel.log("Import a look: %s" % text)
         for path, why in report["refused"][3:]:
             self.panel.log("Import a look: not imported: %s: %s" % (path, why))
@@ -786,14 +830,14 @@ class GradeWindow(object):
         try:
             gone = userluts.remove(e["path"])
         except Exception as err:
-            self._status("NOLGIA could not change its list: %s" % err)
+            self._status("NOLGIA could not change its list: %s" % err, FAILED)
             return
         self._fill_tree()
         text = ("Removed %s from the list. The file stays where it is (%s): %s or Add brings it back."
                 % (e["name"], e["path"], IMPORT_LOOK))
         for folder in gone:
             text += " It was the last LUT listed from %s, so that folder is off the list too." % folder
-        self._status(text)
+        self._status(text, FINISHED)
         self.panel.log(text)
 
     def _picked(self):
@@ -827,7 +871,7 @@ class GradeWindow(object):
         try:
             userluts.set_made_for(e["path"], space)
         except Exception as err:
-            self._status("NOLGIA could not keep that: %s" % err)
+            self._status("NOLGIA could not keep that: %s" % err, FAILED)
             return
         userluts._choice(e, {userluts.same_path(e["path"]): space})  # the same as the list will read it next time
         row = self.lut_rows.get(userluts.same_path(e["path"]))
@@ -839,7 +883,7 @@ class GradeWindow(object):
             self._queue_pictures()
         self._follow_preview()
         self._status("%s is made for %s now: its picture, the preview and the grade use that, and NOLGIA keeps it."
-                     % (e["name"], userluts.input_label(space)))
+                     % (e["name"], userluts.input_label(space)), FINISHED)
 
     # ......................................................... reference pictures (NOL-2878)
 
@@ -897,7 +941,7 @@ class GradeWindow(object):
             self._refs_changed()
             if self.ref_why:
                 text += " They are not read yet (%s): the pictures show no match until they are." % self.ref_why
-        self._status(text.strip())
+        self._status(text.strip(), FINISHED if added else (FAILED if refused else None))
         self.panel.log("Reference pictures: %s" % text.strip())
         return bool(added)
 
@@ -912,7 +956,7 @@ class GradeWindow(object):
         reference.keep(pictures)
         self._refs_changed()
         self._status("Removed %s from the reference pictures. The file stays where it is.%s" % (
-            os.path.basename(gone), "" if pictures else " The grade is not matched to pictures now."))
+            os.path.basename(gone), "" if pictures else " The grade is not matched to pictures now."), FINISHED)
 
     def _refs_changed(self):
         self._fill_refs()
@@ -945,14 +989,14 @@ class GradeWindow(object):
                 if science != "yrgb":
                     self.ref_why = "the project is color managed (%s)" % mode
                     return
-                self._status("Reading the reference picture%s in DaVinci Resolve..." % ("" if len(missing) == 1 else "s"))
+                self._status("Reading the reference picture%s in DaVinci Resolve..." % ("" if len(missing) == 1 else "s"), WORKING)
                 node_in = grader.transforms("rec709", science, {"transform": TRANSFORM, "output_gamma": gamma}, {})[0]
                 for path, grid in reference.read(ops, missing, node_in, self.panel.log):
                     grids[path] = grid
                     reference.store(path, tag, grid)
             except CommandError as err:
                 self.ref_why = str(err)
-                self._status("NOLGIA could not read the reference pictures: %s" % err)
+                self._status("NOLGIA could not read the reference pictures: %s" % err, FAILED)
                 return
             except Exception as err:  # the pictures never break the window
                 self.ref_why = "DaVinci Resolve raised an error (%s)" % err
@@ -1009,12 +1053,21 @@ class GradeWindow(object):
         if opener:
             opener(sel[1]["url"])
         self._status("Opened %s in your browser. Save the LUTs, then bring them in here with %s or %s."
-                     % (sel[1]["url"], IMPORT_FOLDER, IMPORT_LOOK))
+                     % (sel[1]["url"], IMPORT_FOLDER, IMPORT_LOOK), FINISHED)
 
     # ......................................................... running
 
-    def _status(self, text):
+    def _status(self, text, sign=None):
+        """The band's status: what happened in words, with its sign and word beside it (signs.py: Working, Finished,
+        Failed, Waiting for you). A hint carries no sign (sign None)."""
         self.items["GradeStatus"].Text = text
+        mark = self.items["GradeSign"]
+        mark.Text = signs.line_html(sign, signs.WORDS[sign], ":") if sign else ""
+        if _show(mark, bool(sign)):
+            try:
+                self.win.RecalcLayout()
+            except Exception:
+                pass
 
     def _run(self, action):
         ops = self.panel.controller.ops
@@ -1023,13 +1076,13 @@ class GradeWindow(object):
         try:
             args = engine.validate_args(self.args(action))
         except CommandError as err:
-            self._status(str(err))
+            self._status(str(err), FAILED)
             return
         activity.add(record, "grade", "you")
         activity.update(record, "running", "Correct and grade" if action == "apply" else "Change look")
         if hasattr(self.panel, "refresh"):
             self.panel.refresh()  # the NOLGIA window's request line says Working before the grade holds Resolve
-        self._status("Grading... DaVinci Resolve is busy for a few seconds per clip.")
+        self._status("Grading... DaVinci Resolve is busy for a few seconds per clip.", WORKING)
         try:
             self.win.RecalcLayout()
         except Exception:
@@ -1045,17 +1098,17 @@ class GradeWindow(object):
                 merged.update((a["clip"], a) for a in asked)
                 self._show_cameras(merged)
             self._status(str(err) + (" Pick each one in the list under Camera, then %s." % SET_CLIP_CAMERA
-                                     if asked else ""))
+                                     if asked else ""), FAILED)
             self.panel.log("Grade from the NOLGIA Grade window failed: %s" % err)
             return
         except Exception as err:  # shown, logged, never raised into Resolve
             activity.update(record, "failed", str(err)[:200])
-            self._status("DaVinci Resolve raised an error: %s" % err)
+            self._status("DaVinci Resolve raised an error: %s" % err, FAILED)
             self.panel.log("Grade from the NOLGIA Grade window raised: %r" % err)
             return
         text = summary(result, action, time.time() - started)
         activity.update(record, "succeeded", text[:200])
-        self._status(text)
+        self._status(text, FINISHED)
         self.panel.log("Grade from the NOLGIA Grade window: %s" % text)
 
     # ......................................................... each clip's camera (NOL-2868)
@@ -1072,15 +1125,17 @@ class GradeWindow(object):
             science = grader.project_science(project)[0]
             answers = grader.clip_cameras(project, tl, clips, {"camera": "auto"}, science)
         except CommandError as err:
-            self._status(str(err))
+            self._status(str(err), FAILED)
             return
         shown = dict((n, dict({"name": a.get("name")}, **engine.Grader.camera_fields(a))) for n, a in answers.items())
         self._show_cameras(shown)
         unsure = [n for n, a in sorted(shown.items()) if not a["camera_sure"]]
+        # A clip NOLGIA is not sure of waits for the person to pick its camera: the diamond, Waiting for you.
         self._status("Found the camera of %d clip%s%s." % (
             len(shown), "" if len(shown) == 1 else "s",
             "; not sure of clip%s %s: pick each in the list, then %s" % (
-                "" if len(unsure) == 1 else "s", ", ".join(str(n) for n in unsure), SET_CLIP_CAMERA) if unsure else ""))
+                "" if len(unsure) == 1 else "s", ", ".join(str(n) for n in unsure), SET_CLIP_CAMERA) if unsure else ""),
+            signs.WAITING if unsure else FINISHED)
 
     def _show_cameras(self, answers):
         """answers: {clip: its fields as a grade result has them (camera, camera_found_by, camera_sure, ...)}."""
@@ -1125,7 +1180,7 @@ class GradeWindow(object):
         camera = CAMERAS[1:][max(0, int(self.items["ClipCamera"].CurrentIndex))][0]
         self.clip_cameras[n] = camera
         self._show_cameras(self.clip_answers)
-        self._status("Clip %d: %s, set by you. The next Correct and grade uses it." % (n, K.label(camera)))
+        self._status("Clip %d: %s, set by you. The next Correct and grade uses it." % (n, K.label(camera)), FINISHED)
 
     def _install_all(self):
         from .grading import library
@@ -1136,10 +1191,10 @@ class GradeWindow(object):
             project = self.panel.controller.ops.project()
             project.RefreshLUTList()
         except CommandError as err:
-            self._status(str(err))
+            self._status(str(err), FAILED)
             return
         self._status("Added %d looks (and their 10%% strength steps) to Resolve's LUT list, under NOLGIA Grade > "
-                     "Looks." % len(paths))
+                     "Looks." % len(paths), FINISHED)
 
 
 def lut_words(e):
@@ -1278,21 +1333,26 @@ def _clip_frame(ops, camera, log, box, clips):
             camera = "rec709"
         label = "Rec.709" if camera == "rec709" else C.CAMERAS[camera][0]
         read = "read as %s (%s)" % (label, how)
+        short_read = "read as %s" % label
     else:
         camera = None
-        read = "as DaVinci Resolve shows it (the project is color managed, %s)" % mode
+        how = "the project is color managed, %s" % mode
+        read = "as DaVinci Resolve shows it (%s)" % how
+        short_read = "as DaVinci Resolve shows it"
     folder = tempfile.mkdtemp(prefix="nolgia-pictures-")
     try:
         path = os.path.join(folder, "frame.tif")
         if not ops._export_still(project, path):
             raise CommandError("DaVinci Resolve exported no frame")
         what = "clip %s, %s, at %s, %s" % (number or "?", name, here or "the playhead", read)
+        # The Preview window's two lines (NOL-2876): the clip, the time and the camera; then how NOLGIA knows.
+        short = "clip %s, %s, at %s, %s" % (number or "?", name, here or "the playhead", short_read)
         graded = grade_on(item, tl)
         if graded:
             what += ". The clip has %s already, so each picture shows the look on top of it" % graded
         return thumbs.frame_from_tiff(path, None, what=what, box=box, source={
             "kind": "clip", "clip": number, "name": name, "timecode": here, "camera": camera, "science": science,
-            "item": call(item, "GetUniqueId"), "graded": graded})
+            "item": call(item, "GetUniqueId"), "graded": graded, "short": short, "how": how})
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -1357,3 +1417,14 @@ def exposure_words(clips):
     more = " and %d more" % (len(named) - 3) if len(named) > 3 else ""
     return ("Against middle gray: %s%s. Nothing was moved for them. If that is not meant, set each on its 03 EXPOSURE "
             "node, or ask NOLGIA in the chat for an exposure trim." % (listed, more))
+
+
+def _show(element, visible):
+    """Show or hide an element. True when that changed its state."""
+    try:
+        if bool(element.Hidden) == (not visible):
+            return False
+        element.Hidden = not visible
+        return True
+    except Exception:
+        return False
