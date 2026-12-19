@@ -67,6 +67,41 @@ The verdict, checked in this order:
      at most 0.05, the floor at least 0.05 and the top at most 0.80.
 4. Unclear otherwise. The grade asks.
 
+## Black bars
+
+A clip of another shape than the timeline's (a vertical phone clip on a 16:9
+timeline, a 4:3 clip, a scope clip) comes out of DaVinci Resolve between black
+bars. That black is no camera's: read with the picture, it put the floor at 0
+and called a log clip not log. NOLGIA leaves the bars out before it takes the
+numbers, and so does every other measurement of a clip: white balance,
+exposure, the reference match and the finished picture's check.
+
+A bar is a row or column at the frame's edge whose samples all have one value,
+at most a quarter of the range. Resolve puts such a clip in the middle, so its
+bars are the same on both sides: on each axis the smaller of the two is left
+out, then 1% more of the picture. A frame with no bars is read whole, exactly
+as before.
+
+Bars baked into the file are left out the same way when they decode to one
+even value: every made picture below between such bars reads as it does
+alone. A compressed file's bars may not: an H.264 test clip's baked bars came
+out of DaVinci Resolve near black but with many small differences, so that
+clip is read whole, as before.
+
+A Rec.709 picture's own black, crushed to one even value in full rows, looks
+the same. At one edge only (a night sky) it is read. At both edges the smaller
+of the two is left out like a bar, and the rule reads the rest. With 2, 5 or 8
+of 27 rows crushed at both edges of each made Rec.709 picture (270 pictures),
+all 270 read not log before, on the crushed rows' floor of 0. Now 97 read not
+log, 171 unclear and 2 log: a filmic night street at +1 and +2 stops with 8
+rows gone at each edge.
+
+So a picture with bars left out never settles a log by itself. When it measures
+as log and the clip's maker or model leaves one log (an iPhone's Apple Log, a
+DJI Osmo's D-Log M), the grade asks which it is, that log or Rec.709, instead
+of taking the log. A file name that names the log still settles it, as does
+metadata that names it. Unclear asks as always. A full frame is unchanged.
+
 ## Where the thresholds come from
 
 `tests/camera_footage.py` makes the test footage and prints this table. Six

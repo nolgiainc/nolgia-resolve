@@ -712,6 +712,7 @@ class Grader(object):
     def still_stats(self, project, tl, facts, offsets, folder):
         stats = []
         skin_at = {}
+        box_at = {}
         for k, offset in enumerate(offsets):
             path = os.path.join(folder, "m%d.tif" % k)
             target = self.ops.offset_timecode(facts, offset)
@@ -720,7 +721,8 @@ class Grader(object):
             if R.settled_still(self.ops, project, path) is None:  # the frame as drawn, not the one before
                 continue
             try:
-                st = M.measure(M.read_tiff_grid(path))
+                grid, box_at[k] = M.read_clip(path)  # its black bars left out
+                st = M.measure(grid)
             finally:
                 try:
                     os.remove(path)
@@ -732,6 +734,8 @@ class Grader(object):
         out = M.combine(stats) if stats else {"ok": False, "why": "DaVinci Resolve exported no frame"}
         if skin_at:
             out["skin_at"] = skin_at  # {frame's place in offsets: grid points taken as skin}, for finished_picture
+        if box_at:
+            out["box_at"] = box_at  # {frame's place in offsets: the part read, None for all}, for finished_picture
         return out
 
     def transforms(self, camera, science, args=None, steps=None):
@@ -864,8 +868,10 @@ class Grader(object):
         return out
 
     def picture_verdict(self, project, tl, facts, item, folder):
-        """camera.log_verdict on CAMERA_FRAMES frames of the clip as DaVinci Resolve exports them: (verdict, why)."""
+        """camera.log_verdict on CAMERA_FRAMES frames of the clip as DaVinci Resolve exports them, without their black
+        bars: (verdict, why, whether bars were left out), as camera.decide takes them."""
         pixels = []
+        bars = False
         for k, offset in enumerate(self.frame_offsets(item, facts, CAMERA_FRAMES)):
             path = os.path.join(folder, "camera%d.tif" % k)
             if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
@@ -873,7 +879,9 @@ class Grader(object):
             if not self.ops._export_still(project, path):
                 continue
             try:
-                pixels.extend(M.read_tiff_grid(path))
+                grid, box = M.read_clip(path)  # its black bars left out: they are no camera's black
+                pixels.extend(grid)
+                bars = bars or box is not None
             except Exception:  # a still NOLGIA cannot read is a frame less, said below when none is left
                 pass
             finally:
@@ -882,8 +890,8 @@ class Grader(object):
                 except OSError:
                     pass
         if not pixels:
-            return "unclear", "DaVinci Resolve exported no frame of it to measure"
-        return K.log_verdict(K.picture_stats(pixels))
+            return "unclear", "DaVinci Resolve exported no frame of it to measure", False
+        return K.log_verdict(K.picture_stats(pixels)) + (bars,)
 
     def measure_cameras(self, answers, clips, project, tl, facts, folder, science, in_version=False):
         """Measures the picture of each clip whose answer asks for it, and decides (camera.decide). A colour managed
@@ -1761,7 +1769,7 @@ class Grader(object):
             if R.settled_still(self.ops, project, path) is None:
                 continue
             try:
-                grids.append(M.read_tiff_grid(path))
+                grids.append(M.read_clip_grid(path))  # its black bars left out
             finally:
                 try:
                     os.remove(path)
@@ -1900,6 +1908,7 @@ class Grader(object):
     def finished_picture(self, n, item, project, tl, facts, folder, args, st):
         """One clip: the same frames the grade measured (frame_offsets), no more."""
         skin_at = (st or {}).get("skin_at") or {}
+        box_at = (st or {}).get("box_at") or {}  # read where the grade measured, so skin_at's points are the same
         stills, skin, failed = [], [], None
         for k, offset in enumerate(self.frame_offsets(item, facts, args["frames"])):
             path = os.path.join(folder, "f%d.tif" % k)
@@ -1911,7 +1920,7 @@ class Grader(object):
                 continue
             still = None
             try:
-                still = S.read_still(path)
+                still = S.read_still(path, box_at[k] if k in box_at else S.BARS)
                 gamma = cst.OUTPUT_GAMMAS[getattr(self, "out_gamma", "gamma 2.4")][2]
                 if gamma != 2.4:
                     # Rec.709-A code values, read as the Gamma 2.4 code values of the same light: the table's terms.
