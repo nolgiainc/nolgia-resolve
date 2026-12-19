@@ -413,7 +413,7 @@ class Panel:
             ]),
             ui.Tree({"ID": "Details", "Weight": 1, "RootIsDecorated": True, "AlternatingRowColors": True,
                      "SelectionMode": "NoSelection", "MaximumSize": [16777215, DETAILS_MAX_PX],
-                     "FocusPolicy": NO_FOCUS, "Hidden": True}),
+                     "FocusPolicy": NO_FOCUS}),
             ui.Label({"ID": "Footer", "Text": FOOTER, "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
         ])
@@ -426,6 +426,7 @@ class Panel:
         tree.SetHeaderLabels(["Time", "What", "Status", "Detail"])
         for column, width in enumerate((90, 120, 100, 160)):
             tree.ColumnWidth[column] = width
+        _show(tree, False)  # Details shows when the person asks for it
         on = self.win.On
         on[WINDOW_ID].Close = self._on_close
         click = self._click
