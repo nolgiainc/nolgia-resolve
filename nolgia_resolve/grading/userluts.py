@@ -27,7 +27,7 @@ SHIPPED = ("Film Looks", "Arri", "Astrodesign", "Blackmagic Design", "Canon", "D
 SKIP = ("NOLGIA", "NOLGIA Grade", "VFX IO", "HDR ST 2084", "HDR Hybrid Log-Gamma", "ACES", "DCI",
         "ACES Transforms")
 INPUTS = ("auto", "cineon", "rec709", "dwg", "acescct", "slog3", "logc3", "logc4", "vlog", "clog2", "clog3",
-          "bmdfilm5", "applelog", "flog", "flog2", "flog2c", "dlog", "nlog")
+          "bmdfilm5", "applelog", "flog", "flog2", "flog2c", "dlog", "nlog", "slog3sg3", "log3g10")
 INSTALLED = "Installed with DaVinci Resolve"
 YOURS = "Your LUTs"
 MAX_FILES = 3000
@@ -392,7 +392,9 @@ KEYS = (
     ("cineon", (r"input:\s*cineon", r"cineon")),
     ("logc4", (r"logc4", r"log\s?c4", r"awg4")),
     ("logc3", (r"logc3", r"log\s?c3", r"logc", r"log-c", r"alexa")),
+    ("slog3sg3", (r"s-?log3[\s_/-]*s-?gamut3(?![\s._-]*cine)",)),
     ("slog3", (r"s-?log3",)),
+    ("log3g10", (r"log3g10",)),
     ("vlog", (r"v-?log",)),
     ("clog3", (r"c-?log\s?3", r"canon\s?log\s?3", r"canonlog3")),
     ("clog2", (r"c-?log\s?2", r"canon\s?log\s?2", r"canonlog2")),
@@ -400,7 +402,7 @@ KEYS = (
     ("applelog", (r"apple\s?log",)),
     ("flog2c", (r"f-?log\s?2\s?c", r"flog2c")),
     ("flog2", (r"f-?log\s?2", r"flog2")),
-    ("unsupported", (r"d-?log\s?m", r"dlogm", r"log3g10", r"redlog", r"\bhlg\b",
+    ("unsupported", (r"d-?log\s?m", r"dlogm", r"redlog", r"\bhlg\b",
                      r"\bpq\b", r"st\s?2084", r"blackmagic .*film", r"\bbmd .*film", r"\bfilm to (video|rec|extended)")),
     ("flog", (r"f-?log",)),
     ("dlog", (r"d-?log",)),
@@ -472,8 +474,8 @@ def _entry(path, root, group):
         return entry
     if space == "unsupported":
         entry["input"] = "unsupported"
-        entry["note"] = ("takes a log NOLGIA cannot convert to yet (an older Blackmagic Film, D-Log M, RED "
-                         "Log3G10 or an HDR signal); give `lut_input` if you know it is one NOLGIA has")
+        entry["note"] = ("takes a log NOLGIA cannot convert to yet (an older Blackmagic Film, D-Log M, "
+                         "REDlogFilm or an HDR signal); give `lut_input` if you know it is one NOLGIA has")
     if entry["output"] == "dci-p3":
         entry["note"] = "made for a DCI-P3 display; NOLGIA's grade ends in Rec.709, so use the Rec709 version"
     return entry

@@ -16,13 +16,18 @@ import uuid
 
 from . import bringback
 from .core.commands import CommandError
+from .grading import camera as K
 from .grading import colour as C
 from .grading import engine, lattice, looks, thumbs, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
 GRADE_TITLE = "NOLGIA Grade"
 NO_FOCUS = {"NoFocus": True}
-CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
+CAMERAS = [("auto", "Auto (from each clip)")] + [(k, K.label(k)) for k in engine.CAMERA_CHOICES]
+# Each clip's camera before grading (NOL-2868): the list Find each clip's camera fills, and one clip's camera set there.
+FIND_CAMERAS = "Find each clip's camera"
+SET_CLIP_CAMERA = "Use for the selected clip"
+CAMERAS_HINT = "Find each clip's camera to see, before grading, what NOLGIA reads each clip as and how it knows."
 # CST OUT's output gamma (NOL-2865). Automatic: Rec.709-A when DaVinci Resolve runs on macOS, else Gamma 2.4.
 GAMMAS = [("auto", "Automatic"), ("gamma 2.4", "Gamma 2.4"), ("rec709-a", "Rec.709-A")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
@@ -66,6 +71,8 @@ class GradeWindow(object):
         self.pictures = {}  # the row's place in picture_rows: the picture's file
         self.painting_since = None
         self.preview = None  # the look preview (NOL-2861), made on the first Preview on this clip
+        self.clip_answers = {}  # clip number: its camera answer, shown in ClipCameras (NOL-2868)
+        self.clip_cameras = {}  # clip number: the camera the person set for it there, sent as `cameras`
         # CST IN and CST OUT as the grade uses them (NOL-2886): Resolve's own read as lattices, else the DCTL math.
         self.colors = None
         self.frames = {}          # (frame key, CST IN key): the frame in DWG/DI
@@ -129,6 +136,14 @@ class GradeWindow(object):
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"Text": "Camera", "Weight": 0, "MinimumSize": [90, 0]}),
                 ui.ComboBox({"ID": "Camera", "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "FindCameras", "Text": FIND_CAMERAS, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ]),
+            ui.Tree({"ID": "ClipCameras", "Weight": 0, "MinimumSize": [0, 96], "RootIsDecorated": False,
+                     "AlternatingRowColors": True, "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS}),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "", "Weight": 0, "MinimumSize": [90, 0]}),
+                ui.ComboBox({"ID": "ClipCamera", "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "SetClipCamera", "Text": SET_CLIP_CAMERA, "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"Text": "Clips", "Weight": 0, "MinimumSize": [90, 0]}),
@@ -176,6 +191,14 @@ class GradeWindow(object):
             items["MadeFor"].AddItem(label)
         for _key, label in CAMERAS:
             items["Camera"].AddItem(label)
+        for _key, label in CAMERAS[1:]:
+            items["ClipCamera"].AddItem(label)
+        clip_tree = items["ClipCameras"]
+        clip_tree.ColumnCount = 3
+        clip_tree.SetHeaderLabels(["Clip", "Camera", "Found by"])
+        for column, width in enumerate((200, 260, 560)):
+            clip_tree.ColumnWidth[column] = width
+        self._show_cameras({})
         for _key, label in SCOPES:
             items["Clips"].AddItem(label)
         auto = engine.cst.output_gamma()[0]
@@ -197,6 +220,8 @@ class GradeWindow(object):
         on.RefreshPictures.Clicked = click("RefreshPictures", lambda ev: self.refresh_pictures())
         on.FollowStrength.Clicked = self.panel._guard(lambda ev: self._queue_pictures())
         on.PreviewClip.Clicked = click("PreviewClip", lambda ev: self.preview_on_clip())
+        on.FindCameras.Clicked = click("FindCameras", lambda ev: self.find_cameras())
+        on.SetClipCamera.Clicked = click("SetClipCamera", lambda ev: self.set_clip_camera())
         on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._picked())
         on.Gamma.CurrentIndexChanged = self.panel._guard(lambda ev: self._gamma_changed())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
@@ -499,7 +524,7 @@ class GradeWindow(object):
         if ops is not None:
             self._pictures_line("Reading the frame under the playhead from DaVinci Resolve...")
             try:
-                frame = clip_frame(ops, self.camera(), self.panel.log)
+                frame = clip_frame(ops, self.camera(), self.panel.log, clips=self.frame_cameras())
             except CommandError as err:
                 why = str(err)
             except Exception as err:  # the pictures never break the window
@@ -547,6 +572,14 @@ class GradeWindow(object):
 
     def camera(self):
         return CAMERAS[max(0, int(self.items["Camera"].CurrentIndex))][0]
+
+    def frame_cameras(self):
+        """{clip number: (camera, how)} for the pictures: a camera set for a clip in the Camera row's list, else the
+        one Find each clip's camera is sure of (NOL-2868)."""
+        out = dict((n, (a["camera"], a.get("camera_found_by") or "found by Find each clip's camera"))
+                   for n, a in self.clip_answers.items() if a.get("camera_sure") and a.get("camera"))
+        out.update((n, (cam, "set for this clip in the Camera list")) for n, cam in self.clip_cameras.items())
+        return out
 
     def approximate_note(self, approximate=None, subject="They are"):
         """The words that say the pictures (subject) are approximate, and why (NOL-2886); "" when they are not."""
@@ -617,6 +650,8 @@ class GradeWindow(object):
             out["match"] = hero
         if action == "apply":
             out["output_gamma"] = GAMMAS[max(0, int(it["Gamma"].CurrentIndex))][0]
+            if self.clip_cameras:
+                out["cameras"] = dict((str(n), cam) for n, cam in self.clip_cameras.items())
         look = self.selected_look()
         if isinstance(look, dict) and "official" in look:
             raise CommandError("%s is a maker's free download: Open download page, save it, then %s (or %s), and "
@@ -810,7 +845,13 @@ class GradeWindow(object):
             result = engine.Grader(ops, self.panel.log).run(args)
         except CommandError as err:
             activity.update(record, "failed", str(err)[:200])
-            self._status(str(err))
+            asked = (getattr(err, "result", None) or {}).get("needs_camera")
+            if asked:
+                merged = dict(self.clip_answers)
+                merged.update((a["clip"], a) for a in asked)
+                self._show_cameras(merged)
+            self._status(str(err) + (" Pick each one in the list under Camera, then %s." % SET_CLIP_CAMERA
+                                     if asked else ""))
             self.panel.log("Grade from the NOLGIA Grade window failed: %s" % err)
             return
         except Exception as err:  # shown, logged, never raised into Resolve
@@ -822,6 +863,75 @@ class GradeWindow(object):
         activity.update(record, "succeeded", text[:200])
         self._status(text)
         self.panel.log("Grade from the NOLGIA Grade window: %s" % text)
+
+    # ......................................................... each clip's camera (NOL-2868)
+
+    def find_cameras(self):
+        """Fills the list under Camera: each clip's camera, how NOLGIA knows, and whether it is sure (Grader.
+        clip_cameras: the clips' metadata, then the picture of an ungraded clip; nothing in the project changes)."""
+        ops = self.panel.controller.ops
+        try:
+            project = ops.project()
+            tl = ops.timeline(project)
+            grader = engine.Grader(ops, self.panel.log)
+            clips = grader.clips(tl, SCOPES[max(0, int(self.items["Clips"].CurrentIndex))][0])
+            science = grader.project_science(project)[0]
+            answers = grader.clip_cameras(project, tl, clips, {"camera": "auto"}, science)
+        except CommandError as err:
+            self._status(str(err))
+            return
+        shown = dict((n, dict({"name": a.get("name")}, **engine.Grader.camera_fields(a))) for n, a in answers.items())
+        self._show_cameras(shown)
+        unsure = [n for n, a in sorted(shown.items()) if not a["camera_sure"]]
+        self._status("Found the camera of %d clip%s%s." % (
+            len(shown), "" if len(shown) == 1 else "s",
+            "; not sure of clip%s %s: pick each in the list, then %s" % (
+                "" if len(unsure) == 1 else "s", ", ".join(str(n) for n in unsure), SET_CLIP_CAMERA) if unsure else ""))
+
+    def _show_cameras(self, answers):
+        """answers: {clip: its fields as a grade result has them (camera, camera_found_by, camera_sure, ...)}."""
+        self.clip_answers = dict(answers)
+        tree = self.items["ClipCameras"]
+        tree.Clear()
+        self.camera_rows = []
+        if not answers and not self.clip_cameras:
+            row = tree.NewItem()
+            row.Text[0] = ""
+            row.Text[1] = ""
+            row.Text[2] = CAMERAS_HINT
+            tree.AddTopLevelItem(row)
+            return
+        for n in sorted(set(answers) | set(self.clip_cameras)):
+            a = answers.get(n) or {}
+            row = tree.NewItem()
+            row.Text[0] = "%d  %s" % (n, a.get("name") or "")
+            if n in self.clip_cameras:
+                row.Text[1] = "%s (set by you)" % K.label(self.clip_cameras[n])
+            elif a.get("camera_unmapped"):
+                row.Text[1] = "%s: no CST IN for it" % a["camera_unmapped"]
+            elif a.get("camera_sure"):
+                row.Text[1] = K.label(a.get("camera"))
+            else:
+                row.Text[1] = "Not sure: %s" % " or ".join(K.label(c) for c in a.get("camera_choices") or ())
+            row.Text[2] = a.get("camera_found_by") or ""
+            row.ToolTip[2] = row.Text[2]
+            tree.AddTopLevelItem(row)
+            self.camera_rows.append(n)
+
+    def set_clip_camera(self):
+        """Sets the camera of the clip selected in the list to the one picked beside it; the next grade sends it."""
+        row = self.items["ClipCameras"].CurrentItem()
+        if row is None or not self.camera_rows:
+            self._status("Pick a clip in the list under Camera first (%s fills it)." % FIND_CAMERAS)
+            return
+        try:
+            n = int(str(row.Text[0]).split()[0])
+        except (ValueError, IndexError):
+            return
+        camera = CAMERAS[1:][max(0, int(self.items["ClipCamera"].CurrentIndex))][0]
+        self.clip_cameras[n] = camera
+        self._show_cameras(self.clip_answers)
+        self._status("Clip %d: %s, set by you. The next Correct and grade uses it." % (n, K.label(camera)))
 
     def _install_all(self):
         from .grading import library
@@ -928,38 +1038,26 @@ def grade_on(item, tl):
     """In words, the grade the clip (or its timeline) already has, or None when it has none. The still DaVinci Resolve
     exports shows that grade, and the scripting API cannot read whether a node is on, so NOLGIA does not switch nodes
     off to look under it (it could not put them back as they were): the window says so instead."""
+    from .grading import camera
     from .ops import call
-
-    def nodes(graph):
-        n = int(call(graph, "GetNumNodes", default=0) or 0) if graph is not None else 0
-        return [(call(graph, "GetNodeLabel", i, default="") or "", call(graph, "GetLUT", i, default="") or "",
-                 call(graph, "GetToolsInNode", i, default=None) or []) for i in range(1, n + 1)]
-
-    mine = nodes(call(item, "GetNodeGraph"))
-    said = []
-    if any(label in engine.LABELS for label, _, _ in mine):
-        said.append("NOLGIA's grade")
-    elif len(mine) > 1 or any(lut or tools for _, lut, tools in mine):
-        said.append("a grade (%d node%s)" % (len(mine), "" if len(mine) == 1 else "s"))
-    if any(lut or tools for _, lut, tools in nodes(call(tl, "GetNodeGraph"))):
-        said.append("a timeline grade")
-    return " and ".join(said) or None
+    return camera.grade_on(item, tl, call, engine.LABELS)
 
 
-def clip_frame(ops, camera="auto", log=lambda message: None, box=thumbs.SIZE):
+def clip_frame(ops, camera="auto", log=lambda message: None, box=thumbs.SIZE, clips=None):
     """The frame under the playhead as the grade starts from it: the still DaVinci Resolve exports
     (ExportCurrentFrameAsStill), in its code values, as a small thumbs.Frame whose source names the camera ("rec709"
     when it is not log; None in a color managed project, where the frame is as Resolve shows it). The pictures take it
     into DWG/DI with the grade's CST IN (GradeWindow.picture_input). Nothing in the project changes. A clip that has a
     grade already is exported with it (grade_on), and `what` says so. Raises CommandError (in words for the window)
-    when there is no clip to read."""
+    when there is no clip to read. clips: {clip number: (camera, how)} from the Camera row's list (NOL-2868), used
+    with camera "auto" for the clip under the playhead (GradeWindow.frame_cameras)."""
     import contextlib
     page = getattr(ops, "playhead_page", None)  # the Media and Fusion pages have no playhead for scripts
     with page() if page is not None else contextlib.ExitStack():
-        return _clip_frame(ops, camera, log, box)
+        return _clip_frame(ops, camera, log, box, clips or {})
 
 
-def _clip_frame(ops, camera, log, box):
+def _clip_frame(ops, camera, log, box, clips):
     from .ops import call
     project = ops.project()
     tl = ops.timeline(project)
@@ -973,11 +1071,17 @@ def _clip_frame(ops, camera, log, box):
     name = call(item, "GetName", default="") or "the clip"
     science, mode = grader.project_science(project)
     if science == "yrgb":
-        if camera == "auto":
+        if camera == "auto" and number in clips:
+            camera, how = clips[number]
+        elif camera == "auto":
             camera, how = engine.detect_camera(item)
             camera = camera or "rec709"
         else:
             how = "the Camera menu"
+        if camera in K.MAKER_LUTS:
+            # NOLGIA has no formula for a log only its maker's LUT converts: the pictures read it as Rec.709.
+            how = "%s; the pictures read it as Rec.709, the grade through the maker's LUT" % K.label(camera)
+            camera = "rec709"
         label = "Rec.709" if camera == "rec709" else C.CAMERAS[camera][0]
         read = "read as %s (%s)" % (label, how)
     else:

@@ -930,6 +930,19 @@ class FakeItem(object):
         self.current = "Version 1"
         self.finished = None  # (width, height, display pixels): the finished picture to serve, else CST OUT's
         self.events = []      # node changes and exports, in order
+        self.shot = None      # what the camera recorded, else by name (recorded)
+        self.props = None     # its clip properties in DaVinci Resolve, else by name (properties)
+
+    def recorded(self):
+        """What the camera recorded: a still of the clip with no CST IN (ungraded, or a tree of empty nodes) shows the
+        scene in it, as the file's own code values."""
+        return self.shot or ("slog3" if "SLOG3" in self.name.upper() else "rec709")
+
+    def properties(self):
+        """A clip named for S-Log3 has the camera's own metadata saying so, as DaVinci Resolve reads it."""
+        if self.props is not None:
+            return self.props
+        return {"Gamma Notes": "S-Log3"} if "SLOG3" in self.name.upper() else {}
 
     def GetName(self):
         return self.name
@@ -962,7 +975,13 @@ class FakeItem(object):
         return True
 
     def GetMediaPoolItem(self):
-        return FakeMediaItem(self.name)
+        return FakeMediaItem(self.name, self.properties())
+
+    def DeleteVersionByName(self, name, kind):
+        if name not in self.versions or name == self.current:
+            return False
+        self.versions.remove(name)
+        return True
 
     def all_on(self):
         return len(self.nodes) == len(engine.LABELS) and all(n["on"] for n in self.nodes)
@@ -971,6 +990,10 @@ class FakeItem(object):
         """The clip as exported: scene in DI, through the enabled BALANCE and EXPOSURE offsets. With every node on,
         the finished picture: the test's own, or that through CST OUT (CONTRAST to LOOK are not modelled)."""
         pixels = scene(self.gains, self.stops)
+        if not any(n["on"] and n["label"] == "CST IN" and (n["params"].get(drx.LUT_PATH) or n["params"].get("ofx"))
+                   for n in self.nodes):
+            raw = C.dwg_to_display if self.recorded() == "rec709" else C.dwg_to_camera(self.recorded())
+            return 64, 36, [[min(1.0, max(0.0, v)) for v in raw(p)] for p in pixels]
         add = [0.0, 0.0, 0.0]
         for node in self.nodes:
             if not node["on"]:
@@ -994,11 +1017,12 @@ class FakeItem(object):
 
 
 class FakeMediaItem(object):
-    def __init__(self, name):
+    def __init__(self, name, props=None):
         self.name = name
+        self.props = props or {}
 
     def GetClipProperty(self, key=None):
-        return {"Clip Name": self.name, "File Path": "/media/" + self.name}
+        return dict({"Clip Name": self.name, "File Path": "/media/" + self.name}, **self.props)
 
 
 class FakeTimeline(object):

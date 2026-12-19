@@ -47,6 +47,7 @@ import tempfile
 import time
 
 from ..core.commands import CommandError
+from . import camera as K
 from . import colour as C
 from . import cst
 from . import drx
@@ -60,7 +61,17 @@ from . import userluts
 
 ACTIONS = ("looks", "inspect", "apply", "look", "fx")
 CLIP_SCOPES = ("all", "selected", "current")
-CAMERA_CHOICES = tuple(C.CAMERAS) + ("rec709",)
+# The cameras CST IN converts from: a log Resolve's Color Space Transform has (colour.CAMERAS), one only the maker's
+# own LUT converts (camera.MAKER_LUTS), or rec709, a picture that is not log.
+CAMERA_CHOICES = tuple(C.CAMERAS) + tuple(K.MAKER_LUTS) + ("rec709",)
+CAMERA_ALIASES = {"slog3": "slog3", "logc3": "logc3", "logc": "logc3", "logc4": "logc4", "vlog": "vlog", "clog2": "clog2",
+                  "canonlog2": "clog2", "clog3": "clog3", "canonlog3": "clog3", "bmdfilm5": "bmdfilm5",
+                  "bmdfilm": "bmdfilm5", "blackmagicfilm": "bmdfilm5", "applelog": "applelog", "rec709": "rec709",
+                  "rec.709": "rec709", "auto": "auto", "flog": "flog", "fujiflog": "flog", "flog2": "flog2",
+                  "dlog": "dlog", "djidlog": "dlog", "nlog": "nlog", "nikonnlog": "nlog", "flog2c": "flog2c",
+                  "slog3sg3": "slog3sg3", "slog3sgamut3": "slog3sg3", "log3g10": "log3g10", "redlog3g10": "log3g10",
+                  "dlogm": "dlogm", "djidlogm": "dlogm", "omlog400": "omlog400", "omlog": "omlog400"}
+MAX_CLIP_CAMERAS = 500
 EXPOSURE_MODES = ("auto", "match", "even", "keep")
 # CST IN and CST OUT: Resolve's own Color Space Transform (native) or NOLGIA's DCTLs (dctl), the path before 0.3.7.
 TRANSFORMS = {"native": "native", "resolve": "native", "cst": "native", "colorspacetransform": "native",
@@ -94,6 +105,10 @@ BALANCE_TRUST_STOPS = 0.6
 RESULT_ROOM = 900 * 1000
 # inspect reads the settings of the Resolve FX on this many clips a call (each a gallery still, exported and decoded).
 INSPECT_STILLS = 10
+CAMERA_FRAMES = 3  # frames read to tell a log picture from one that is not (camera.log_verdict)
+CAMERAS_NOTE = ("Each clip's camera_sure says whether NOLGIA knows its camera: from the camera's own metadata, or from "
+                "a picture that measures clearly. Ask the person only about clips where it is false (camera_ask has "
+                "the question and camera_choices the answers), then grade with their answers as `cameras`.")
 FX_NOTE = ("DaVinci Resolve's scripting names the Resolve FX on a node (GetToolsInNode) but cannot read its settings "
            "or add one. NOLGIA reads the settings from a gallery still of the clip's grade, exported as .drx and "
            "decoded (the still is deleted after), and adds a Resolve FX by applying a .drx (action fx).")
@@ -231,15 +246,11 @@ def validate_args(args):
         if clips not in CLIP_SCOPES:
             raise CommandError("`clips` is \"all\", \"selected\", \"current\" or a list of clip numbers.")
         out["clips"] = clips
-    camera = str(args.get("camera") or "auto").strip().lower().replace("-", "").replace(" ", "")
-    aliases = {"slog3": "slog3", "logc3": "logc3", "logc": "logc3", "logc4": "logc4", "vlog": "vlog", "clog2": "clog2",
-               "canonlog2": "clog2", "clog3": "clog3", "canonlog3": "clog3", "bmdfilm5": "bmdfilm5",
-               "bmdfilm": "bmdfilm5", "blackmagicfilm": "bmdfilm5", "applelog": "applelog", "rec709": "rec709",
-               "rec.709": "rec709", "auto": "auto", "flog": "flog", "fujiflog": "flog", "flog2": "flog2",
-               "dlog": "dlog", "djidlog": "dlog", "nlog": "nlog", "nikonnlog": "nlog", "flog2c": "flog2c"}
-    if camera not in aliases:
+    camera = camera_choice(args.get("camera") or "auto")
+    if camera is None:
         raise CommandError("`camera` is auto or one of: %s." % ", ".join(CAMERA_CHOICES))
-    out["camera"] = aliases[camera]
+    out["camera"] = camera
+    out["cameras"] = _clip_cameras(args.get("cameras"), action)
     transform = str(args.get("transform") or "native").strip().lower().replace(" ", "")
     if transform not in TRANSFORMS:
         raise CommandError("`transform` is \"native\" (CST IN and CST OUT are DaVinci Resolve's own Color Space "
@@ -326,6 +337,48 @@ def validate_args(args):
         out["fx"] = _fx_args(args)
     elif any(args.get(k) not in (None, "", {}) for k in FX_ARGS):
         raise CommandError("`fx`, `place`, `after`, `label` and `settings` go with action \"fx\".")
+    return out
+
+
+def camera_choice(value):
+    """A camera's id from a word for it ("S-Log3", "dji d-log m"), else None."""
+    word = str(value).strip().lower().replace("-", "").replace(" ", "").replace("_", "")
+    return CAMERA_ALIASES.get(word)
+
+
+def _clip_cameras(value, action):
+    """`cameras`: one clip's camera each, over `camera` and what NOLGIA finds: {clip number: camera} (an object whose
+    keys are clip numbers) or a list of {"clip": n, "camera": id}. Checked -> {int: id}."""
+    if value in (None, "", {}, []):
+        return {}
+    what = ("`cameras` gives clips their camera, each over what NOLGIA finds: {\"3\": \"dlogm\", \"5\": \"rec709\"} "
+            "(clip number: camera) or [{\"clip\": 3, \"camera\": \"dlogm\"}], 1 being the first clip on the "
+            "timeline. Cameras: %s." % ", ".join(CAMERA_CHOICES))
+    if isinstance(value, dict):
+        pairs = list(value.items())
+    elif isinstance(value, (list, tuple)) and all(isinstance(v, dict) for v in value):
+        pairs = [(v.get("clip"), v.get("camera")) for v in value]
+    else:
+        raise CommandError(what)
+    if len(pairs) > MAX_CLIP_CAMERAS:
+        raise CommandError("`cameras` names up to %d clips." % MAX_CLIP_CAMERAS)
+    out = {}
+    for clip, cam in pairs:
+        try:
+            if isinstance(clip, bool):
+                raise ValueError(clip)
+            n = int(clip)
+        except (TypeError, ValueError):
+            raise CommandError(what)
+        chosen = camera_choice(cam) if isinstance(cam, str) else None
+        if n < 1 or chosen is None or chosen == "auto":
+            raise CommandError(what)
+        if n in out and out[n] != chosen:
+            raise CommandError("`cameras` gives clip %d two cameras: give one." % n)
+        out[n] = chosen
+    if out and action not in ("apply", "fx", "inspect"):
+        raise CommandError("`cameras` goes with action \"apply\" or \"fx\" (and \"inspect\", which shows each "
+                           "clip's camera with them).")
     return out
 
 
@@ -430,11 +483,16 @@ def describe(args, caller="NOLGIA Agent"):
         return describe_fx(args, caller)
     lines = ["Clips: %s." % _clips_words(args["clips"])]
     if args["action"] == "apply":
-        cam = "found from each clip" if args["camera"] == "auto" else (
-            C.CAMERAS[args["camera"]][0] if args["camera"] in C.CAMERAS else "Rec.709")
+        cam = "found from each clip" if args["camera"] == "auto" else K.label(args["camera"])
         gamma, why = cst.output_gamma(args.get("output_gamma"))
         lines.append("Colour management: CST IN from the camera (%s) to DaVinci Wide Gamut / Intermediate, CST OUT "
                      "to Rec.709, output gamma %s (%s)." % (cam, cst.OUTPUT_GAMMAS[gamma][1], why))
+        if args.get("cameras"):
+            lines.append("Cameras given: %s." % ", ".join("clip %d %s" % (n, K.label(c))
+                                                          for n, c in sorted(args["cameras"].items())))
+        if args["camera"] == "auto":
+            lines.append("Each clip's camera comes from its metadata, then its picture; a clip NOLGIA is not sure of "
+                         "stops the grade with a question, never a guess.")
         if args.get("transform", "native") == "dctl":
             lines.append("CST IN and CST OUT are NOLGIA's own DCTLs, as asked.")
         else:
@@ -507,73 +565,25 @@ def describe(args, caller="NOLGIA Agent"):
 
 # ------------------------------------------------------------------ camera
 
-KEYWORDS = (
-    ("logc4", ("logc4", "log c4", "logc 4", "awg4")),
-    ("logc3", ("logc3", "log c3", "logc", "log-c", "awg3", "alexa")),
-    ("slog3", ("s-log3", "slog3", "s-log 3", "slog 3", "sgamut3")),
-    ("vlog", ("v-log", "vlog", "v-gamut")),
-    ("clog3", ("c-log3", "clog3", "canon log 3", "c-log 3", "canonlog3")),
-    ("clog2", ("c-log2", "clog2", "canon log 2", "c-log 2", "canonlog2")),
-    ("bmdfilm5", ("blackmagic design film", "film gen 5", "bmdfilm", "bmd film", "blackmagic film")),
-    ("applelog", ("apple log", "applelog")),
-    ("flog2c", ("f-log2 c", "flog2c", "f-log2c", "f-gamut c")),
-    ("flog2", ("f-log2", "flog2", "f-log 2")),
-    ("flog", ("f-log", "flog")),
-    ("dlog", ("d-log", "dlog")),
-    ("nlog", ("n-log", "nlog")),
-    ("rec709", ("rec709", "rec.709", "bt.709", "bt709")),
-)
-
-
 def camera_from_text(text):
-    text = (text or "").lower()
-    for camera, words in KEYWORDS:
-        if any(w in text for w in words):
-            return camera
-    return None
+    """The camera a text names (camera.log_in_text), "rec709" for Rec.709, else None."""
+    kind, camera = K.log_in_text(text)
+    if kind == "camera":
+        return camera
+    return "rec709" if K.says_rec709(text) else None
 
 
-def sony_sidecar(path):
-    """The camera's own sidecar next to a Sony clip (NonRealTimeMeta XML)."""
-    if not path:
-        return ""
-    stem, _ = os.path.splitext(path)
-    for candidate in (stem + "M01.XML", stem + ".XML", stem + "M01.xml", stem + ".xml"):
-        try:
-            with open(candidate, "r", encoding="utf-8", errors="replace") as handle:
-                return handle.read(200000)
-        except OSError:
-            continue
-    return ""
+sony_sidecar = K.sony_sidecar
 
 
 def detect_camera(item):
-    """(camera id or None, how it was found)."""
-    mpi = call(item, "GetMediaPoolItem")
-    props = call(mpi, "GetClipProperty", default={}) or {}
-    if not isinstance(props, dict):
-        props = {}
-    # A log name anywhere counts first. "Input Color Space" reads Rec.709 (or Project) on every clip of a project
-    # that is not colour managed, so Rec.709 only counts from the camera's own notes.
-    for key in ("Gamma Notes", "Color Space Notes", "Input Color Space", "Camera Type", "Clip Name", "File Name"):
-        camera = camera_from_text(str(props.get(key) or ""))
-        if camera and camera != "rec709":
-            return camera, "%s: %s" % (key, props.get(key))
-    path = str(props.get("File Path") or "")
-    side = sony_sidecar(path)
-    if side:
-        low = side.lower()
-        if "s-log3" in low or "slog3" in low:
-            return "slog3", "the Sony sidecar XML says S-Log3"
-    if path.lower().endswith(".braw"):
-        return "bmdfilm5", "a Blackmagic RAW clip, decoded to Blackmagic Film Gen 5"
-    camera = camera_from_text(os.path.basename(path))
-    if camera:
-        return camera, "the file name %s" % os.path.basename(path)
-    for key in ("Gamma Notes", "Color Space Notes"):
-        if camera_from_text(str(props.get(key) or "")) == "rec709":
-            return "rec709", "%s: %s" % (key, props.get(key))
-    return None, "no camera log in the clip's metadata, sidecar or name"
+    """(camera id or None, how it was found) from the clip's metadata (camera.identify): the camera for a sure answer,
+    else the likeliest one with why it is not sure. For callers that only show the camera; the grade itself goes by
+    camera.identify and the picture."""
+    a = K.identify(item, call)
+    if a.get("unmapped"):
+        return None, "%s, which NOLGIA has no CST IN for (%s)" % (a["unmapped"], a["found_by"])
+    return a.get("camera"), a["found_by"] + ("" if a["sure"] else " (not sure)")
 
 
 # ------------------------------------------------------------------ the grader
@@ -708,11 +718,22 @@ class Grader(object):
         out_native = native and not steps.get("display_look")
         gamma, gamma_why = cst.output_gamma(args.get("output_gamma"))
         shown = cst.OUTPUT_GAMMAS[gamma][1]
+        maker = (getattr(self, "maker_cst_in", None) or {}).get(camera) if camera in K.MAKER_LUTS else None
+        if camera in K.MAKER_LUTS and maker is None:
+            raise CommandError(K.refusal(camera))
+        if maker is not None:
+            # The maker's LUT ends on a Rec.709 picture: CST IN takes it back to DWG/DI through the exact inverse of
+            # NOLGIA's display rendering, so CST OUT is that rendering, as under a look that ends on a display.
+            out_native = False
         if camera == "rec709":
             in_native = out_native
         else:
             in_native = native and camera in cst.CAMERAS
-        if in_native:
+        if maker is not None:
+            node_in = drx.Node("CST IN", lut=maker["dctl"])
+            what_in = ("DCTL: %s, the maker's own LUT (%s), taken back to DaVinci Wide Gamut / Intermediate through the "
+                       "exact inverse of NOLGIA's display rendering" % (maker["dctl"], maker["path"]))
+        elif in_native:
             node_in = cst.cst_in(camera)
             what_in = "Color Space Transform: %s to DaVinci Wide Gamut / Intermediate" % cst.camera_label(camera)
         else:
@@ -727,7 +748,13 @@ class Grader(object):
             node_out = drx.Node("CST OUT", lut=library.rel(library.CST_OUT_FILES[gamma]))
             what_out = "DCTL: NOLGIA display rendering to Rec.709, %s" % shown
         info = {"cst_in": what_in, "cst_out": what_out, "output_gamma": {"used": shown, "chosen_by": gamma_why}}
-        if native and not out_native:
+        if maker is not None:
+            info["cst_in_why"] = ("DaVinci Resolve's Color Space Transform has no %s, so CST IN is the maker's own "
+                                  "conversion LUT." % K.MAKER_LUTS[camera]["name"])
+            info["cst_out_why"] = ("CST IN is the maker's LUT, which ends on a Rec.709 picture and comes back to DaVinci "
+                                   "Wide Gamut through the exact inverse of NOLGIA's display rendering, so CST OUT is "
+                                   "that rendering and the clip shows as the maker's LUT makes it.")
+        elif native and not out_native:
             info["cst_out_why"] = ("The look ends on a display picture and comes back to DaVinci Wide Gamut through the "
                                    "exact inverse of NOLGIA's display rendering, so CST OUT is that rendering, the one "
                                    "the look shows as made through.")
@@ -783,6 +810,160 @@ class Grader(object):
             labels = list(LABELS[:count])
         return [i for i, label in enumerate(labels, start=1) if label not in MEASURED]
 
+    # .......................................................... the camera
+
+    def camera_answers(self, clips, args):
+        """{clip: its camera answer (camera.identify)} from the clips' metadata, with `cameras` and `camera` over it."""
+        given = args.get("cameras") or {}
+        out = {}
+        for n, item in clips:
+            if n in given:
+                a = K.given(given[n], "given for this clip (`cameras`)")
+            elif args.get("camera", "auto") != "auto":
+                a = K.given(args["camera"], "given (`camera`)")
+            else:
+                a = K.identify(item, call)
+            a.update(clip=n, name=call(item, "GetName"))
+            if not a["sure"]:
+                a["ask"] = K.ask_words(a)
+            out[n] = a
+        return out
+
+    def picture_verdict(self, project, tl, facts, item, folder):
+        """camera.log_verdict on CAMERA_FRAMES frames of the clip as DaVinci Resolve exports them: (verdict, why)."""
+        pixels = []
+        for k, offset in enumerate(self.frame_offsets(item, facts, CAMERA_FRAMES)):
+            path = os.path.join(folder, "camera%d.tif" % k)
+            if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
+                continue
+            if not self.ops._export_still(project, path):
+                continue
+            try:
+                pixels.extend(M.read_tiff_grid(path))
+            except Exception:  # a still NOLGIA cannot read is a frame less, said below when none is left
+                pass
+            finally:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        if not pixels:
+            return "unclear", "DaVinci Resolve exported no frame of it to measure"
+        return K.log_verdict(K.picture_stats(pixels))
+
+    def measure_cameras(self, answers, clips, project, tl, facts, folder, science, in_version=False):
+        """Measures the picture of each clip whose answer asks for it, and decides (camera.decide). A colour managed
+        project's clips are not measured: Resolve's own color management takes them in. A clip with a grade shows it
+        in every still, so it is measured only in_version (apply measures it in its new version, all nodes empty);
+        a timeline grade shows in every still too, so then nothing is measured. Returns the clips left to measure
+        in their new version."""
+        later = []
+        timeline_grade = None
+        for n, item in clips:
+            a = answers[n]
+            if not a.get("measure"):
+                continue
+            if science != "yrgb":
+                answers[n] = K.decide(a, "unclear", "not measured: the project is color managed, so DaVinci Resolve's "
+                                                   "color management takes the clip in")
+                continue
+            on = K.grade_on(item, tl, call, LABELS)
+            if on and "a timeline grade" in on:
+                timeline_grade = on
+            if timeline_grade:
+                answers[n] = K.decide(a, "unclear", "not measured: the timeline has a grade, and every still shows it")
+            elif on and not in_version:
+                later.append(n)
+            else:
+                answers[n] = K.decide(a, *self.picture_verdict(project, tl, facts, item, folder))
+        return later
+
+    def clip_cameras(self, project, tl, clips, args, science):
+        """Each clip's camera answer with nothing in the project changed: its metadata, then the picture of each
+        ungraded clip that needs it (a still at a few frames; the playhead and the page are put back). A graded clip is
+        not measured here: a grade measures it in its new version."""
+        answers = self.camera_answers(clips, args)
+        if not any(a.get("measure") for a in answers.values()):
+            return answers
+        page = call(self.resolve, "GetCurrentPage")
+        before_tc = call(tl, "GetCurrentTimecode")
+        folder = tempfile.mkdtemp(prefix="nolgia-camera-")
+        try:
+            if science == "yrgb" and page and page != "color":
+                call(self.resolve, "OpenPage", "color")
+            items = dict(clips)
+            for n in self.measure_cameras(answers, clips, project, tl, self.ops.timeline_facts(tl), folder, science):
+                answers[n] = K.decide(answers[n], "unclear", "not measured: the clip has %s, and a still shows it "
+                                      "(a grade measures it in its new version, every node empty)"
+                                      % K.grade_on(items[n], tl, call, LABELS))
+        finally:
+            if before_tc:
+                self.ops.set_playhead(tl, before_tc)
+            shutil.rmtree(folder, ignore_errors=True)
+            if science == "yrgb" and page and page != "color":
+                call(self.resolve, "OpenPage", page)
+        return answers
+
+    def maker_luts(self, answers, args, install=True):
+        """{camera: {"path", "name", "dctl"}} for the clips whose camera only the maker's LUT converts (MAKER_LUTS),
+        each LUT's CST IN DCTL written when install; a camera with no LUT on this computer is left out (transforms
+        refuses it)."""
+        wanted = dict((a["camera"], a.get("model")) for a in answers.values()
+                      if a.get("sure") and a.get("camera") in K.MAKER_LUTS)
+        if not wanted:
+            return {}
+        entries = self.user_luts(args)
+        root = None
+        out = {}
+        for camera, model in sorted(wanted.items()):
+            entry = K.maker_lut(camera, entries, model)
+            if entry is None:
+                continue
+            out[camera] = {"path": entry["path"], "name": entry["name"], "group": entry.get("group")}
+            if install:
+                root = root or self.lut_root()
+                out[camera]["dctl"] = library.install_maker_lut(root, entry, K.MAKER_LUTS[camera]["name"])
+        return out
+
+    def drop_versions(self, clips, made):
+        """Puts back each clip's own version and deletes the one NOLGIA made to measure it ({clip: (made, own)})."""
+        for n, item in clips:
+            if n in made:
+                version, own = made[n]
+                if own:
+                    call(item, "LoadVersionByName", own, 0)
+                call(item, "DeleteVersionByName", version, 0)
+
+    @staticmethod
+    def camera_fields(a):
+        """A camera answer as a clip's result fields: camera, camera_found_by, camera_sure, and what more it has."""
+        out = {"camera": a.get("camera"), "camera_found_by": a.get("found_by"), "camera_sure": bool(a.get("sure"))}
+        for key in ("label", "maker", "model", "unmapped", "choices", "ask", "measured"):
+            if a.get(key):
+                out["camera_" + key] = a[key]
+        return out
+
+    @staticmethod
+    def camera_refusal(answers, clips):
+        """The CommandError for clips whose camera NOLGIA does not know, naming each, its choices and the question."""
+        unsure = [(n, answers[n]) for n, _ in clips if not answers[n].get("sure")]
+        if not unsure:
+            return None
+        asks = []
+        for n, a in unsure:
+            if a.get("unmapped"):
+                asks.append("Clip %d (%s) was recorded in %s (%s), which NOLGIA has no CST IN for: grade it apart, or "
+                            "say its camera with `cameras` if that is wrong." % (n, a["name"], a["unmapped"], a["found_by"]))
+            else:
+                asks.append("%s (%s)" % (K.ask_words(a, n), a["found_by"]))
+        need = [dict({"clip": n, "name": a["name"]}, **Grader.camera_fields(a)) for n, a in unsure]
+        return CommandError(
+            "NOLGIA is not sure which camera log %s recorded in, so it asks instead of guessing. %s Say each with "
+            "`cameras` ({\"%d\": \"%s\"}), or one for all with `camera`."
+            % ("clip %d" % unsure[0][0] if len(unsure) == 1 else "%d clips" % len(unsure), " ".join(asks[:6]),
+               unsure[0][0], (unsure[0][1].get("choices") or ["rec709"])[0]),
+            result={"needs_camera": need, "choices": list(CAMERA_CHOICES)})
+
     # .......................................................... actions
 
     def looks(self, args=None):
@@ -831,15 +1012,23 @@ class Grader(object):
         page = call(self.resolve, "GetCurrentPage")
         before_tc = call(tl, "GetCurrentTimecode")
         folder = None
+        clips = self.clips(tl, args["clips"])
+        answers = self.clip_cameras(project, tl, clips, args, science)
         try:
-            for n, item in self.clips(tl, args["clips"]):
-                camera, why = detect_camera(item)
+            makers = self.maker_luts(answers, args, install=False) if science == "yrgb" else {}
+            for n, item in clips:
                 version = call(item, "GetCurrentVersion", default={}) or {}
                 nodes = self.read_graph(item)
                 for d in nodes:
                     d["fx"] = FX.tool_name(d["tools"])
-                clip = {"clip": n, "name": call(item, "GetName"), "camera": camera, "camera_found_by": why,
-                        "version": version.get("versionName"), "nodes": nodes}
+                clip = dict({"clip": n, "name": call(item, "GetName")}, **self.camera_fields(answers[n]))
+                clip.update({"version": version.get("versionName"), "nodes": nodes})
+                camera = answers[n].get("camera")
+                if science == "yrgb" and answers[n].get("sure") and camera in K.MAKER_LUTS:
+                    clip["camera_cst_in"] = ("the maker's LUT %s (%s)" % (makers[camera]["name"], makers[camera]["path"])
+                                             if camera in makers else "refused: " + K.refusal(camera))
+                elif science == "yrgb" and answers[n].get("sure") and camera:
+                    clip["camera_cst_in"] = self.transforms(camera, science, {})[2]["cst_in"]
                 if any(d["fx"] for d in nodes):
                     if stills >= INSPECT_STILLS:
                         clip["fx_settings"] = ("not read: the settings of Resolve FX are read for %d clips a call; "
@@ -877,7 +1066,7 @@ class Grader(object):
                 if page and page != "color":
                     call(self.resolve, "OpenPage", page)
         return {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
-                "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE}
+                "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE, "cameras_note": CAMERAS_NOTE}
 
     def run(self, args):
         if args["action"] == "looks":
@@ -1012,18 +1201,45 @@ class Grader(object):
                                    name, ", ".join(n.label or "?" for n in nodes), ", ".join(l or "?" for l in labels)))
         return nodes
 
-    def fx_camera(self, item, args, node):
-        """The camera CST IN converts from: the one given, else the one NOLGIA's DCTL on CST IN is for, else the
-        clip's own (detect_camera). (camera or None, how it was found)."""
+    def fx_camera(self, item, args, node, n=None, picture=None):
+        """The camera CST IN converts from: the one given (for this clip in `cameras`, else `camera`), else the one
+        NOLGIA's DCTL on CST IN is for, else the clip's own (camera.identify), its picture measured by picture() (an
+        ungraded clip's: picture_verdict) when its metadata is not sure. (camera or None, how it was found): None,
+        with the question, when it is still not sure."""
+        if n in (args.get("cameras") or {}):
+            return args["cameras"][n], "given for this clip (`cameras`)"
         if args.get("camera", "auto") != "auto":
             return args["camera"], "given"
         path = _norm(_lut(node))
         for camera, rel_path in sorted(library.CAMERA_FILES.items()) + [("rec709", library.HELD_FILE)]:
             if path and path.lower().endswith(library.rel(rel_path).lower()):
                 return camera, "its CST IN DCTL, %s" % path
-        return detect_camera(item)
+        a = K.identify(item, call)
+        if a.get("measure") and picture is not None:
+            a = K.decide(a, *picture())
+        if a.get("unmapped"):
+            return None, "%s, which NOLGIA has no CST IN for (%s)" % (a["unmapped"], a["found_by"])
+        if not a["sure"]:
+            return None, "%s; %s" % (a["found_by"], K.ask_words(a, n))
+        return a["camera"], a["found_by"]
 
-    def fx_cst_in(self, item, args, settings, node):
+    def fx_picture(self, item, tl, project, facts, folder, science):
+        """picture_verdict for fx on an ungraded clip in a project that is not colour managed; for any other clip
+        ("unclear", why it was not measured): a still shows the clip's grade, the timeline's, or Resolve's color
+        management."""
+        if science != "yrgb":
+            return "unclear", "not measured: the project is color managed"
+        on = K.grade_on(item, tl, call, LABELS)
+        if on:
+            return "unclear", "not measured: the clip has %s, and a still shows it" % on
+        before = call(tl, "GetCurrentTimecode")
+        try:
+            return self.picture_verdict(project, tl, facts, item, folder)
+        finally:
+            if before:
+                self.ops.set_playhead(tl, before)
+
+    def fx_cst_in(self, item, args, settings, node, n=None):
         """CST IN's parameters: NOLGIA's for the camera, or the node's own when it is the Color Space Transform
         already, with the settings given over them."""
         effect = FX.find("Color Space Transform")
@@ -1038,11 +1254,15 @@ class Grader(object):
         own = _ofx(node)
         if own.get("plugin") == cst.PLUGIN and args.get("camera", "auto") == "auto":
             return effect.params(settings, dict((k, v) for k, v in own.items() if k != "plugin")), "its own"
-        camera, why = self.fx_camera(item, args, node)
+        camera, why = self.fx_camera(item, args, node, n)
+        if camera in K.MAKER_LUTS:
+            raise CommandError("it was recorded in %s (%s), and DaVinci Resolve's Color Space Transform has no %s: its "
+                               "CST IN is the maker's own LUT, which action \"apply\" puts there" % (
+                                   K.label(camera), why, K.label(camera)))
         if camera is None or (camera != "rec709" and camera not in cst.CAMERAS):
             raise CommandError("NOLGIA could not tell which camera log it recorded in (%s). Say which with `camera` "
-                               "(%s), or give settings.input_color_space and settings.input_gamma" % (
-                                   why, ", ".join(CAMERA_CHOICES[:-1] + ("rec709",))))
+                               "or `cameras` (%s), or give settings.input_color_space and settings.input_gamma" % (
+                                   why, ", ".join(c for c in CAMERA_CHOICES if c not in K.MAKER_LUTS)))
         return effect.params(settings, cst.cst_in(camera).ofx.params), camera
 
     def fx(self, args):
@@ -1102,13 +1322,16 @@ class Grader(object):
             source = "the nodes of %s" % (version_now or "its current version")
             fresh = False
         else:
-            camera, why = (args["camera"], "given") if args.get("camera", "auto") != "auto" else detect_camera(item)
+            camera, why = self.fx_camera(item, args, None, n, picture=lambda: self.fx_picture(item, tl, project, facts,
+                                                                                          folder, science))
             if camera is None and place == "cst_in" and all(
                     settings.get(k) for k in ("input_color_space", "input_gamma")):
                 camera = "rec709"  # CST IN is replaced by the settings given; the rest of the tree is the same
             if camera is None:
                 raise CommandError("it has no NOLGIA grade, and NOLGIA could not tell which camera log it recorded "
-                                   "in for a new one (%s). Say which with `camera`" % why)
+                                   "in for a new one (%s). Say which with `camera` or `cameras`" % why)
+            if camera in K.MAKER_LUTS:
+                self.maker_cst_in = self.maker_luts({n: K.given(camera)}, args)
             nodes = self.tree(camera, science, args={"transform": "native", "skin": False, "output_gamma": asked})
             source = ("a new NOLGIA grade tree: the clip had no NOLGIA grade (its version was %s)"
                       % (version_now or "unnamed"))
@@ -1132,7 +1355,7 @@ class Grader(object):
                 node = nodes[i]
                 was = _was(node)
                 if label == "CST IN":
-                    params, camera = self.fx_cst_in(item, args, settings, node)
+                    params, camera = self.fx_cst_in(item, args, settings, node, n)
                 else:
                     own = _ofx(node)
                     key, why = cst.output_gamma(asked)
@@ -1212,6 +1435,53 @@ class Grader(object):
             out["output_gamma"] = {"used": gamma[0], "chosen_by": gamma[1]}
         return out
 
+    def apply_cameras(self, project, tl, facts, clips, args, science):
+        """Each clip's camera before the grade: (answers, made). Metadata first (camera_answers); a clip it leaves
+        not sure is measured (measure_cameras): an ungraded clip as it is, a graded one in its new version with every
+        node empty (made: {clip: (that version, the clip's own)}, which apply goes on in). When a clip is still not
+        sure, or the maker's LUT its camera needs is not on this computer, the versions made are taken back and
+        NOLGIA asks (camera_refusal) or refuses by name (camera.refusal); nothing else has changed then."""
+        answers = self.camera_answers(clips, args)
+        made = {}
+        self.maker_cst_in = {}
+        if science != "yrgb":
+            return answers, made  # Resolve's color management takes the clips in: CST IN and CST OUT stay empty
+        folder = None
+        before_tc = call(tl, "GetCurrentTimecode")
+        ok = False
+        try:
+            if any(a.get("measure") for a in answers.values()):
+                folder = tempfile.mkdtemp(prefix="nolgia-camera-")
+                later = self.measure_cameras(answers, clips, project, tl, facts, folder, science)
+                items = dict(clips)
+                for n in later:
+                    made[n] = self.new_version(items[n])
+                    self.apply_nodes(items[n], [drx.Node(label) for label in LABELS], facts, folder, "camera%d" % n)
+                    answers[n] = K.decide(answers[n], *self.picture_verdict(project, tl, facts, items[n], folder))
+            refused = self.camera_refusal(answers, clips)
+            if refused is None:
+                self.maker_cst_in = self.maker_luts(answers, args)
+                missing = sorted(set(a["camera"] for a in answers.values() if a.get("camera") in K.MAKER_LUTS)
+                                 - set(self.maker_cst_in))
+                if missing:
+                    which = [(n, a) for n, a in sorted(answers.items()) if a.get("camera") == missing[0]]
+                    refused = CommandError("%s %s: %s" % (
+                        ", ".join("Clip %d (%s)" % (n, a["name"]) for n, a in which[:6]),
+                        "was recorded in %s" % K.label(missing[0]) if len(which) == 1 else "were recorded in %s"
+                        % K.label(missing[0]), K.refusal(missing[0])),
+                        result={"needs_lut": missing[0], "clips": [n for n, _ in which]})
+            if refused is not None:
+                raise refused
+            ok = True
+        finally:
+            if not ok:
+                self.drop_versions(clips, made)
+            if folder is not None:
+                if before_tc:
+                    self.ops.set_playhead(tl, before_tc)
+                shutil.rmtree(folder, ignore_errors=True)
+        return answers, made
+
     def apply(self, args):
         started = time.time()
         project = self.ops.project()
@@ -1225,21 +1495,8 @@ class Grader(object):
             if not hero:
                 raise CommandError("There is no clip %d on the timeline to match to." % args["match"])
             clips = sorted(clips + hero, key=lambda t: t[0])
-        cameras = {}
-        unknown = []
-        for n, item in clips:
-            if args["camera"] != "auto":
-                cameras[n] = (args["camera"], "given")
-            else:
-                cam, why = detect_camera(item)
-                if cam is None:
-                    unknown.append({"clip": n, "name": call(item, "GetName"), "why": why})
-                cameras[n] = (cam, why)
-        if unknown and science == "yrgb":
-            raise CommandError(
-                "NOLGIA could not tell which camera log %s recorded in (%s). Say which with `camera`: %s."
-                % (", ".join("clip %d (%s)" % (u["clip"], u["name"]) for u in unknown[:6]), unknown[0]["why"],
-                   ", ".join(CAMERA_CHOICES)), result={"needs_camera": unknown, "choices": list(CAMERA_CHOICES)})
+        answers, made = self.apply_cameras(project, tl, facts, clips, args, science)
+        cameras = dict((n, (a.get("camera"), a["found_by"])) for n, a in answers.items())
         root = self.lut_root()
         library.install_base(root)
         look_path = self.look_path(root, args, science)
@@ -1253,9 +1510,9 @@ class Grader(object):
         try:
             stats = {}
             for n, item in clips:
-                version, previous = self.new_version(item)
-                results[n] = {"clip": n, "name": call(item, "GetName"), "camera": cameras[n][0],
-                              "camera_found_by": cameras[n][1], "version": version, "your_version": previous}
+                version, previous = made[n] if n in made else self.new_version(item)
+                results[n] = dict({"clip": n, "name": call(item, "GetName")}, **self.camera_fields(answers[n]))
+                results[n].update({"version": version, "your_version": previous})
                 camera = cameras[n][0] or "rec709"
                 if args["correct"] and science == "yrgb":
                     # Measured as shot: no trim (and every node after EXPOSURE switched off below).
@@ -1279,10 +1536,16 @@ class Grader(object):
                 info = self.transforms(camera, science, args, steps)[2]
                 if info:
                     results[n]["cst_in"] = info["cst_in"]
-                    cst_out = {"node": info["cst_out"]}
+                    if info.get("cst_in_why"):
+                        results[n]["cst_in_why"] = info["cst_in_why"]
                     gamma_info = info["output_gamma"]
+                    this_out = {"node": info["cst_out"]}
                     if info.get("cst_out_why"):
-                        cst_out["why"] = info["cst_out_why"]
+                        this_out["why"] = info["cst_out_why"]
+                    if camera in K.MAKER_LUTS:
+                        results[n]["cst_out"] = this_out  # this clip's own; the run's is the other clips'
+                    else:
+                        cst_out = this_out
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 if matched_on:
@@ -1332,7 +1595,7 @@ class Grader(object):
                "lut_folder": os.path.join(root, library.SUBFOLDER), "cost": "free: it ran in DaVinci Resolve",
                "finished_picture": finished_summary}
         if science == "yrgb":
-            out["cst_out"] = cst_out
+            out["cst_out"] = cst_out or next((results[n]["cst_out"] for n, _ in clips if "cst_out" in results[n]), None)
             out["output_gamma"] = gamma_info
             if gamma_info and cst.OUTPUT_GAMMAS[self.out_gamma][2] != 2.4:
                 gamma_info["finished_picture"] = ("read as the Gamma 2.4 code values of the same light: the table "

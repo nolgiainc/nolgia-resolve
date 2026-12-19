@@ -261,7 +261,19 @@ def nlog_decode(y):
         return (y / NL["a"]) ** 3 - NL["b"]
     return math.exp((y - NL["d"]) / NL["c"])
 
+RL = dict(a=0.224282, b=155.975327, c=0.01, g=15.1927)  # RED Log3G10 (RED's white paper, version 2)
+
+def log3g10_encode(x):  # RED Log3G10
+    x = x + RL["c"]
+    return x * RL["g"] if x < 0 else RL["a"] * math.log10(x * RL["b"] + 1.0)
+
+def log3g10_decode(y):
+    return (y / RL["g"] if y < 0 else (10.0 ** (y / RL["a"]) - 1.0) / RL["b"]) - RL["c"]
+
 GAMUTS["dgamut"] = ([(0.71, 0.31), (0.21, 0.88), (0.09, -0.08)], D65)
+# Sony S-Gamut3 (S-Gamut3.Cine's wider sibling: the same S-Log3 curve) and RED Wide Gamut RGB, the makers' primaries.
+GAMUTS["sgamut3"] = ([(0.730, 0.280), (0.140, 0.855), (0.100, -0.050)], D65)
+GAMUTS["rwg"] = ([(0.780308, 0.304253), (0.121595, 1.493994), (0.095612, -0.084589)], D65)
 # F-Gamut C, as DaVinci Resolve 21.1.1's own "Fujifilm F-Log2 C" input transform has it (fitted on a 144 patch
 # chart, 0.3% residual), so a Fujifilm F-Log2 C LUT gets the picture Resolve would give it.
 GAMUTS["fgamutc"] = ([(0.7347, 0.2653), (0.0254, 0.9741), (0.1172, -0.0225)], D65)
@@ -281,6 +293,8 @@ CAMERAS = {
     "flog2c": ("Fujifilm F-Log2 C / F-Gamut C", "flog2", "fgamutc"),
     "dlog": ("DJI D-Log / D-Gamut", "dlog", "dgamut"),
     "nlog": ("Nikon N-Log / N-Gamut", "nlog", "rec2020"),
+    "slog3sg3": ("Sony S-Log3 / S-Gamut3", "slog3", "sgamut3"),
+    "log3g10": ("RED Log3G10 / REDWideGamutRGB", "log3g10", "rwg"),
 }
 
 CURVES = {
@@ -289,7 +303,7 @@ CURVES = {
     "clog3": (clog3_decode, clog3_encode), "bmdfilm5": (bmdfilm5_decode, bmdfilm5_encode),
     "applelog": (applelog_decode, applelog_encode), "acescct": (acescct_decode, acescct_encode),
     "flog": (flog_decode, flog_encode), "flog2": (flog2_decode, flog2_encode), "dlog": (dlog_decode, dlog_encode),
-    "nlog": (nlog_decode, nlog_encode),
+    "nlog": (nlog_decode, nlog_encode), "log3g10": (log3g10_decode, log3g10_encode),
 }
 
 def camera_to_dwg(camera):

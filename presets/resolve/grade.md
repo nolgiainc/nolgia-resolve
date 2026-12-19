@@ -51,19 +51,30 @@ because the look is made to show through it; the result says so.
    folder NOLGIA does not list yet. A maker's free LUT they do not have yet:
    give its page from `official_free_luts`; NOLGIA never downloads or ships
    it.
-4. Only if `inspect` cannot tell: which camera log the clips are in.
+4. Only for a clip `inspect` marks `camera_sure: false`: which camera log
+   it is in. Ask with its `camera_ask`, which names the clip and its
+   choices; never ask about a clip NOLGIA is sure of.
 
 ## Build
 
-1. `grade` with `action: "inspect"`: the camera log found per clip and how,
-   their versions and nodes, and the project's colour science. A colour
-   managed or ACES project is fine: say that Resolve's colour management
-   stays in charge and nothing is measured.
+1. `grade` with `action: "inspect"`: per clip, the camera (`camera`), how
+   NOLGIA found it (`camera_found_by`: the clip's metadata in Resolve, the
+   file's own metadata, a Sony sidecar, the file name's pattern, then the
+   picture) and whether it is sure (`camera_sure`); their versions and
+   nodes, and the project's colour science. Say in one line which camera
+   each clip is. Ask the person only about the clips that are not sure
+   (`camera_ask`). A colour managed or ACES project is fine: say that
+   Resolve's colour management stays in charge and nothing is measured.
 2. A before still: `preview` at a frame with the subject, in the hero clip.
-3. `grade` with `action: "apply"`, `match`, `look` and `strength` (and
-   `camera` when step 1 could not tell). Tell the person to look at Resolve:
-   it waits for their **Grade clips** click. If it answers `needs_camera`,
-   ask which camera and send it again with `camera`.
+3. `grade` with `action: "apply"`, `match`, `look` and `strength`, and the
+   person's answers as `cameras` (clip number to camera, for example
+   `{"5": "dlog"}`). Tell the person to look at Resolve: it waits for their
+   **Grade clips** click. If it answers `needs_camera`, ask about those
+   clips only, with each one's `camera_ask`, and send it again with
+   `cameras`. If it answers `needs_lut`, the camera's log is not in
+   Resolve's Color Space Transform and its maker's LUT is not on the
+   computer: tell the person which LUT to get, as the answer says, and give
+   its folder as `folders` when they have it.
 4. The after still at the same frame. Say in two lines what moved, and give
    the per clip `balance_stops` and `exposure_stops`.
 5. If the answer has `left_as_shot`, say which clips and why in its own words
