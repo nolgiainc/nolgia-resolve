@@ -238,9 +238,13 @@ then the timeline, the still and the folder deleted. The current timeline,
 its playhead, the current media pool folder and the page stay as they
 were. A lattice is kept on disk by the node's settings, the Resolve
 version, the plugin version and the size, so a new Resolve reads it again.
-Until a lattice is read (no project open, a color managed project, Resolve
-refused), the line under the list says the pictures are approximate and
-why, and NOLGIA's DCTL math stands in.
+NOLGIA asks only when a timeline is open: in an empty project (Resolve's
+Untitled Project at start) the temporary timeline would leave unsaved
+changes, and Resolve could ask to save it. Until a lattice is read (no
+timeline open, Resolve refused), the line under the list says the
+pictures are approximate and why, and NOLGIA's DCTL math stands in. In a
+color managed project the grade has no CST nodes, and the pictures use
+NOLGIA's Gamma 2.4 math as before.
 
 Two other places were tried. A temporary project means switching projects:
 in the probe, a marker added and not saved was gone after switching back,

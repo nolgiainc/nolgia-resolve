@@ -10,13 +10,14 @@ window, on Windows (or from WSL), against the mock API.
    its cache of pictures, are in the scratch folder: every picture is made fresh.
 2. With no project open (Resolve's own empty Untitled Project, no timeline): opens the Grade window and waits for its
    pictures, which show the built-in frame. Counts the rows with a picture and times the first fill; photographs the
-   window. NOLGIA reads DaVinci Resolve's own CST OUT here (both output gammas) as lattices, in a timeline of its own
-   that it deletes: the files are checked, and the project is read before and after (nothing may change).
+   window. With no timeline NOLGIA does not read DaVinci Resolve's own transforms yet: the line says the pictures are
+   approximate and why, and the project is read before and after (nothing may change).
 3. Makes and opens a throwaway project ("TEST NOLGIA pictures <time>"; earlier runs' leftovers with that name start
    are deleted first), puts a test clip on a timeline (a 1920 x 1080 16-bit TIFF in Sony S-Log3 / S-Gamut3.Cine,
    made here by code), clicks Refresh pictures from code, and does the same.
-   NOLGIA reads Resolve's own CST IN for S-Log3 the same way; the project is read before and after (its versions,
-   nodes, stills, timelines, media pool, current timeline and playhead: nothing may change).
+   NOLGIA reads Resolve's own CST IN for S-Log3 and CST OUT at both output gammas as lattices, in a timeline of its
+   own that it deletes: the files are checked (named by this Resolve's version), and the project is read before and
+   after (its versions, nodes, stills, timelines, media pool, current timeline and playhead: nothing may change).
 4. Compares three looks' pictures (two that keep Resolve's own CST OUT, one that ends on a display and keeps NOLGIA's
    DCTL) with DaVinci Resolve's own still of the same clip graded with that look by the grade engine (no correction,
    no skin node; each in a new color version, put back after): the mean and largest difference in 8-bit levels, on
@@ -463,16 +464,11 @@ result = {"folder": folder, "lattices": found, "version": resolve.GetVersionStri
         assert got["kind"] == "reference", got
         assert got["with_picture"] == got["rows_total"], got
         assert before == after, (before, after)
-        whats = sorted(l["what"] for l in got["lattices"]["lattices"])
-        if got["approximate"]:
-            # Resolve shows its Project Manager (no page): it imports nothing, so NOLGIA waits for a project and the
-            # line says so
-            assert "Project Manager" in got["line"] and not whats, (got["line"], whats)
-        else:
-            # Resolve's own CST OUT at both output gammas, read once, named by this Resolve's version
-            assert whats == ["CST OUT: Rec.709, Gamma 2.4", "CST OUT: Rec.709, Rec.709-A"], got["lattices"]
-            assert "approximate" not in got["line"], got["line"]
-        assert all(l["resolve"] == got["lattices"]["version"] for l in got["lattices"]["lattices"]), got["lattices"]
+        # no timeline: NOLGIA reads nothing from Resolve yet (its temporary timeline would leave the empty project
+        # with unsaved changes), and the line says the pictures are approximate and why
+        assert got["approximate"] and not got["lattices"]["lattices"], got
+        assert "approximate" in got["line"] and ("timeline is open" in got["line"] or "Project Manager" in got["line"]), \
+            got["line"]
         numbers["photo_no_project"] = photograph("NOLGIA Grade", "grade-window-no-project")
 
     checks.check("no project: every row has a picture of the built-in frame", no_project)

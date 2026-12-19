@@ -327,6 +327,16 @@ class GradeWindow(object):
             self.lattice_why = "DaVinci Resolve shows its Project Manager: open a project"
             return []
         try:
+            timeline = ops.timeline(project)  # CommandError when there is none
+        except Exception:
+            timeline = None
+        if timeline is None:
+            # an empty project (Resolve's Untitled Project at start): its temporary timeline would leave it with
+            # unsaved changes, and Resolve could ask to save it when the person opens their own. A lattice is kept
+            # on disk, so the first project with a timeline reads it once for every project after.
+            self.lattice_why = "it is read when a timeline is open"
+            return []
+        try:
             colors.store.resolve_version = ops.app_version()
         except Exception:
             colors.store.resolve_version = ""

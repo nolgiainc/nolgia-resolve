@@ -538,6 +538,17 @@ class WindowTest(Folder):
         self.assertTrue(window.approximate)
         self.assertIn("(DaVinci Resolve shows its Project Manager: open a project)", window.items["PicturesFrom"].Text)
 
+    def test_not_asked_in_a_project_with_no_timeline(self):
+        # Resolve's empty Untitled Project: a temporary timeline would leave it with unsaved changes, so NOLGIA
+        # waits for a timeline (the lattice is kept on disk after, for every project)
+        ops = VersionedOps(os.path.join(self.dir, "luts"), [])
+        ops.timeline = lambda project: None
+        window = self.window(ops)
+        self.assertEqual(self.calls, [])
+        self.assertTrue(window.approximate)
+        self.assertEqual(window.frame.source.get("kind"), "reference")
+        self.assertIn("(it is read when a timeline is open)", window.items["PicturesFrom"].Text)
+
     def test_the_preview_follows_too(self):
         items = [FakeItem("A_SLOG3.mov", 0, 48, (1.0, 1.0, 1.0), 0.0)]
         window = self.window(VersionedOps(os.path.join(self.dir, "luts"), items))
