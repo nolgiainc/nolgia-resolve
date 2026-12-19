@@ -206,9 +206,9 @@ REQUEST_SIGNS = {
     progress_module.ANSWERED: ("&#10003;", "#B4B4B4"),
 }
 SHOW_DETAILS = "Show details"
+HIDE_DETAILS = "Hide details"
 # Whether What NOLGIA can do here shows its buttons (settings.json; the person's Hide and Show).
 CAN_TOGGLE_SETTING = "show_can_do"
-HIDE_DETAILS = "Hide details"
 # Button text sets a minimum width: kept short so no button widens the window.
 EXAMPLE_CHARS = 44
 OPTION_CHARS = 26

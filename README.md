@@ -57,6 +57,13 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    NOLGIA window opens. Lost it? Choose NOLGIA again: the open window comes
    back in front. On Windows that includes a minimized window and one that
    is off your screens.
+   Above the chat, **What NOLGIA can do here** names what the plugin does,
+   one button each. **Grade: looks and correction** opens NOLGIA Grade (see
+   Colour grading). **Add looks to the LUT menu** puts every look in a node's
+   LUT menu. **Bring in from NOLGIA**, **Send to NOLGIA**, **Open or save a
+   project** and **Copy camera cards** put a request for NOLGIA Agent in the
+   chat box, for you to change and send (they show once you are signed in).
+   **Hide** gives that room to the chat, and **Show** brings the list back.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what
@@ -111,14 +118,18 @@ and [`nolgia_resolve/panel.py`](nolgia_resolve/panel.py).
 NOLGIA grades in Resolve the way colourists do, and it costs no NOLGIA
 credits: the plugin's own code does the work on your computer.
 
-- **Grade** in the NOLGIA window opens the NOLGIA Grade window: the film look
+- **Grade: looks and correction** in the NOLGIA window (or **Grade** beside
+  the chat while What NOLGIA can do here is hidden) opens the NOLGIA Grade
+  window: the film look
   library to browse (each look with what it does), a strength slider, the
   camera log, which clips, a hero clip to match to, and **Correct and grade**.
   **Find each clip's camera** lists every clip with the camera NOLGIA reads
   it as and how it knows, before you grade; pick a clip there to set its
   camera yourself.
   **Change look only** swaps the look or its strength on clips NOLGIA graded;
-  **Add all looks to the LUT list** puts every look in Resolve's LUT browser.
+  **Add all looks to the LUT list** puts every look in Resolve's LUT browser
+  (as **Add looks to the LUT menu** does from the NOLGIA window): right-click
+  a node > LUT > NOLGIA Grade > Looks. A look you graded with is there too.
   The same list has the LUTs already on your computer (see below): **Add
   folder** adds a folder of your own LUTs, **Open download page** opens a
   maker's page for its free LUTs. It works without signing in.
