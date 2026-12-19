@@ -228,8 +228,8 @@ costs no NOLGIA credits.
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
 | `look` | a look's slug or name from the library, or `none` |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
-| `lut_input` | what that LUT takes in: `auto` (default: read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |
-| `folders` | more folders of the person's LUTs to look in, up to 20 (0.3.1); the Grade window's **Add folder** remembers them |
+| `lut_input` | what that LUT takes in: `auto` (default: what the person set under Made for in the Grade window, else read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |
+| `folders` | more folders of the person's LUTs to look in, up to 20 (0.3.1); the Grade window's **Import a folder** remembers them, and **Import a look** remembers single files |
 | `strength` | 0 to 1, or a percent (60 is 60%); default 1 |
 | `contrast`, `saturation` | Primaries Contrast (pivot at DaVinci Intermediate mid grey, 0.336) and Saturation; 1 is none |
 | `skin` | the skin line node (default true) |
@@ -515,9 +515,14 @@ not for ACEScct. DCI-P3 versions of the Film Looks are not listed.
 `emulates`) with `names_note` (the stock and camera names line), the cameras;
 `installed_with_resolve` (the LUTs that come with Resolve, under Resolve's own
 names) and `your_luts` (the person's own: any other LUT in Resolve's LUT
-folders and in `folders`), each `{id, name, group, folder, input, output,
-path}`; and `official_free_luts`: the makers' own free LUT pages (Fujifilm,
-ARRI, Panasonic, RED, Nikon), links only, with `official_note`.
+folders, in `folders`, and the looks and folders the person imported in the
+Grade window), each `{id, name, group, folder, input, input_found_by, output,
+path}`. `input_found_by` says how the input is known: `its header`, `its
+title`, `its file name`, an assumption, or the person's own choice under Made
+for. A LUT the person imported has `imported` (`file` or `folder`); a LUT they
+removed from the list is not listed. Then `official_free_luts`: the makers' own
+free LUT pages (Fujifilm, ARRI, Panasonic, RED, Nikon), links only, with
+`official_note`.
 
 **`inspect`.** Per clip: the camera log found and how, the current color
 version and its nodes (label, LUT, tools, and `fx`: the Resolve FX on it, by
