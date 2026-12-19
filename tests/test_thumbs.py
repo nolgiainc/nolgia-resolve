@@ -347,12 +347,12 @@ def grade_window_with(ops):
 
 class WindowTest(Folder):
     def test_pictures_of_the_built_in_frame_with_no_project(self):
-        from nolgia_resolve.gradewin import GradeWindow, PICTURE
+        from nolgia_resolve.gradewin import GradeWindow, ICON, PICTURE
         panel = Panel()
         window = GradeWindow(panel)
         window.show()
         tree = window.items["Looks"]
-        self.assertEqual(tree.props["IconSize"], list(PICTURE))
+        self.assertEqual(tree.props["IconSize"], list(ICON))  # shown smaller, shape kept (NOL-2876)
         self.assertTrue(window.want_frame)  # read on the first tick, after the window shows
         run_ticks(window)
         rows = [r for r in tree.rows if r.Text[0] != "Free from the maker"]

@@ -42,6 +42,26 @@ STOPPED = "stopped"
 ANSWERED = "answered"
 WORDS = {WORKING: "Working", WAITING: "Waiting for you", FINISHED: "Finished", FAILED: "Failed",
          STOPPED: "Stopped", ANSWERED: "Answered"}
+# A request the person settled with Deny, or an approval nobody gave in time,
+# is no failure (NOL-2876, the same words as the Premiere plugin): it is
+# Stopped, with the gray square, and its word says which.
+DENIED = "Denied"
+NOT_ANSWERED = "Not answered in time"
+# How core/mainthread.py ends a step the person denied, or one nobody approved
+# in time (core/ is the Blender plugin's too, so its words are matched here).
+DENIED_DETAIL = "The person at DaVinci Resolve clicked Deny, so this did not run."
+NOT_ANSWERED_DETAIL = "Nobody approved this in DaVinci Resolve in time, so it did not run."
+# What a request waiting for the person asks, by the kind of command; who
+# asks is NOLGIA Agent, or "Your agent" for the person's own.
+ASKS = {"run": "asks to run code in DaVinci Resolve", "dit": "asks to copy your cards",
+        "open": "asks to open another project", "import_asset": "asks to bring a file in",
+        "export": "asks to export", "save": "asks to save the project", "grade": "asks to grade clips",
+        "info": "asks to read the project", "preview": "asks to make a preview still"}
+ASKS_ELSE = "asks before it goes on"
+ANSWER_HERE = "Answer it in the NOLGIA request window."
+# A step's word in Details where it differs from the activity list's (core/commands.py): a step called off has the
+# gray square, so it says Stopped, as a request does.
+STEP_WORDS = {"cancelled": WORDS[STOPPED]}
 
 # Where a request came from.
 CHAT = "chat"
@@ -96,6 +116,19 @@ class Step(object):
         self.note = ""
         self.started = at
         self.ended = None
+        # Whether it waited for the person's OK, and how that ended: DENIED,
+        # NOT_ANSWERED or None (approved, or it never asked).
+        self.asked = False
+        self.answer = None
+
+
+def answered(step):
+    """Whether the person settled this step with Deny, or it waited for their OK too long: no failure."""
+    return step.answer is not None
+
+
+def _failed(step):
+    return step.status in FAILURES and not answered(step)
 
 
 class Request(object):
@@ -161,9 +194,19 @@ class Progress(object):
             if step is None:
                 return
             now = self.clock()
+            was = step.status
             step.status = status
             if detail:
                 step.detail = detail.strip().splitlines()[-1][:200] if detail.strip() else ""
+            if status == "approval":
+                step.asked = True
+            elif step.asked and step.answer is None and status in FAILURES:
+                if step.detail == DENIED_DETAIL:
+                    step.answer = DENIED
+                elif step.detail == NOT_ANSWERED_DETAIL or (status == "expired" and was == "approval"):
+                    # Expired while it still waited for the OK. One the person approved that ran and then
+                    # expired is a real failure.
+                    step.answer = NOT_ANSWERED
             if request.source == GRADE and status == "running" and step.detail and request.title == "Grade window":
                 request.title = "Grade window: " + step.detail
             if status in SETTLED:
@@ -338,9 +381,17 @@ class Progress(object):
             return FINISHED
         if unsettled:
             return WORKING
-        if steps and not any(s.status == "succeeded" for s in steps):
-            return FAILED if any(s.status in FAILURES for s in steps) else STOPPED
+        if any(_failed(s) for s in steps) and not any(s.status == "succeeded" for s in steps):
+            return FAILED
+        if steps and (answered(steps[-1]) or not any(s.status == "succeeded" for s in steps)):
+            return STOPPED  # the person denied the last thing it asked, or it was called off
         return FINISHED
+
+    def _word(self, request, state):
+        """The state's word; for a request the person settled, which: Denied or Not answered in time."""
+        if state == STOPPED and request.steps and answered(request.steps[-1]):
+            return request.steps[-1].answer
+        return WORDS[state]
 
     # -------------------------------------------------------------- read
 
@@ -380,7 +431,8 @@ class Progress(object):
                 newer = [r for r in self._requests if r.number > request.number and self._state(r) == FAILED]
                 if newer:
                     rest += " Also failed: %s%s" % (newer[-1].title, self._rest(newer[-1], FAILED, now))
-            return {"state": state, "word": WORDS[state], "rest": rest, "text": WORDS[state] + rest,
+            word = self._word(request, state)
+            return {"state": state, "word": word, "rest": rest, "text": word + rest,
                     "title": request.title, "number": request.number}
 
     def _rest(self, request, state, now):
@@ -391,7 +443,8 @@ class Progress(object):
         if state == WAITING:
             asked = next((s for s in request.steps if s.status == "approval"), None)
             if asked is not None:
-                said = ": %s needs your OK in the NOLGIA request window." % DOING.get(asked.kind, asked.kind)
+                said = ": %s %s. %s" % ("Your agent" if request.source == OUTSIDE else "NOLGIA Agent",
+                                        ASKS.get(asked.kind, ASKS_ELSE), ANSWER_HERE)
             else:
                 said = ": NOLGIA Agent asked a question. Pick an answer below or type one."
             return said + ((" " + failures) if failures else "")
@@ -412,8 +465,11 @@ class Progress(object):
             if request.reply == "gone":
                 return ": the chat changed before NOLGIA Agent answered here."
             done = steps_summary(request.steps)
+            last = request.steps[-1] if request.steps else None
+            if last is not None and answered(last):
+                return ": %s%s" % (_answered_words(last), (" What ran before that stays: %s." % done) if done else "")
             if request.source == CHAT:
-                return ". " + ("What ran before that stays: %s." % done if done else "Nothing ran in DaVinci Resolve.")
+                return ": " + ("what ran before that stays: %s." % done if done else "nothing ran in DaVinci Resolve.")
             return ": NOLGIA called off %s." % _count(len(request.steps), "step")
         if state == ANSWERED:
             return ": you answered NOLGIA Agent's question."
@@ -432,9 +488,11 @@ class Progress(object):
         return "%s done" % _count(len(steps), "step")
 
     def _failures(self, request):
-        failed = [s for s in request.steps if s.status in FAILURES]
+        settled = [s for s in request.steps if answered(s)]
+        failed = [s for s in request.steps if _failed(s)]
         if not failed:
-            return ""
+            # A step the person denied, or did not answer in time, is said as that, never as a failure.
+            return _answered_words(settled[-1])[:1].upper() + _answered_words(settled[-1])[1:] if settled else ""
         last = failed[-1]
         name = NAMES.get(last.kind, last.kind)
         detail = _shorten(last.detail.rstrip("."), DETAIL_CHARS) if last.detail else ""
@@ -464,7 +522,9 @@ class Progress(object):
     def details(self, now=None, requests=8, steps_newest=20, steps_older=6):
         """The requests for Details, newest first: each {"number", "title",
         "state", "word", "started", "summary", "steps": [{"time", "kind",
-        "status", "detail"}], "earlier": steps left out}. The newest request
+        "code", "status", "detail"}], "earlier": steps left out}; a step's
+        code is its status as the activity list has it ("succeeded"), its
+        status that in words ("Done"). The newest request
         lists up to `steps_newest` steps, older ones `steps_older` (the
         newest of them)."""
         with self._lock:
@@ -475,8 +535,9 @@ class Progress(object):
                 state = self._state(request)
                 keep = steps_newest if i == 0 else steps_older
                 shown = request.steps[-keep:] if keep else []
-                rows = [{"time": s.started, "kind": s.kind,
-                         "status": ActivityLog.STATUS_LABELS.get(s.status, s.status),
+                rows = [{"time": s.started, "kind": s.kind, "code": STOPPED if answered(s) else s.status,
+                         "status": s.answer or STEP_WORDS.get(s.status) or ActivityLog.STATUS_LABELS.get(s.status,
+                                                                                                         s.status),
                          "detail": s.detail if s.status in FAILURES or not s.note else s.note} for s in shown]
                 summary = self._rest(request, state, now).lstrip(":. ")
                 if state == WORKING and summary.startswith("for "):
@@ -485,7 +546,7 @@ class Progress(object):
                 if state != WORKING and request.ended is not None:
                     summary += " Took %s." % clock_text(request.ended - request.started)
                 out.append({"number": request.number, "title": request.title, "state": state,
-                            "word": WORDS[state], "started": request.started, "summary": summary,
+                            "word": self._word(request, state), "started": request.started, "summary": summary,
                             "steps": rows, "earlier": len(request.steps) - len(shown)})
             return out
 
@@ -542,6 +603,15 @@ def done_note(kind, result):
         name = r.get("project")
         return "opened %s" % name if isinstance(name, str) and name else DONE[kind]
     return DONE.get(kind, "")
+
+
+def _answered_words(step):
+    """A step the person settled, in words: you clicked Deny, so running code did not happen; or running code
+    waited for your OK too long, so it did not happen."""
+    doing = DOING.get(step.kind, step.kind)
+    if step.answer == DENIED:
+        return "you clicked Deny, so %s did not happen." % doing
+    return "%s waited for your OK too long, so it did not happen." % doing
 
 
 def steps_summary(steps, most=3):

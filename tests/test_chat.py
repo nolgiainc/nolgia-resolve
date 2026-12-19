@@ -16,7 +16,7 @@ import fake_ui
 import json
 import os
 
-from nolgia_resolve import chatview
+from nolgia_resolve import chatview, style
 from nolgia_resolve import panel as panel_module
 from nolgia_resolve.core import COST_LINE
 from nolgia_resolve.core import chat as core_chat
@@ -118,14 +118,20 @@ class ChatWindowTest(unittest.TestCase):
         self.sign_in()
         self.tick_until(lambda: self.visible("ChatIntro"))
         for element_id in ("ChatTitle", "ChatIntro", "Example0", "Example1", "Example2", "OpenWeb", "Box", "Send",
-                           "ChatCost"):
+                           "ChatCost", "Price", "Thread"):
             self.assertTrue(self.visible(element_id), element_id)
-        for element_id in ("Thread", "NewChat", "Stop", "ChatAction", "ChatNotice", "Option0"):
+        for element_id in ("NewChat", "Stop", "ChatAction", "ChatNotice", "Option0"):
             self.assertFalse(self.visible(element_id), element_id)
+        # The thread takes the free height from the first look, and says what to do (NOL-2876).
+        self.assertIn(panel_module.THREAD_HINT, self.thread())
+        # The price beside Send, the rest of the cost sentence under it (NOL-2876).
+        self.assertEqual(self.item("Price").Text, "about 120 credits a turn")
         cost = self.item("ChatCost").Text
-        self.assertEqual(cost, "NOLGIA Agent works right here, about 120 credits a turn on your model, "
-                               "never more than 200 for its own work. "
+        self.assertEqual(cost, "On your model, never more than 200 for its own work. "
                                "You can also use Claude, Cursor, Codex or another agent with NOLGIA connected.")
+        order = [e.props.get("ID") for e in self.win.layout.walk() if e.props.get("ID")]
+        self.assertEqual(order.index("Price") + 1, order.index("Send"), "right beside Send")
+        self.assertEqual(self.item("Send").props["StyleSheet"], style.MAIN_BUTTON, "the window's one filled button")
         self.assertNotIn("without asking", cost)
         self.assertNotIn("free", cost.lower())
         self.win.fire("Example0")
@@ -168,7 +174,8 @@ class ChatWindowTest(unittest.TestCase):
     def test_cost_line_without_a_rate_reads_the_lowest_one(self):
         mock(self.server, "/mock/agent", {"models_error": True})
         self.sign_in()
-        self.assertEqual(self.item("ChatCost").Text, COST_LINE)
+        self.assertEqual(chatview.price_parts(COST_LINE), (self.item("Price").Text, self.item("ChatCost").Text))
+        self.assertEqual(self.item("Price").Text, "from 10 credits a turn")
         self.assertIn("each turn from 10 credits", COST_LINE)
 
     def test_cost_line_from_an_api_with_only_the_flat_rate(self):
@@ -335,7 +342,8 @@ class ChatWindowTest(unittest.TestCase):
         self.win.fire("Pause")
         self.tick_until(lambda: self.controller.worker is None and self.visible("ChatNotice"))
         self.assertEqual(self.item("ChatNotice").Text,
-                         "Turn on Connected so NOLGIA Agent can work in this DaVinci Resolve.")
+                         "NOLGIA is paused. Resume so NOLGIA Agent can work in this DaVinci Resolve.")
+        self.assertEqual(self.item("ChatAction").Text, "Resume")
         self.win.fire("ChatAction")
         self.tick_until(lambda: self.controller.connected and not self.visible("ChatNotice"))
 

@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from . import bringback, cando, chatview
+from . import bringback, cando, chatview, signs, style
 from . import progress as progress_module
 from .core import AGENT_URL
 from .core.worker import Status
@@ -38,7 +38,7 @@ MAX_CODE_CHARS = 200000
 # Mac test 3: DIT copy request 74b78e66 was approved about 3 s after the
 # window opened, with the pointer resting where its Copy and verify button
 # appears and nobody clicking):
-# - each time a request shows, both buttons look off (REQUEST_OFF_STYLE) for
+# - each time a request shows, both buttons look off (REQUEST_OFF_STYLES) for
 #   REQUEST_ARM_SECONDS, then turn on; the log says when ("Approval buttons on
 #   for request ... at +1.0 s");
 # - a click answers only when its press came on that button after that:
@@ -58,7 +58,19 @@ MAX_CODE_CHARS = 200000
 REQUEST_ARM_SECONDS = 1.0
 REQUEST_BUTTON = {"AutoDefault": False, "Default": False, "FocusPolicy": {"NoFocus": True},
                   "Events": {"Clicked": True, "Pressed": True, "Released": True}}
-REQUEST_OFF_STYLE = "QPushButton { color: #5f5f5f; }"
+# How the two buttons look once on (NOL-2876, NOL-2128's rules 32 to 34): Deny first and plain, the action last and
+# filled, both at a normal height; and while off, the same shapes dimmed, so nothing moves when they turn on.
+REQUEST_STYLES = {
+    "Deny": ("QPushButton { background-color: transparent; color: %s; border: 1px solid %s; border-radius: 11px; "
+             "padding: 4px 16px; } QPushButton:pressed { background-color: #3A3A42; }" % (style.TEXT, style.EDGE)),
+    "Approve": style.MAIN_BUTTON,
+}
+REQUEST_OFF_STYLES = {
+    "Deny": ("QPushButton { background-color: transparent; color: #5f5f5f; border: 1px solid #3A3A42; "
+             "border-radius: 11px; padding: 4px 16px; }"),
+    "Approve": ("QPushButton { background-color: #2F3B42; color: #5f6b72; border: 1px solid #2F3B42; "
+                "border-radius: 11px; padding: 4px 16px; font-weight: bold; }"),
+}
 # Keys stay in NOLGIA's windows (the owner's Mac test 5, 2026-10-30: with the
 # request window in front, Return then Space started Resolve's playback).
 # Resolve's shortcuts take a key unless the element with the keyboard focus is
@@ -118,14 +130,14 @@ CATCH_UP_SECONDS = 0.02
 # STALL_LOG_EVERY seconds, with a count.
 STALL_LOG_SECONDS = 5.0
 STALL_LOG_EVERY = 30.0
+# Once the footer under the window; since NOL-2876 Pause's tooltip (Pause and Resume do what Connected did).
 FOOTER = "NOLGIA works in this DaVinci Resolve while this window is open and Connected is on."
 # Sizing, measured in Resolve 21.1.1: a UIManager window takes the width of
 # the widest Weight-0 child of its VGroup and cannot be dragged wider (its
-# own MinimumSize width loses to that; the height is free). So the Status
-# label's minimum width is what sets the window width, and it is wide
-# enough for every status line to fit in two lines. Word-wrapped labels keep
-# a one-line height unless given one, so the three that wrap get two lines
-# of Resolve's UI font with some air.
+# own MinimumSize width loses to that; the height is free). So the rule under
+# the top line, always shown, has the minimum width that sets the window
+# width. Word-wrapped labels keep a one-line height unless given one, so the
+# ones that wrap get their lines of Resolve's UI font with some air.
 CONTENT_WIDTH = 400
 MIN_WIDTH = 420
 # Tall enough for every part of the window, the NOLGIA Agent chat included:
@@ -186,27 +198,52 @@ QUIT_NOTE_SECONDS = 10.0
 UNTITLED_PROJECT = "Untitled Project"
 STATUS_LINES_PX = 40
 FOOTER_LINES_PX = 36
-# The cost line is four lines at the minimum width since 0.3.3 ("about N
-# credits a turn on your model, never more than C for its own work").
-COST_LINES_PX = 72
+# The cost under Send: since NOL-2876 the price is beside Send and the rest
+# ("On your model, never more than C for its own work. You can also use...")
+# two lines of small type under it.
+COST_NOTE_PX = 36
 BOX_PX = 56
 DETAILS_MAX_PX = 220
 # The request line (NOL-2875): one line for the request the person made, in
-# words and a colored sign, three lines of text at most (the whole of it is
-# its tooltip). Under it, Details (once the Activity list) lists each request
-# with its steps; it is hidden until the person shows it.
+# words and its sign, three lines of text at most (the whole of it is its
+# tooltip), right above the box, with the one button that acts on it beside
+# it (Stop while it works, Show request while a request waits; NOL-2876).
+# Under the chat, Details (once the Activity list) lists each request with
+# its steps; it is hidden until the person shows it.
 REQUEST_LINES_PX = 54
-REQUEST_CHARS = 170
+REQUEST_CHARS = 130
+# Each state's sign (signs.py) and the color of its word. A question the
+# person answered is settled by them, so it is gray: the gray check.
 REQUEST_SIGNS = {
-    progress_module.WORKING: ("&#9679;", "#6CCFFF"),
-    progress_module.WAITING: ("&#9679;", "#F2C14E"),
-    progress_module.FINISHED: ("&#10003;", "#7BD88F"),
-    progress_module.FAILED: ("&#10007;", "#FF7B72"),
-    progress_module.STOPPED: ("&#9632;", "#B4B4B4"),
-    progress_module.ANSWERED: ("&#10003;", "#B4B4B4"),
+    progress_module.WORKING: (signs.WORKING, signs.COLORS[signs.WORKING]),
+    progress_module.WAITING: (signs.WAITING, signs.COLORS[signs.WAITING]),
+    progress_module.FINISHED: (signs.FINISHED, signs.COLORS[signs.FINISHED]),
+    progress_module.FAILED: (signs.FAILED, signs.COLORS[signs.FAILED]),
+    progress_module.STOPPED: (signs.STOPPED, signs.COLORS[signs.STOPPED]),
+    progress_module.ANSWERED: (signs.ANSWERED, signs.COLORS[signs.ANSWERED]),
 }
+# A step in Details: its sign by its status (core/commands.py's ActivityLog).
+STEP_SIGNS = {"received": signs.WORKING, "running": signs.WORKING, "approval": signs.WAITING,
+              "succeeded": signs.FINISHED, "failed": signs.FAILED, "expired": signs.FAILED,
+              "cancelled": signs.STOPPED, progress_module.STOPPED: signs.STOPPED}  # the last: Denied, Not answered
+# The top line (NOL-2876): the connection's sign and word, the account, Pause
+# and Settings. Settings folds Allow NOLGIA Agent, Ask before running code and
+# Sign out under it. The account is cut to ACCOUNT_CHARS so the line never
+# widens the window (the whole of it is its tooltip).
+SETTINGS = "Settings"
+ACCOUNT_CHARS = 24
+# What NOLGIA can do here, in two labeled groups.
+CAN_LOCAL = "IN THIS RESOLVE, NO CREDITS"
+CAN_ASK = "ASK NOLGIA AGENT: A CLICK PUTS THE REQUEST IN THE BOX"
+# The thread before the first message: what to do.
+THREAD_HINT = "Tell NOLGIA Agent what to do in this DaVinci Resolve, or click a request above."
+CONNECTED_TIP = "NOLGIA can work in this DaVinci Resolve. Pause stops it until you resume."
+PAUSED_TIP = "NOLGIA does nothing in this DaVinci Resolve until you click Resume."
 SHOW_DETAILS = "Show details"
 HIDE_DETAILS = "Hide details"
+# Details: each request's state with its sign first, then what, the detail, and the time last (NOL-2876).
+DETAILS_COLUMNS = ["State", "What", "Detail", "Time"]
+DETAILS_TIME = 3
 # Whether What NOLGIA can do here shows its buttons (settings.json; the person's Hide and Show).
 CAN_TOGGLE_SETTING = "show_can_do"
 # Button text sets a minimum width: kept short so no button widens the window.
@@ -331,6 +368,7 @@ class Panel:
         self._full_tick_at = 0.0
         self._request_on_at = None
         self.gradewin = None
+        self._settings_open = False
         global current
         current = self
 
@@ -340,56 +378,88 @@ class Panel:
         ui = self.ui
         big = ui.Font({"PointSize": 18, "Bold": True})
         bold = ui.Font({"Bold": True})
-        layout = ui.VGroup({"Spacing": 6}, [
-            ui.Label({"ID": "Status", "Text": "", "WordWrap": True, "Weight": 0, "Font": bold,
-                      "MinimumSize": [CONTENT_WIDTH, STATUS_LINES_PX],
-                      "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-            ui.Label({"ID": "Account", "Text": "", "WordWrap": True, "Weight": 0}),
+        small = ui.Font({"PointSize": style.SMALL_PT})
+        small_bold = ui.Font({"PointSize": style.SMALL_PT, "Bold": True})
+
+        def quiet(element_id, text, **more):
+            return ui.Button(dict({"ID": element_id, "Text": text, "Weight": 0, "FocusPolicy": NO_FOCUS,
+                                   "StyleSheet": style.QUIET_BUTTON}, **more))
+
+        def note(element_id, text, lines_px):
+            return ui.Label({"ID": element_id, "Text": text, "WordWrap": True, "Weight": 0, "Font": small,
+                             "StyleSheet": style.NOTE_LABEL, "MinimumSize": [0, lines_px],
+                             "Alignment": {"AlignTop": True, "AlignLeft": True}})
+
+        def heading(element_id, text):
+            return ui.Label({"ID": element_id, "Text": text, "Weight": 0, "Font": small_bold,
+                             "StyleSheet": style.SECTION_LABEL})
+
+        # Groups (NOL-2876): 8 px within a group (the Spacing), 16 px between groups (an 8 px gap more).
+        layout = ui.VGroup({"Spacing": 8}, [
+            # The top line: the connection, the account, Pause and Settings; signed out, Sign in.
+            ui.HGroup({"Weight": 0, "Spacing": 6}, [
+                ui.Label({"ID": "Connection", "Text": "", "Weight": 0}),
+                ui.Label({"ID": "Account", "Text": "", "Weight": 0, "StyleSheet": style.NOTE_LABEL}),
+                ui.HGap(0, 1),
+                ui.Button({"ID": "SignIn", "Text": "Sign in", "Weight": 0, "FocusPolicy": NO_FOCUS,
+                           "StyleSheet": style.MAIN_BUTTON}),
+                quiet("OpenPage", "Open page again"),
+                quiet("CancelSignIn", "Cancel"),
+                quiet("Pause", "Pause", ToolTip=FOOTER),
+                quiet("Settings", SETTINGS, ToolTip="Allow NOLGIA Agent, Ask before running code and Sign out."),
+            ]),
+            # What the top line's word does not say: a sign in under way, or what to fix.
+            ui.Label({"ID": "Status", "Text": "", "WordWrap": True, "Weight": 0,
+                      "MinimumSize": [0, STATUS_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
             ui.Label({"ID": "Code", "Text": "", "Weight": 0, "Font": big, "Alignment": {"AlignHCenter": True}}),
             ui.Label({"ID": "CodeHint", "Text": "", "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "SignIn", "Text": "Sign in", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "OpenPage", "Text": "Open page again", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "CancelSignIn", "Text": "Cancel", "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "SignOut", "Text": "Sign out", "FocusPolicy": NO_FOCUS}),
+            # Settings, folded under the top line until the person opens it.
+            ui.VGroup({"Weight": 0, "Spacing": 4}, [
+                ui.CheckBox({"ID": "AllowAgent", "Text": "Allow NOLGIA Agent", "Weight": 0, "FocusPolicy": NO_FOCUS,
+                             "ToolTip": "Let your NOLGIA Agent in the cloud work here too, not only the agent apps "
+                                        "you run yourself (Claude, ChatGPT and others)."}),
+                ui.CheckBox({"ID": "AskBeforeRun", "Text": "Ask before running code", "Weight": 0,
+                             "FocusPolicy": NO_FOCUS,
+                             "ToolTip": "Show each piece of Python NOLGIA wants to run and wait for you to approve it."}),
+                ui.HGroup({"Weight": 0}, [quiet("SignOut", "Sign out"), ui.HGap(0, 1)]),
             ]),
-            ui.CheckBox({"ID": "Connected", "Text": "Connected", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                         "ToolTip": "Let NOLGIA send commands to this DaVinci Resolve. Turn off to pause."}),
-            ui.CheckBox({"ID": "AllowAgent", "Text": "Allow NOLGIA Agent", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                         "ToolTip": "Let your NOLGIA Agent in the cloud work here too, not only the agent apps "
-                                    "you run yourself (Claude, ChatGPT and others)."}),
-            ui.CheckBox({"ID": "AskBeforeRun", "Text": "Ask before running code", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                         "ToolTip": "Show each piece of Python NOLGIA wants to run and wait for you to approve it."}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"ID": "Waiting", "Text": "", "WordWrap": True}),
-                ui.Button({"ID": "Review", "Text": "Show request", "Weight": 0, "FocusPolicy": NO_FOCUS}),
-            ]),
+            # The rule under the top line; its minimum width sets the window's width (see CONTENT_WIDTH).
+            ui.Label({"ID": "TopRule", "Text": "", "Weight": 0, "StyleSheet": style.RULE,
+                      "MinimumSize": [CONTENT_WIDTH, 1], "MaximumSize": style.RULE_MAX}),
+            ui.VGap(8, 0),
             # What NOLGIA can do here (NOL-2867, cando.py): one button for each group of what the plugin does, which
-            # opens or runs it; the person can hide the list to give the chat room (CAN_TOGGLE_SETTING).
+            # opens or runs it, in two labeled groups (NOL-2876); the person can hide the list to give the chat room
+            # (CAN_TOGGLE_SETTING). Its rows are one nested group, so hidden they leave one gap, not one each.
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"ID": "CanTitle", "Text": cando.TITLE, "Font": bold}),
                 ui.HGap(0, 1),
-                ui.Button({"ID": "CanToggle", "Text": cando.HIDE, "Weight": 0, "FocusPolicy": NO_FOCUS,
-                           "ToolTip": cando.TOGGLE_TIP}),
+                quiet("CanToggle", cando.HIDE, ToolTip=cando.TOGGLE_TIP),
             ]),
-        ] + [
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": cando.BY_ID[i].id, "Text": cando.BY_ID[i].label, "ToolTip": cando.BY_ID[i].tip,
-                           "FocusPolicy": NO_FOCUS})
-                for i in row])
-            for row in cando.ROWS
-        ] + [
-            ui.Label({"ID": "CanNote", "Text": cando.NOTE, "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+            ui.VGroup({"Weight": 0, "Spacing": 6}, [
+                heading("CanLocal", CAN_LOCAL),
+                ui.HGroup({"Weight": 0}, [
+                    ui.Button({"ID": cando.BY_ID[i].id, "Text": cando.BY_ID[i].label, "ToolTip": cando.BY_ID[i].tip,
+                               "FocusPolicy": NO_FOCUS})
+                    for i in cando.ROWS[0]]),
+                note("CanNote", cando.NOTE, FOOTER_LINES_PX - 6),
+                heading("CanAsk", CAN_ASK),
+            ] + [
+                ui.HGroup({"Weight": 0}, [
+                    ui.Button({"ID": cando.BY_ID[i].id, "Text": cando.BY_ID[i].label, "ToolTip": cando.BY_ID[i].tip,
+                               "FocusPolicy": NO_FOCUS})
+                    for i in row])
+                for row in cando.ROWS[1:]
+            ]),
+            ui.VGap(8, 0),
             # The NOLGIA Agent chat: what the person types goes to their NOLGIA
             # Agent, which works in this Resolve (chat.py).
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"ID": "ChatTitle", "Text": "NOLGIA Agent", "Font": bold}),
                 ui.HGap(0, 1),
-                ui.Button({"ID": "Grade", "Text": "Grade", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                           "ToolTip": "The film look library and one-click correction, in this Resolve (no credits)"}),
-                ui.Button({"ID": "NewChat", "Text": "New chat", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                quiet("Grade", "Grade",
+                      ToolTip="The film look library and one-click correction, in this Resolve (no credits)"),
+                quiet("NewChat", "New chat"),
             ]),
             ui.Label({"ID": "ChatIntro", "Text": "Tell NOLGIA Agent what to do in this DaVinci Resolve. Try one of these:",
                       "WordWrap": True, "Weight": 0, "MinimumSize": [0, FOOTER_LINES_PX],
@@ -398,6 +468,7 @@ class Panel:
             ui.Button({"ID": "Example%d" % i, "Text": short, "Weight": 0, "ToolTip": full, "FocusPolicy": NO_FOCUS})
             for i, (short, full) in enumerate(chatview.EXAMPLES)
         ] + [
+            # The thread takes the free height (before the first message it says what to do).
             ui.TextEdit({"ID": "Thread", "ReadOnly": True, "Weight": 3, "FocusPolicy": NO_FOCUS}),
             # A question's answers, two to a row (hidden while a notice shows:
             # the person can always type the answer instead).
@@ -405,41 +476,43 @@ class Panel:
                                       ui.Button({"ID": "Option1", "Text": "", "FocusPolicy": NO_FOCUS})]),
             ui.HGroup({"Weight": 0}, [ui.Button({"ID": "Option2", "Text": "", "FocusPolicy": NO_FOCUS}),
                                       ui.Button({"ID": "Option3", "Text": "", "FocusPolicy": NO_FOCUS})]),
-            # The request line: working, waiting for you, finished, failed or stopped.
-            ui.Label({"ID": "Request", "Text": "", "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, REQUEST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+            # The request line: working, waiting for you, finished, failed or stopped, with its button.
+            ui.HGroup({"Weight": 0, "Spacing": 6}, [
+                ui.Label({"ID": "Request", "Text": "", "WordWrap": True,
+                          "MinimumSize": [0, REQUEST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                # At their own height, beside the line's first line (a button in a row grows to the row's height).
+                ui.VGroup({"Weight": 0, "Spacing": 0}, [quiet("Stop", "Stop"), quiet("Review", "Show request"),
+                                                        ui.VGap(0, 1)]),
+            ]),
             # One notice at a time, with the one click that helps: what keeps the
-            # chat from sending (turn on Connected, Allow NOLGIA Agent) first,
-            # else what NOLGIA answered (out of credits, no agent yet...).
+            # chat from sending (Resume, Allow NOLGIA Agent) first, else what
+            # NOLGIA answered (out of credits, no agent yet...).
             ui.Label({"ID": "ChatNotice", "Text": "", "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-            ui.Button({"ID": "ChatAction", "Text": "", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ui.HGroup({"Weight": 0}, [quiet("ChatAction", ""), ui.HGap(0, 1)]),
             ui.TextEdit({"ID": "Box", "Weight": 0, "PlaceholderText": "Ask NOLGIA Agent to make or change something here",
-                         "MaximumSize": [16777215, BOX_PX]}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "Stop", "Text": "Stop", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                         "MaximumSize": [16777215, BOX_PX], "StyleSheet": style.BOX_FRAME}),
+            # Send is the window's one filled button, with its price beside it.
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                quiet("OpenWeb", "Open on nolgia.ai", ToolTip="This chat on nolgia.ai, in your browser."),
                 ui.HGap(0, 1),
-                ui.Button({"ID": "OpenWeb", "Text": "Open on nolgia.ai", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                           "ToolTip": "This chat on nolgia.ai, in your browser."}),
-                ui.Button({"ID": "Send", "Text": "Send", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Label({"ID": "Price", "Text": "", "Weight": 0, "StyleSheet": style.NOTE_LABEL}),
+                ui.Button({"ID": "Send", "Text": "Send", "Weight": 0, "FocusPolicy": NO_FOCUS,
+                           "StyleSheet": style.MAIN_BUTTON}),
             ]),
-            ui.Label({"ID": "ChatCost", "Text": "", "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, COST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+            note("ChatCost", "", COST_NOTE_PX),
             ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "DetailsButton", "Text": SHOW_DETAILS, "Weight": 0, "FocusPolicy": NO_FOCUS,
-                           "ToolTip": "Each request with the steps NOLGIA took in DaVinci Resolve for it."}),
+                quiet("DetailsButton", SHOW_DETAILS,
+                      ToolTip="Each request with the steps NOLGIA took in DaVinci Resolve for it."),
                 ui.HGap(0, 1),
-                # MinimumSize too: without it this row's buttons (Show details and
-                # Pause) were drawn about three times their height (Resolve 21.1.1
-                # on Windows, NOL-2875's in-app test).
+                # MinimumSize too: without it this row's buttons were drawn about
+                # three times their height (Resolve 21.1.1 on Windows, NOL-2875's
+                # in-app test).
                 ui.TextEdit(dict(KEY_CATCHER, ID="KeyCatcher", MinimumSize=[1, 1])),
-                ui.Button({"ID": "Pause", "Text": "Pause", "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.Tree({"ID": "Details", "Weight": 1, "RootIsDecorated": True, "AlternatingRowColors": True,
                      "SelectionMode": "NoSelection", "MaximumSize": [16777215, DETAILS_MAX_PX],
-                     "FocusPolicy": NO_FOCUS}),
-            ui.Label({"ID": "Footer", "Text": FOOTER, "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                     "FocusPolicy": NO_FOCUS, "IconSize": [signs.SIZE, signs.SIZE]}),
         ])
         self.win = self.disp.AddWindow({"ID": WINDOW_ID, "WindowTitle": TITLE,
                                         "Geometry": [120, 60, 440, DEFAULT_HEIGHT],
@@ -447,10 +520,11 @@ class Panel:
         self.items = self.win.GetItems()
         tree = self.items["Details"]
         tree.ColumnCount = 4
-        tree.SetHeaderLabels(["Time", "What", "Status", "Detail"])
-        for column, width in enumerate((110, 120, 90, 160)):  # Time fits a step's, indented under its request
+        tree.SetHeaderLabels(DETAILS_COLUMNS)
+        for column, width in enumerate((130, 110, 150, 70)):  # State fits a step's, indented under its request
             tree.ColumnWidth[column] = width
         _show(tree, False)  # Details shows when the person asks for it
+        self._settings_icon(False)
         on = self.win.On
         on[WINDOW_ID].Close = self._on_close
         click = self._click
@@ -458,7 +532,7 @@ class Panel:
         on.OpenPage.Clicked = click("OpenPage", lambda ev: self.controller.open_sign_in_page())
         on.CancelSignIn.Clicked = click("CancelSignIn", lambda ev: self.controller.cancel_sign_in())
         on.SignOut.Clicked = click("SignOut", lambda ev: self.controller.sign_out())
-        on.Connected.Clicked = click("Connected", self._on_connected)
+        on.Settings.Clicked = click("Settings", lambda ev: self.show_settings(not self._settings_open))
         on.AllowAgent.Clicked = click(
             "AllowAgent", lambda ev: self.controller.set_setting("allow_agent", bool(self.items["AllowAgent"].Checked)))
         on.AskBeforeRun.Clicked = click(
@@ -641,7 +715,7 @@ class Panel:
         items = self.request_win.GetItems()
         for bid in ("Approve", "Deny"):
             try:
-                items[bid].StyleSheet = REQUEST_OFF_STYLE
+                items[bid].StyleSheet = REQUEST_OFF_STYLES[bid]
             except Exception:
                 pass
         if was_on:
@@ -705,11 +779,23 @@ class Panel:
                 or ctl.chat.busy)
         time.sleep(YIELD_BUSY if busy else YIELD_IDLE)  # let the network threads run
 
-    def _on_connected(self, ev):
-        if self.items["Connected"].Checked:
-            self.controller.connect()
-        else:
-            self.controller.disconnect()
+    def show_settings(self, shown):
+        """Settings on the top line: unfold or fold Allow NOLGIA Agent, Ask before running code and Sign out."""
+        self._settings_open = bool(shown)
+        self._settings_icon(self._settings_open)
+        self.refresh(force=True)
+
+    def _settings_icon(self, shown):
+        """Settings' chevron: down while folded, up while open (a picture: signs.py). Set, never read."""
+        where = signs.path(signs.SETTINGS_OPEN if shown else signs.SETTINGS_CLOSED)
+        if not where:
+            return
+        try:
+            button = self.items["Settings"]
+            button.Icon = self.ui.Icon({"File": where})
+            button.IconSize = [10, 10]
+        except Exception:
+            pass
 
     # ------------------------------------------------------------- chat
 
@@ -835,7 +921,9 @@ class Panel:
         view = self.controller.chat.view()
         first_look = chat and view["loaded"] and view["empty"]
         it["CanToggle"].Text = cando.HIDE if on else cando.SHOW
-        shown = [_show(it["Grade"], not on), _show(it["CanNote"], on)]
+        # The two groups' headings show with their buttons (NOL-2876).
+        shown = [_show(it["Grade"], not on), _show(it["CanNote"], on), _show(it["CanLocal"], on),
+                 _show(it["CanAsk"], on and first_look)]
         for entry in cando.ENTRIES:
             shown.append(_show(it[entry.id], on and (entry.kind != cando.REQUEST or first_look)))
         return shown
@@ -946,7 +1034,10 @@ class Panel:
         items = win.GetItems()
         code = bool(getattr(request, "is_code", False))
         text = "\n".join(request.lines)[:MAX_CODE_CHARS]
-        items["RequestTitle"].Text = request.title
+        # The request's state first, in the same words as the request line (NOL-2876): the diamond, Waiting for you.
+        items["RequestTitle"].Text = signs.line_html(signs.WAITING, signs.WORDS[signs.WAITING], ": %s." % (
+            request.title.rstrip(".").replace(" wants to ", " asks to ")))
+        items["RequestTitle"].ToolTip = request.title
         # Code is shown as Python; a plain-English plan (a DIT copy, opening a
         # project) as plain text, never coloured like code.
         items["RequestCode"].PlainText = text if code else ""
@@ -985,7 +1076,7 @@ class Panel:
             items = self.request_win.GetItems()
         for bid in ("Approve", "Deny"):
             try:
-                items[bid].StyleSheet = REQUEST_OFF_STYLE
+                items[bid].StyleSheet = REQUEST_OFF_STYLES[bid]
             except Exception:
                 pass
 
@@ -999,7 +1090,7 @@ class Panel:
             return
         items = self.request_win.GetItems()
         for bid in ("Approve", "Deny"):
-            items[bid].StyleSheet = ""
+            items[bid].StyleSheet = REQUEST_STYLES[bid]
         self._request_armed_for = self.request_shown
         self._request_on_at = time.monotonic()
         self.log("Approval buttons on for request %s at +%.1f s." % (
@@ -1009,18 +1100,25 @@ class Panel:
         """The "NOLGIA request" window, made once and reused."""
         ui = self.ui
         mono = ui.Font({"Family": "Consolas", "PointSize": 10, "MonoSpaced": True})
-        layout = ui.VGroup({"Spacing": 6}, [
-            ui.Label({"ID": "RequestTitle", "Text": "", "WordWrap": True, "Weight": 0,
-                      "Font": ui.Font({"Bold": True})}),
+        # Who asks and what first (NOL-2876, NOL-2128's rules 32 to 34): the request's state with its sign, the code,
+        # then Deny, plain and first, and the action, filled and last, at a normal height. Neither is a default
+        # button, and only a click answers (REQUEST_ARM_SECONDS).
+        layout = ui.VGroup({"Spacing": 8}, [
+            ui.Label({"ID": "RequestTitle", "Text": "", "WordWrap": True, "Weight": 0}),
             ui.TextEdit({"ID": "RequestCode", "PlainText": "", "ReadOnly": True, "Font": mono,
                          "LineWrapMode": "NoWrap", "Lexer": "python", "Weight": 1, "FocusPolicy": NO_FOCUS}),
             ui.TextEdit({"ID": "RequestText", "PlainText": "", "ReadOnly": True, "Weight": 1, "FocusPolicy": NO_FOCUS}),
-            ui.Label({"ID": "CodeNote", "Text": "Code runs on this computer with your permissions.", "Weight": 0}),
-            ui.HGroup({"Weight": 0}, [
-                ui.TextEdit(dict(KEY_CATCHER, ID="RequestKeys")),
+            ui.Label({"ID": "CodeNote", "Text": "Code runs on this computer with your permissions.", "Weight": 0,
+                      "Font": ui.Font({"PointSize": style.SMALL_PT}), "StyleSheet": style.NOTE_LABEL}),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                # MinimumSize: without it the key catcher made this row, and its buttons, about three times their
+                # height (as in the NOLGIA window, NOL-2875).
+                ui.TextEdit(dict(KEY_CATCHER, ID="RequestKeys", MinimumSize=[1, 1])),
                 ui.HGap(0, 1),
-                ui.Button(dict(REQUEST_BUTTON, ID="Deny", Text="Deny")),
-                ui.Button(dict(REQUEST_BUTTON, ID="Approve", Text="Approve")),
+                # Each at its own width, at the right (Weight 0): measured in Resolve 21.1.1, they shared the row.
+                ui.Button(dict(REQUEST_BUTTON, ID="Deny", Text="Deny", Weight=0, StyleSheet=REQUEST_OFF_STYLES["Deny"])),
+                ui.Button(dict(REQUEST_BUTTON, ID="Approve", Text="Approve", Weight=0,
+                               StyleSheet=REQUEST_OFF_STYLES["Approve"])),
             ]),
         ])
         win = self.disp.AddWindow({"ID": REQUEST_ID, "WindowTitle": REQUEST_TITLE,
@@ -1123,35 +1221,43 @@ class Panel:
             return
         self._drawn = state
         it = self.items
-        it["Status"].Text = ctl.status_line()
         signing_in = ctl.login is not None
         signed_in = ctl.signed_in
+        sign, word, detail, tip = connection(ctl)
+        it["Connection"].Text = signs.line_html(sign, word) if sign else "<b>%s</b>" % html.escape(word)
+        it["Connection"].ToolTip = tip
+        it["Status"].Text = detail
         email = ctl.account_email()
         if signed_in and not signing_in:
-            it["Account"].Text = ("Signed in as %s" % email) if email else (
+            account = email or ("NOLGIA_TOKEN" if ctl.env_token else "")
+            it["Account"].Text = (u"\u00b7 " + _shorten(account, ACCOUNT_CHARS)) if account else ""
+            it["Account"].ToolTip = ("Signed in as %s" % email) if email else (
                 "Signed in with NOLGIA_TOKEN" if ctl.env_token else "Signed in")
         else:
             it["Account"].Text = ""
         prompt = ctl.login.prompt if signing_in else None
         it["Code"].Text = prompt.user_code if prompt else ""
         it["CodeHint"].Text = "Approve this code in the browser page that opened." if prompt else ""
+        settings = signed_in and not signing_in
+        unfolded = settings and self._settings_open
         shown = [
+            _show(it["Status"], bool(detail)),
             _show(it["Code"], bool(prompt)),
             _show(it["CodeHint"], bool(prompt)),
             _show(it["Account"], bool(it["Account"].Text)),
             _show(it["SignIn"], not signed_in and not signing_in),
             _show(it["OpenPage"], bool(prompt)),
             _show(it["CancelSignIn"], signing_in),
-            _show(it["SignOut"], signed_in and not signing_in),
+            _show(it["Settings"], settings),
+            _show(it["SignOut"], unfolded),
         ]
-        for key in ("Connected", "AllowAgent", "AskBeforeRun"):
-            shown.append(_show(it[key], signed_in and not signing_in))
-        it["Connected"].Checked = bool(ctl.connected)
+        for key in ("AllowAgent", "AskBeforeRun"):
+            shown.append(_show(it[key], unfolded))
         it["AllowAgent"].Checked = bool(ctl.setting("allow_agent"))
         it["AskBeforeRun"].Checked = bool(ctl.setting("ask_before_run"))
         waiting = len(ctl.executor.approvals)
-        it["Waiting"].Text = ("%d request%s waiting for you." % (waiting, "" if waiting == 1 else "s")) if waiting else ""
-        shown.append(_show(it["Waiting"], bool(waiting)))
+        it["Review"].ToolTip = ("%d request%s waiting for you. Shows the first in the NOLGIA request window."
+                                % (waiting, "" if waiting == 1 else "s")) if waiting else ""
         shown.append(_show(it["Review"], bool(waiting)))
         it["Pause"].Text = "Pause" if ctl.connected else "Resume"
         shown.append(_show(it["Pause"], signed_in))
@@ -1183,7 +1289,7 @@ class Panel:
             _show(it["ChatTitle"], visible),
             _show(it["NewChat"], visible and not view["empty"]),
             _show(it["ChatIntro"], examples),
-            _show(it["Thread"], visible and bool(rows)),
+            _show(it["Thread"], visible),
             _show(it["ChatNotice"], bool(notice)),
             _show(it["ChatAction"], bool(notice and notice["label"])),
             _show(it["Box"], visible),
@@ -1191,6 +1297,7 @@ class Panel:
             _show(it["Stop"], visible and view["can_stop"]),
             _show(it["OpenWeb"], visible),
             _show(it["ChatCost"], visible),
+            _show(it["Price"], visible),
         ]
         for i in range(len(chatview.EXAMPLES)):
             shown.append(_show(it["Example%d" % i], examples))
@@ -1208,7 +1315,10 @@ class Panel:
             self._set_box(restore)
         it["ChatNotice"].Text = notice["text"] if notice else ""
         it["ChatAction"].Text = notice["label"] if notice else ""
-        it["ChatCost"].Text = view["cost_line"]
+        # The price beside Send, the rest of the cost sentence in one small line under it (NOL-2876).
+        price, rest = chatview.price_parts(view["cost_line"])
+        it["Price"].Text = price
+        it["ChatCost"].Text = rest
         it["OpenWeb"].ToolTip = ("This chat on nolgia.ai, in your browser." if view["session_url"]
                                  else "NOLGIA Agent on nolgia.ai, in your browser.")
         # One message is one turn: Send waits while the Agent works.
@@ -1218,7 +1328,7 @@ class Panel:
         signature = repr((view["hidden"], rows))
         if signature != self._thread_drawn:
             self._thread_drawn = signature
-            self.items["Thread"].HTML = chatview.thread_html(view)
+            self.items["Thread"].HTML = chatview.thread_html(view, hint=THREAD_HINT)
             self._scroll_to = chatview.scroll_target(view)
             self._scroll_ticks = 3
         return shown
@@ -1304,13 +1414,15 @@ class Panel:
         """The request line: drawn when its words change (each second while a
         request works, for its time)."""
         line = self.controller.progress.line()
-        drawn = (line["state"], line["text"]) if line else None
+        # Working's sign turns: one of its pictures a quarter turn on every signs.TURN_SECONDS (NOL-2876).
+        now = time.monotonic() if line and line["state"] == progress_module.WORKING else None
+        drawn = (line["state"], line["text"], signs.picture_name(signs.WORKING, now) if now else None) if line else None
         if drawn == self._request_drawn:
             return
         self._request_drawn = drawn
         label = self.items["Request"]
         if line:
-            label.Text = request_html(line)
+            label.Text = request_html(line, now)
             label.ToolTip = line["title"] + "\n" + line["text"]
         if _show(label, bool(line)):
             self._relayout()
@@ -1328,17 +1440,25 @@ class Panel:
     def _on_expanded(self, ev, expanded):
         try:
             item = ev["item"]
-            key = (str(item.Text[0]), str(item.Text[1]))
+            key = (str(item.Text[DETAILS_TIME]), str(item.Text[1]))
         except Exception:
             return
         number = self._details_keys.get(key)
         if number is not None:
             self._expanded[number] = expanded
 
+    def _details_sign(self, row, sign):
+        """A Details row's sign: its picture in the State column (a list row takes a picture as its icon, as the
+        Grade window's looks do; set, never read). Nothing when the picture is missing: the word says it."""
+        where = signs.path(sign)
+        if where:
+            row.Icon[0] = self.ui.Icon({"File": where})
+
     def _draw_details(self):
         """Each request (newest first) with its steps under it; the newest
         is open unless the person closed it, older ones closed unless the
-        person opened them."""
+        person opened them. Columns (NOL-2876): the state with its sign,
+        what, the detail, and the time."""
         tree = self.items["Details"]
         tree.Clear()
         requests = self.controller.progress.details()
@@ -1351,24 +1471,26 @@ class Panel:
             return
         for index, request in enumerate(requests):
             parent = tree.NewItem()
-            parent.Text[0] = time.strftime("%H:%M:%S", time.localtime(request["started"]))
+            parent.Text[0] = request["word"]
             parent.Text[1] = request["title"]
-            parent.Text[2] = request["word"]
-            parent.Text[3] = request["summary"]
+            parent.Text[2] = request["summary"]
+            parent.Text[DETAILS_TIME] = time.strftime("%H:%M:%S", time.localtime(request["started"]))
             parent.ToolTip[1] = request["title"]
-            parent.ToolTip[3] = request["summary"]
-            self._details_keys[(parent.Text[0], parent.Text[1])] = request["number"]
+            parent.ToolTip[2] = request["summary"]
+            self._details_sign(parent, REQUEST_SIGNS.get(request["state"], (signs.STOPPED,))[0])
+            self._details_keys[(parent.Text[DETAILS_TIME], parent.Text[1])] = request["number"]
             if request["earlier"]:
                 row = tree.NewItem()
                 row.Text[1] = "%d earlier step%s" % (request["earlier"], "" if request["earlier"] == 1 else "s")
                 parent.AddChild(row)
             for step in request["steps"]:
                 row = tree.NewItem()
-                row.Text[0] = time.strftime("%H:%M:%S", time.localtime(step["time"]))
+                row.Text[0] = step["status"]
                 row.Text[1] = step["kind"]
-                row.Text[2] = step["status"]
-                row.Text[3] = step["detail"]
-                row.ToolTip[3] = step["detail"]
+                row.Text[2] = step["detail"]
+                row.Text[DETAILS_TIME] = time.strftime("%H:%M:%S", time.localtime(step["time"]))
+                row.ToolTip[2] = step["detail"]
+                self._details_sign(row, STEP_SIGNS.get(step.get("code"), signs.STOPPED))
                 parent.AddChild(row)
             tree.AddTopLevelItem(parent)
             # Qt opens an item only once it is in the tree.
@@ -1505,13 +1627,55 @@ def describe(controller):
     return "%s; %s" % (controller.status_line(), worker.state if worker is not None else Status.OFF)
 
 
-def request_html(line):
-    """The request line as the Label draws it: a colored sign and the state
-    in bold, then the rest in plain words (escaped, cut at REQUEST_CHARS)."""
-    sign, color = REQUEST_SIGNS.get(line["state"], ("&#9679;", "#B4B4B4"))
+def connection(controller):
+    """The top line (NOL-2876, the same words as the Premiere plugin): (sign, word, detail, tip). Connection is not
+    a request state: Connected and Paused take a neutral sign (two arrows, two bars), Connecting the arrows dim (with
+    the retry's words when it retries), Pausing the bars. A sign in NOLGIA no longer accepts takes the Failed sign and
+    the fix ("NOLGIA did not accept your sign in. Sign in again."). Not signed in, Signed out and Signing in take no
+    sign. The detail (the Status label under the line, hidden when empty) says what the word does not."""
+    ctl = controller
+    if ctl.login is not None:
+        return None, "Signing in", ctl.status_line(), ""
+    worker = ctl.worker
+    if worker is not None and worker.state == Status.SIGNED_OUT and _refused(worker.status_text):
+        return signs.FAILED, signs.WORDS[signs.FAILED], worker.status_text, ""
+    if not ctl.signed_in:
+        message = ctl.message or ""
+        if _refused(message):
+            return signs.FAILED, signs.WORDS[signs.FAILED], message, ""
+        if message == "Signed out.":
+            return None, "Signed out", "", ""
+        return None, "Not signed in", message, ""
+    if worker is None:
+        if _refused(ctl.message):
+            return signs.FAILED, signs.WORDS[signs.FAILED], ctl.message, ""
+        return signs.PAUSED, "Paused", ctl.message or "", PAUSED_TIP
+    if worker.stopping:
+        return signs.PAUSED, "Pausing", "", ""
+    state = worker.state
+    if state == Status.CONNECTED:
+        return signs.CONNECTED, "Connected", "", CONNECTED_TIP
+    if state == Status.CONNECTING:
+        return signs.CONNECTING, "Connecting", "", ""
+    if state == Status.RETRYING:
+        return signs.CONNECTING, "Connecting", worker.status_text or "", ""
+    if state == Status.SIGNED_OUT:
+        return None, "Not signed in", worker.status_text or "", ""
+    return signs.PAUSED, "Paused", "", PAUSED_TIP
+
+
+def _refused(text):
+    """A sign in NOLGIA no longer accepts: its one fix is to sign in again."""
+    return "sign in again" in (text or "").lower()
+
+
+def request_html(line, now=None):
+    """The request line as the Label draws it: the state's sign (signs.py; Working's turns with `now`) and its word
+    in bold in its color, then the rest in plain words (escaped, cut at REQUEST_CHARS)."""
+    sign, color = REQUEST_SIGNS.get(line["state"], (signs.STOPPED, signs.COLORS[signs.STOPPED]))
     room = max(20, REQUEST_CHARS - len(line["word"]))
     rest = _shorten(line["rest"], room)
     if line["rest"][:1].isspace():
         rest = " " + rest  # "Working for 0:42", not "Workingfor 0:42"
-    return '<span style="color:%s">%s&nbsp;<b>%s</b></span>%s' % (
-        color, sign, html.escape(line["word"]), html.escape(rest))
+    return '%s&nbsp;<span style="color:%s"><b>%s</b></span>%s' % (
+        signs.img(sign, now), color, html.escape(line["word"]), html.escape(rest))

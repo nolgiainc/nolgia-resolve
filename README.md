@@ -68,16 +68,16 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    examples come back), and **Show** brings the list back.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
-5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what
+5. Keep the NOLGIA window open and connected, and tell NOLGIA Agent what
    to do in the window's chat (or ask your own agent). One line under the
    chat says where your request stands: working (on which step, for how
    long), waiting for you, finished with a short summary, or failed with
    what failed. Show details lists each request with the commands it ran.
-   Click Pause, turn Connected off or close the window to stop at any time.
+   Click Pause or close the window to stop at any time; Resume starts again.
 
 NOLGIA works in Resolve only while its window is open: closing it switches
-NOLGIA off. When you open it again it reconnects by itself if you left
-Connected on. To remove the plugin, delete the two files.
+NOLGIA off. When you open it again it reconnects by itself unless you left
+it paused. To remove the plugin, delete the two files.
 
 ## The NOLGIA Agent chat
 
@@ -102,9 +102,9 @@ suggests a few things to ask; a click puts one in the box.
   credits a turn on your model, never more than 200 for its own work" on
   Claude Opus 5.5, from NOLGIA). Anything the Agent generates with NOLGIA is
   priced as usual. Each reply shows what its turn cost.
-- **What it needs.** Connected and Allow NOLGIA Agent on (the window offers
-  the one click when either is off), and a NOLGIA Agent on your account (open
-  nolgia.ai/agent once to start it).
+- **What it needs.** NOLGIA connected and Allow NOLGIA Agent on (the window
+  offers the one click when either is off), and a NOLGIA Agent on your
+  account (open nolgia.ai/agent once to start it).
 
 The chat uses the same API routes as nolgia.ai's chat (`POST /agent/sessions`
 with `app: {app: "resolve", instance_id}`, `POST /agent/messages`, the reply
@@ -286,9 +286,12 @@ dialogs work and what was measured in Resolve: `docs/import-looks.md`.
 
 ## Settings
 
-Settings in the NOLGIA window:
+The NOLGIA window's top line says whether NOLGIA is connected, with Pause
+(Resume when paused) and Settings beside it. Settings unfolds the switches
+below and Sign out:
 
-- **Connected**: NOLGIA can send commands to this Resolve only while this is on.
+- **Pause** and **Resume**: NOLGIA can send commands to this Resolve only while
+  it is connected. Pause stops that until you click Resume.
 - **Allow NOLGIA Agent**: also let your NOLGIA Agent in the cloud work here, not
   only the agent apps you run yourself.
 - **Ask before running code**: show every piece of Python NOLGIA wants to run

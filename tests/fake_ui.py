@@ -6,13 +6,19 @@ Integrations README describes them."""
 
 KNOWN_PROPS = {
     # ToolTip on a Label (a QWidget property, as on a Button): set, never read back, by the request line (NOL-2875).
-    "Label": {"ID", "Text", "WordWrap", "Weight", "Font", "Alignment", "Hidden", "MinimumSize", "ToolTip"},
+    # StyleSheet (a color, a fill, a border, padding) and MaximumSize on a Label: seen drawing in Resolve 21.1.1's
+    # UIManager on Windows 11 (NOL-2876 stage 1, probe 1: a bordered label and a 1 px rule).
+    "Label": {"ID", "Text", "WordWrap", "Weight", "Font", "Alignment", "Hidden", "MinimumSize", "ToolTip", "StyleSheet",
+              "MaximumSize"},
     # AutoDefault, Default and FocusPolicy ({"NoFocus": True}): seen taking
     # effect in Resolve 21.1.1's UIManager (2026-10-29); so were StyleSheet,
     # and Events ({"Clicked", "Pressed", "Released"}), with which a button
     # reports its Pressed and Released too (2026-10-30).
+    # Icon (ui.Icon({"File": png})) and IconSize on a Button: seen drawing sharp in Resolve 21.1.1's UIManager on
+    # Windows 11 (NOL-2876 stage 1, probe 3); set, never read. A full StyleSheet (fill, border, radius, padding,
+    # bold): the filled button of probe 1.
     "Button": {"ID", "Text", "Weight", "Hidden", "Enabled", "ToolTip", "AutoDefault", "Default", "FocusPolicy",
-               "StyleSheet", "Events"},
+               "StyleSheet", "Events", "Icon", "IconSize"},
     # FocusPolicy on a CheckBox, a Tree and a TextEdit, and StyleSheet on a
     # TextEdit: seen taking effect in Resolve 21.1.1's UIManager (2026-10-30,
     # with HasFocus() and IsActiveWindow() to read them back).
