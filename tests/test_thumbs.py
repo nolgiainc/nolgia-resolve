@@ -332,7 +332,7 @@ class Panel(object):
 def run_ticks(window, limit=20000):
     for _ in range(limit):
         window.tick()
-        if not window.want_frame and not (window.painter and window.painter.busy):
+        if not window.want_frame and not window.want_lattice and not (window.painter and window.painter.busy):
             return
     raise AssertionError("the pictures never finished")
 

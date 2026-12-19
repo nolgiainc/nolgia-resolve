@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 NOLGIA Inc
-"""In-app proof of the look pictures in the NOLGIA Grade window (NOL-2859) and of the look preview on the clip
-(NOL-2861), in a DaVinci Resolve Studio with its window, on Windows (or from WSL), against the mock API.
+"""In-app proof of the look pictures in the NOLGIA Grade window (NOL-2859), of the look preview on the clip
+(NOL-2861), and of both following the grade's own CST IN and CST OUT (NOL-2886), in a DaVinci Resolve Studio with its
+window, on Windows (or from WSL), against the mock API.
 
 1. Builds the download into a scratch folder and runs its NOLGIA.py inside Resolve the way Workspace > Scripts >
    NOLGIA does (Fusion's RunScript, as tests/inapp_resolve.py does). Nothing is installed. NOLGIA's settings, and so
    its cache of pictures, are in the scratch folder: every picture is made fresh.
 2. With no project open (Resolve's own empty Untitled Project, no timeline): opens the Grade window and waits for its
    pictures, which show the built-in frame. Counts the rows with a picture and times the first fill; photographs the
-   window.
+   window. With no timeline NOLGIA does not read DaVinci Resolve's own transforms yet: the line says the pictures are
+   approximate and why, and the project is read before and after (nothing may change).
 3. Makes and opens a throwaway project ("TEST NOLGIA pictures <time>"; earlier runs' leftovers with that name start
    are deleted first), puts a test clip on a timeline (a 1920 x 1080 16-bit TIFF in Sony S-Log3 / S-Gamut3.Cine,
    made here by code), clicks Refresh pictures from code, and does the same.
-4. Compares two looks' pictures with DaVinci Resolve's own still of the same clip graded with that look by the grade
-   engine (no correction, no skin node; each in a new color version, put back after): the mean and largest difference
-   in 8-bit levels, on the picture's own size.
+   NOLGIA reads Resolve's own CST IN for S-Log3 and CST OUT at both output gammas as lattices, in a timeline of its
+   own that it deletes: the files are checked (named by this Resolve's version), and the project is read before and
+   after (its versions, nodes, stills, timelines, media pool, current timeline and playhead: nothing may change).
+4. Compares three looks' pictures (two that keep Resolve's own CST OUT, one that ends on a display and keeps NOLGIA's
+   DCTL) with DaVinci Resolve's own still of the same clip graded with that look by the grade engine (no correction,
+   no skin node; each in a new color version, put back after): the mean and largest difference in 8-bit levels, on
+   the picture's own size, over every pixel and away from edges. Then the same with the Output gamma menu at
+   Rec.709-A and the grades made with output_gamma "rec709-a".
 5. Preview on this clip (NOL-2861): the Strength dial at 30% and one look, the preview drawn, the clip's color
    versions, its node count, the gallery's stills and the timelines read before and after (nothing may change), the
    preview window photographed, the preview compared with Resolve's still of the clip graded with that look at 30%,
@@ -50,8 +57,10 @@ from e2e_resolve import Caller, Checks, Host, MockBridgeServer, expect_ok  # noq
 
 TOKEN = "pictures-token"
 PREFIX = "TEST NOLGIA pictures "
-COMPARED = ("kodak-2383-print", "teal-orange")  # the looks compared with DaVinci Resolve's own still
-PREVIEW_LOOK = "teal-orange"  # the look the preview shows at 30% (NOL-2861)
+# the looks compared with DaVinci Resolve's own still: two Negatives (Resolve's own CST OUT) and a print (it ends on a
+# display picture, so CST OUT is NOLGIA's display DCTL); all three through Resolve's own CST IN (NOL-2886)
+COMPARED = ("kodak-vision3-250d-5207", "fujifilm-eterna-250d-8563", "kodak-2383-print")
+PREVIEW_LOOK = "kodak-vision3-500t-5219"  # the look the preview shows at 30% (NOL-2861)
 MIN_FREE_MB = 10000
 
 # Runs in ResolvePython: photographs a window by its title (PrintWindow, so a window under another still comes out).
@@ -375,10 +384,61 @@ def main():
 
     WAIT = ("from nolgia_resolve import panel\n"
             "gw = panel.current.gradewin\n"
-            "busy = gw is None or gw.want_frame or (gw.painter is not None and gw.painter.busy)\n"
+            "busy = gw is None or gw.want_frame or gw.want_lattice or (gw.painter is not None and gw.painter.busy)\n"
             "result = None if busy or not getattr(gw, 'last_fill', None) else dict(gw.last_fill, frame=gw.frame.what, "
             "kind=gw.frame.source.get('kind'), line=gw.items['PicturesFrom'].Text, rows_total=len(gw.picture_rows), "
-            "with_picture=sum(1 for i in range(len(gw.picture_rows)) if i in gw.pictures))\n")
+            "with_picture=sum(1 for i in range(len(gw.picture_rows)) if i in gw.pictures), "
+            "approximate=gw.approximate, gamma=gw.picture_gamma())\n")
+
+    # Runs in the window: the open project as a person would see it (NOL-2886: nothing may change).
+    PROJECT_STATE = r"""
+def walk(folder):
+    clips = len(folder.GetClipList() or [])
+    names = []
+    for sub in folder.GetSubFolderList() or []:
+        c, n = walk(sub)
+        clips += c
+        names += [sub.GetName()] + n
+    return clips, names
+pool = project.GetMediaPool()
+clips, folders = walk(pool.GetRootFolder())
+tl = project.GetCurrentTimeline()
+album = project.GetGallery().GetCurrentStillAlbum()
+items = []
+if tl:
+    for i in range(1, tl.GetTrackCount("video") + 1):
+        for it in tl.GetItemListInTrack("video", i) or []:
+            items.append({"name": it.GetName(), "versions": it.GetVersionNameList(0),
+                          "current": (it.GetCurrentVersion() or {}).get("versionName"),
+                          "nodes": it.GetNodeGraph().GetNumNodes()})
+result = {"project": project.GetName(),
+          "timelines": [project.GetTimelineByIndex(i).GetName() for i in range(1, project.GetTimelineCount() + 1)],
+          "timeline": tl.GetName() if tl else None, "playhead": tl.GetCurrentTimecode() if tl else None,
+          "pool_clips": clips, "pool_folders": folders,
+          "pool_current": pool.GetCurrentFolder().GetName() if pool.GetCurrentFolder() else None,
+          "stills": len(album.GetStills() or []) if album else None, "items": items, "page": resolve.GetCurrentPage()}
+"""
+    LATTICES = r"""
+import json, os
+from nolgia_resolve import panel
+from nolgia_resolve.grading import lattice
+folder = lattice.default_store_folder()
+found = []
+for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+    if name.endswith(".json"):
+        with open(os.path.join(folder, name)) as handle:
+            info = json.load(handle)
+        found.append({"what": info["what"], "points": info["points"], "resolve": info["resolve"],
+                      "plugin": info["plugin"], "seconds": info.get("seconds"),
+                      "bytes": os.path.getsize(os.path.join(folder, name[:-5] + ".lattice"))})
+result = {"folder": folder, "lattices": found, "version": resolve.GetVersionString()}
+"""
+
+    def project_state():
+        return in_window(PROJECT_STATE)
+
+    def lattice_log():
+        return [l for l in window_log().splitlines() if "Color Space Transform" in l or "Color transforms" in l]
 
     def wait_pictures(limit=300):
         end = time.time() + limit
@@ -390,14 +450,25 @@ def main():
         raise AssertionError("the pictures were not done in %d s" % limit)
 
     def no_project():
+        before = project_state()
         t = time.time()
         in_window("from nolgia_resolve import panel\npanel.current.grade_window().show()\nresult = True")
         got = wait_pictures()
         got["wall_seconds_from_open"] = round(time.time() - t, 1)
+        after = project_state()
+        got["project_before"], got["project_after"] = before, after
+        got["lattices"] = in_window(LATTICES)
+        got["lattice_log"] = lattice_log()
         numbers["no_project"] = got
         print("  %s" % json.dumps(got), flush=True)
         assert got["kind"] == "reference", got
         assert got["with_picture"] == got["rows_total"], got
+        assert before == after, (before, after)
+        # no timeline: NOLGIA reads nothing from Resolve yet (its temporary timeline would leave the empty project
+        # with unsaved changes), and the line says the pictures are approximate and why
+        assert got["approximate"] and not got["lattices"]["lattices"], got
+        assert "approximate" in got["line"] and ("timeline is open" in got["line"] or "Project Manager" in got["line"]), \
+            got["line"]
         numbers["photo_no_project"] = photograph("NOLGIA Grade", "grade-window-no-project")
 
     checks.check("no project: every row has a picture of the built-in frame", no_project)
@@ -420,15 +491,26 @@ def main():
         assert got["item"], got
 
     def from_clip():
+        before = project_state()
         t = time.time()
         in_window("from nolgia_resolve import panel\npanel.current.gradewin.refresh_pictures()\nresult = True")
         got = wait_pictures()
         got["wall_seconds_from_click"] = round(time.time() - t, 1)
+        after = project_state()
+        got["project_before"], got["project_after"] = before, after
+        got["lattices"] = in_window(LATTICES)
+        got["lattice_log"] = lattice_log()
         numbers["clip"] = got
         print("  %s" % json.dumps(got), flush=True)
         assert got["kind"] == "clip", got
         assert "Sony S-Log3" in got["line"], got
         assert got["with_picture"] == got["rows_total"], got
+        assert before == after, (before, after)
+        whats = sorted(l["what"] for l in got["lattices"]["lattices"])
+        assert whats == ["CST IN: Sony S-Log3 / S-Gamut3.Cine", "CST OUT: Rec.709, Gamma 2.4",
+                         "CST OUT: Rec.709, Rec.709-A"], whats
+        assert all(l["resolve"] == got["lattices"]["version"] for l in got["lattices"]["lattices"]), got["lattices"]
+        assert not got["approximate"] and "approximate" not in got["line"], got["line"]
         numbers["photo_clip"] = photograph("NOLGIA Grade", "grade-window-clip")
 
     if checks.check("a test clip on a timeline in a throwaway project", clip_on_timeline):
@@ -444,7 +526,7 @@ tag = next(i for i, (row, s) in enumerate(gw.picture_rows) if s.key.startswith("
 item = timeline.GetCurrentVideoItem()
 before = {"versions": item.GetVersionNameList(0), "nodes": item.GetNodeGraph().GetNumNodes()}
 args = engine.validate_args({"action": "apply", "look": slug, "strength": strength, "correct": False, "skin": False,
-                             "clips": "current", "camera": "auto"})
+                             "clips": "current", "camera": "auto", "output_gamma": %(gamma)r})
 res = engine.Grader(ops, panel.current.log).run(args)
 exported = ops._export_still(project, still)
 item.LoadVersionByName(before["versions"][0], 0)
@@ -453,21 +535,47 @@ frame = gw.preview.frame if %(preview)r else gw.frame
 result = {"look": slug, "strength": strength, "picture": shown, "still": still if exported else None,
           "frame": [frame.width, frame.height], "before": before,
           "graded_nodes": [n["label"] for n in res["clips"][0]["nodes"]], "camera": res["clips"][0]["camera"],
-          "version": res["clips"][0]["version"]}
+          "version": res["clips"][0]["version"], "cst_in": res["clips"][0].get("cst_in"), "cst_out": res.get("cst_out"),
+          "output_gamma": res.get("output_gamma"), "pictures_gamma": gw.picture_gamma()}
 """
 
-        for slug in COMPARED:
-            def compare(slug=slug):
-                still = os.path.join(work, "graded %s 100.tif" % slug)
-                got = in_window(COMPARE % {"slug": slug, "strength": 1.0, "still": host.native(still), "preview": False},
-                                timeout=300)
-                assert got["picture"] and got["still"], got
-                got.update(compare_files(host.local(got["picture"]), still, got["frame"]))
-                numbers.setdefault("compare", []).append(got)
-                print("  %s" % json.dumps(got), flush=True)
-                assert got["mean"] <= 2.0, got
+        def compare_all(gamma, label):
+            for slug in COMPARED:
+                def compare(slug=slug):
+                    still = os.path.join(work, "graded %s 100 %s.tif" % (slug, label))
+                    got = in_window(COMPARE % {"slug": slug, "strength": 1.0, "still": host.native(still),
+                                               "preview": False, "gamma": gamma}, timeout=300)
+                    assert got["picture"] and got["still"], got
+                    got.update(compare_files(host.local(got["picture"]), still, got["frame"]))
+                    numbers.setdefault("compare", []).append(got)
+                    print("  %s" % json.dumps(got), flush=True)
+                    assert got["mean"] <= 2.0, got
+                    assert got["away_from_edges"]["mean"] <= 0.5 and got["away_from_edges"]["max"] <= 2, got
 
-            checks.check("the %s picture against Resolve's still of the clip graded with it" % slug, compare)
+                checks.check("%s: the %s picture against Resolve's still of the clip graded with it" % (label, slug),
+                             compare)
+
+        compare_all("auto", "Gamma 2.4 (the default on Windows)")
+
+        def to_rec709a():
+            before = project_state()
+            in_window("from nolgia_resolve import panel\nfrom nolgia_resolve.gradewin import GAMMAS\n"
+                      "gw = panel.current.gradewin\n"
+                      "gw.items['Gamma'].CurrentIndex = [k for k, _ in GAMMAS].index('rec709-a')\n"
+                      "gw._gamma_changed()\nresult = True")
+            got = wait_pictures()
+            got["project_before"], got["project_after"] = before, project_state()
+            numbers["rec709a"] = got
+            print("  %s" % json.dumps(got), flush=True)
+            assert got["gamma"] == "rec709-a" and got["with_picture"] == got["rows_total"], got
+            assert not got["approximate"], got["line"]
+            assert got["project_before"] == got["project_after"], got
+
+        if checks.check("the Output gamma menu at Rec.709-A: every picture again", to_rec709a):
+            compare_all("rec709-a", "Rec.709-A")
+            in_window("from nolgia_resolve import panel\ngw = panel.current.gradewin\n"
+                      "gw.items['Gamma'].CurrentIndex = 0\ngw._gamma_changed()\nresult = True")
+            wait_pictures()
 
         PREVIEW = r"""
 from nolgia_resolve import panel
@@ -497,6 +605,7 @@ result = {"state_before": state_before, "state": state(), "busy": p.painter.busy
 """
 
         def preview_changes_nothing():
+            project_before = project_state()
             first = in_window(PREVIEW % {"step": "open", "look": PREVIEW_LOOK})
             time.sleep(2.0)
             started = time.time()
@@ -506,6 +615,7 @@ result = {"state_before": state_before, "state": state(), "busy": p.painter.busy
                 got = in_window(PREVIEW % {"step": "read", "look": PREVIEW_LOOK})
             got["seconds_after_pick"] = round(time.time() - started, 1)
             got["state_before"] = first["state_before"]
+            got["project_before"], got["project_after"] = project_before, project_state()
             numbers["preview"] = got
             print("  %s" % json.dumps(got), flush=True)
             assert not got["busy"] and got["after"] and got["before"], got
@@ -513,18 +623,22 @@ result = {"state_before": state_before, "state": state(), "busy": p.painter.busy
             assert "clip 1, TEST NOLGIA chart slog3.tif" in got["line"], got
             assert {k: v for k, v in got["state"].items() if k != "page"} == \
                 {k: v for k, v in first["state_before"].items() if k != "page"}, (first["state_before"], got["state"])
+            assert {k: v for k, v in got["project_after"].items() if k != "page"} == \
+                {k: v for k, v in got["project_before"].items() if k != "page"}, got
+            assert "approximate" not in got["line"], got["line"]
             numbers["photo_preview"] = photograph("NOLGIA Preview", "preview-window")
 
         def preview_against_resolve():
             still = os.path.join(work, "graded %s 30.tif" % PREVIEW_LOOK)
             got = in_window(COMPARE % {"slug": PREVIEW_LOOK, "strength": 0.3, "still": host.native(still),
-                                       "preview": True}, timeout=300)
+                                       "preview": True, "gamma": "auto"}, timeout=300)
             assert got["picture"] and got["still"], got
             from nolgia_resolve.previewwin import SIZE as PREVIEW_SIZE
             got.update(compare_files(host.local(got["picture"]), still, got["frame"], box=PREVIEW_SIZE, scale=1))
             numbers["compare_preview_30"] = got
             print("  %s" % json.dumps(got), flush=True)
             assert got["mean"] <= 2.0, got
+            assert got["away_from_edges"]["mean"] <= 0.5 and got["away_from_edges"]["max"] <= 2, got
 
         def pictures_follow_the_dial():
             t = time.time()

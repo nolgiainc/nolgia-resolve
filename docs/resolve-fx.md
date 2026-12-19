@@ -218,3 +218,78 @@ a Rec.709-A CST OUT it comes back as the same light in Rec.709-A code values
 reads a Rec.709-A still as the Gamma 2.4 code values of the same light, the
 terms of its table. macOS itself was not run: the default there is
 `sys.platform` `darwin`, unit tested.
+
+### The look pictures
+
+The pictures in the Grade window and the clip preview go through the same
+CST IN and CST OUT as the grade (`lattice.py`, NOL-2886). Where the grade
+uses Resolve's own Color Space Transform, NOLGIA reads that transform from
+Resolve as a lattice: a table of what the node does to each color on a
+grid, 33 points a side for CST IN and 65 for CST OUT, filled in between by
+tetrahedral interpolation. Where the grade uses a DCTL (`transform: "dctl"`,
+or CST OUT under a look that ends on a display picture) the pictures use
+the same math in `colour.py`. The Output gamma menu changes the pictures
+too.
+
+Resolve makes the lattice itself (`TimelineItem.ExportLUT`, its Generate
+LUT). NOLGIA asks for it in the open project: a media pool folder and a
+timeline of its own, each node applied to a tiny still there and exported,
+then the timeline, the still and the folder deleted. The current timeline,
+its playhead, the current media pool folder and the page stay as they
+were. A lattice is kept on disk by the node's settings, the Resolve
+version, the plugin version and the size, so a new Resolve reads it again.
+NOLGIA asks only when a timeline is open: in an empty project (Resolve's
+Untitled Project at start) the temporary timeline would leave unsaved
+changes, and Resolve could ask to save it. Until a lattice is read (no
+timeline open, Resolve refused), the line under the list says the
+pictures are approximate and why, and NOLGIA's DCTL math stands in. In a
+color managed project the grade has no CST nodes, and the pictures use
+NOLGIA's Gamma 2.4 math as before.
+
+Two other places were tried. A temporary project means switching projects:
+in the probe, a marker added and not saved was gone after switching back,
+so the person's unsaved work would be lost. A gallery still cannot be
+rendered through a node from the API (only imported, exported and
+deleted). A Solid Color generator on an empty timeline gave an item with no
+node graph to grade.
+
+Probe in Resolve Studio 21.1.1 on Windows (`-nogui`, a 1920 x 1080 16-bit
+chart in Sony S-Log3 / S-Gamut3.Cine; 8-bit levels):
+
+| Check | Mean | Largest |
+|---|---|---|
+| CST OUT Gamma 2.4, Resolve's 33 point export against a 33 point lattice image rendered through the same node | 0.14 | 0.37 |
+| CST IN S-Log3, the same | 0.12 | 0.31 |
+| CST IN S-Log3, the 33 point lattice on the chart's code values against Resolve's render | 0.14 | 0.44 |
+| CST IN 33 and CST OUT 65 lattices against Resolve's render of both nodes | 0.15 | 1.47 |
+| NOLGIA's DCTL math for both against the same render | 4.65 | 13.91 |
+
+The project read before and after reading the lattices was the same in
+every field: timelines, current timeline and playhead,
+page, media pool clips, folders and current folder, stills, each item's
+versions and node count, project and timeline settings. Reading two nodes
+at 33 and 65 points took 2.4 s.
+
+In the Grade window of a windowed Resolve Studio 21.1.1 on Windows
+(`tests/pictures_resolve.py`, the same chart as a clip on a timeline, 18 of
+18 checks), each picture was compared with Resolve's still of the clip
+graded with the same look by the grade (no correction, no skin node), at
+160 x 90. Away from edges (about 10,460 of 14,400 pixels) every look was
+within 1 level:
+
+| Look | Output gamma | CST OUT | Mean, all pixels | Mean away from edges |
+|---|---|---|---|---|
+| Kodak Vision3 250D 5207 | Gamma 2.4 | Resolve's own | 0.37 | 0.11 |
+| Fujifilm Eterna 250D 8563 | Gamma 2.4 | Resolve's own | 0.35 | 0.11 |
+| Kodak 2383 print | Gamma 2.4 | NOLGIA's display DCTL | 0.71 | 0.12 |
+| Kodak Vision3 250D 5207 | Rec.709-A | Resolve's own | 0.52 | 0.10 |
+| Fujifilm Eterna 250D 8563 | Rec.709-A | Resolve's own | 0.48 | 0.09 |
+| Kodak 2383 print | Rec.709-A | NOLGIA's display DCTL | 0.84 | 0.13 |
+
+The larger differences are on the chart's edges: a picture is made from
+the frame made small first, Resolve's still is graded first and made
+small after. The preview of Kodak Vision3 500T 5219 at 30% was within 1
+level away from edges (mean 0.13). Reading the three lattices (CST IN for
+S-Log3, CST OUT at both gammas) took 4.8 s, from the Edit page. The
+project read before and after the pictures, the Output gamma change and
+the preview was the same.

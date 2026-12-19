@@ -461,12 +461,30 @@ class WindowTest(GradeTest):
         self.assertEqual(window.clip_cameras, {2: "dlog"})
         self.assertEqual(tree.rows[1].Text[1], "DJI D-Log / D-Gamut (set by you)")
         self.assertEqual(window.args("apply")["cameras"], {"2": "dlog"})
+        # The pictures read each clip as the list has it: clip 1 as found, clip 2 as set.
+        self.assertEqual(window.frame_cameras()[2], ("dlog", "set for this clip in the Camera list"))
+        self.assertEqual(window.frame_cameras()[1][0], "slog3")
         window.items["Looks"].__dict__["current"] = 0  # No look
         self.assertNotIn("cameras", window.args("look"))
         window.win.fire("Apply")
         self.assertTrue(window.items["GradeStatus"].Text.startswith("Graded 2 clips"), window.items["GradeStatus"].Text)
         ofx = node(self.items[1], "CST IN")["params"]["ofx"]
         self.assertEqual((ofx["inputColorSpace"], ofx["inputGamma"]), cst.CAMERAS["dlog"])
+
+
+class FrameCameraTest(GradeTest):
+    """The look pictures' frame (gradewin.clip_frame) takes the clip's camera from the Camera row's list."""
+
+    def test_the_list_over_the_clips_metadata(self):
+        from nolgia_resolve import gradewin
+        ops = self.ops(self.clip("DJI_0004.MP4", 0, "dlog", {"Camera Manufacturer": "DJI"}))
+        frame = gradewin.clip_frame(ops, "auto", clips={1: ("dlog", "set for this clip in the Camera list")})
+        self.assertEqual(frame.source["camera"], "dlog")
+        self.assertIn("set for this clip in the Camera list", frame.what)
+        # A log only its maker's LUT converts is read as Rec.709 for the pictures, and says so.
+        frame = gradewin.clip_frame(ops, "auto", clips={1: ("dlogm", "set for this clip in the Camera list")})
+        self.assertEqual(frame.source["camera"], "rec709")
+        self.assertIn("the pictures read it as Rec.709", frame.what)
 
 
 class ArgsTest(unittest.TestCase):
