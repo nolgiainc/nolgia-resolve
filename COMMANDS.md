@@ -52,7 +52,9 @@ The code sees `resolve`, `project_manager`, `project`, `media_pool`,
 `timeline` (the current one, or `None`), `fusion` and `result`. Result:
 `{value, stdout, stderr}`, where `value` is what the code put in `result`,
 made JSON (Resolve objects become their names). A failure returns the
-traceback in `error`. The code runs on the plugin's own thread, one command
+traceback in `error`. Each run starts afresh, at the top level of a module:
+a NameError adds the names the run had (anything an earlier run defined is
+gone), and `return` outside a function adds to set `result` instead. The code runs on the plugin's own thread, one command
 at a time; `nolgia_resolve.disconnect()` and `nolgia_resolve.close_window()`
 switch NOLGIA off from code.
 
@@ -216,7 +218,7 @@ costs no NOLGIA credits.
 
 | Argument | |
 |---|---|
-| `action` | `apply` (default), `look`, `looks` or `inspect` |
+| `action` | `apply` (default), `look`, `looks`, `inspect` or `fx` (see "Resolve FX (`fx`)" below) |
 | `clips` | `all` (default), `selected`, `current`, or clip numbers `[1, 3]` (1 is the first clip in timeline order, as the Color page numbers them) |
 | `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
 | `transform` | `native` (default): CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve FX); `dctl`: NOLGIA's own DCTLs, as before. See "CST IN and CST OUT" below |
@@ -243,7 +245,7 @@ costs no NOLGIA credits.
 | `trust_white` | clip numbers `[3]` whose own white the correction uses even when it is far from the others' (see "Left as shot" below) |
 | `frames` | frames measured per clip, 1 to 5 (default 3) |
 
-`apply` and `look` change clips, so they wait in the NOLGIA window for the
+`apply`, `look` and `fx` change clips, so they wait in the NOLGIA window for the
 person's **Grade clips** click (the request window's rules: buttons on after a
 second, only a click made after that counts); with no window open they do not
 run. `looks` and `inspect` only read.
@@ -498,7 +500,63 @@ path}`; and `official_free_luts`: the makers' own free LUT pages (Fujifilm,
 ARRI, Panasonic, RED, Nikon), links only, with `official_note`.
 
 **`inspect`.** Per clip: the camera log found and how, the current color
-version and its nodes (label, LUT, tools); and the project's colour science.
+version and its nodes (label, LUT, tools, and `fx`: the Resolve FX on it, by
+name); and the project's colour science. Scripting names a Resolve FX
+(`GetToolsInNode`) but cannot read its settings, so for up to 10 clips a call
+that have one, inspect grabs a gallery still of the clip, exports it as .drx,
+deletes the still and decodes the clip's grade from the file: each node with
+a Resolve FX gets `fx_settings` (for the Color Space Transform, the plain
+names below), and the clip gets `conversions` (the nodes that convert into the
+working space, out of it, or between two other spaces) and
+`double_conversion`. `fx_note` on the answer says how the settings were read.
+
+**Resolve FX (`fx`).** The command kind `grade_fx` is `grade` with `action:
+"fx"`: it puts DaVinci Resolve's own Color Space Transform on a node of each
+clip's grade, which Resolve's scripting cannot do (it cannot add a node or set
+a Resolve FX). NOLGIA's API sends `grade_fx` for it, so a plugin without it
+refuses the kind instead of the action.
+
+| Argument | |
+|---|---|
+| `fx` | `Color Space Transform` (also `cst`), the one Resolve FX NOLGIA has mapped; any other is refused with that list |
+| `place` | `cst_in`, `cst_out`, `cst_in_and_out` (that node or both, in place of what is there) or `after` (a new node after the node labelled `after`) |
+| `after`, `label` | with `place: "after"`: the label to put it after, and the new node's label (default `CST`, up to 32 characters) |
+| `settings` | the transform's settings by name: `input_color_space`, `output_color_space` (`davinci_wide_gamut`, `rec709`, `rec2020`, `sgamut3cine`, `awg3`, `awg4`, `vgamut`, `cinema_gamut`, `bmd_wide_gamut`, `fgamut_c`, `dgamut`), `input_gamma`, `output_gamma` (`davinci_intermediate`, `gamma_2_4`, `rec709_a`, `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `dlog`, `nlog`), `tone_mapping` (`davinci`, `none`), `gamut_mapping` (`none`, `saturation_compression`), `max_input_nits`, `max_output_nits` (1 to 10000), `forward_ootf`, `inverse_ootf` |
+| `camera` | the log CST IN converts from, when NOLGIA cannot tell |
+| `clips` | as for `apply` |
+
+What it does, clip by clip:
+- A clip whose current version has NOLGIA's labelled nodes (one CST IN, one
+  CST OUT) keeps them as they are: NOLGIA reads the grade back from a gallery
+  still exported as .drx, every node with its own values, and writes it again
+  with the change. A clip with no NOLGIA grade gets NOLGIA's fourteen labelled
+  nodes, empty but for CST IN and CST OUT.
+- `cst_in_and_out` puts NOLGIA's own settings for the clip's camera on both
+  (the same as a new `apply` makes). `cst_in` and `cst_out` keep that node's
+  own settings when it already has the Color Space Transform, else NOLGIA's,
+  and change what `settings` names; CST IN must still convert into DaVinci
+  Wide Gamut / Intermediate and CST OUT out of it. The camera for CST IN is
+  `camera`, else the camera of NOLGIA's DCTL on CST IN, else the clip's own
+  (metadata, sidecar, name).
+- A NOLGIA DCTL on a replaced node is taken off; the node's other values
+  (its wheels, its key) stay. So a clip never converts twice.
+- `after` writes all four of the input and output color space and gamma it is
+  given; whatever else is not given Resolve sets itself (`left_to_resolve`).
+- In a new color version (`NOLGIA grade 2`, ...). The nodes are read back from
+  Resolve: same labels, no LUT on a replaced node, Resolve's Color Space
+  Transform on it. Anything else puts the clip back on its earlier version and
+  deletes the new one (the clip is in `skipped` with why).
+- Refused, by name: a colour managed or ACES project for `cst_in`, `cst_out`
+  and `cst_in_and_out` (Resolve converts the clip itself); a label not found or
+  found twice; a node tree that is not one row of serial nodes.
+
+Result: `{fx, place, settings, changed, skipped, say?, after?, label?,
+left_to_resolve?}`; per clip in `changed`: `version`, `your_version`, `from`,
+`changed` (each node's `was` and `now`), `nodes` (as read back), `conversions`
+and `double_conversion`. `say` names a Rec.709 clip with only one side
+swapped (its CST IN is the exact inverse of its CST OUT), a LOOK made to show
+through NOLGIA's display DCTL under Resolve's own CST OUT, and a clip that now
+converts more than once.
 
 The files live in `NOLGIA Grade` in Resolve's LUT folder (`CST IN`, `CST OUT`,
 `Corrections`, `Looks/<family>`, `Looks ACEScct/<family>`), written by the
