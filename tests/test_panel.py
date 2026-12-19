@@ -891,6 +891,73 @@ class PanelTest(unittest.TestCase):
         self.assertFalse(nolgia_resolve.open_window(None, self.fusion, self.bmd))
         self.assertEqual(len(self.bmd.dispatchers), 1, "a second window was made")
 
+    def desktop(self, **windows):
+        desk = fake_ui.Desktop([(0, 0, 1920, 1040)], windows)
+        patcher = mock.patch.object(panel_module.bringback, "system_desktop", lambda: desk)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return desk
+
+    def test_nolgia_chosen_again_restores_a_minimized_window_and_says_so(self):
+        import nolgia_resolve
+
+        desk = self.desktop(NOLGIA=(120, 60, 560, 920))
+        self.win.Show()
+        self.win.minimized = True
+        desk.windows["NOLGIA"]["minimized"] = True
+        self.assertFalse(nolgia_resolve.open_window(None, self.fusion, self.bmd))
+        self.assertFalse(self.win.minimized)
+        self.assertEqual(desk.front, "NOLGIA")
+        self.assertIn("NOLGIA chosen again: brought its window to the front (was minimized).", self.lines)
+
+    def test_nolgia_chosen_again_brings_a_window_off_screen_back(self):
+        import nolgia_resolve
+
+        desk = self.desktop(NOLGIA=(-3000, 2400, -2560, 3260))
+        self.win.Show()
+        nolgia_resolve.open_window(None, self.fusion, self.bmd)
+        self.assertEqual(desk.windows["NOLGIA"]["rect"], (0, 180, 440, 1040))
+        self.assertIn("NOLGIA chosen again: brought its window to the front (moved onto a screen).", self.lines)
+
+    def test_the_grade_button_brings_its_window_back(self):
+        desk = self.desktop(**{"NOLGIA Grade": (480, 80, 1340, 840)})
+        self.win.fire("Grade")
+        grade = self.fusion.UIManager.windows["com.nolgia.resolve.grade"]
+        self.assertTrue(grade.shown)
+        grade.minimized = True
+        desk.windows["NOLGIA Grade"]["rect"] = (9000, 5000, 9860, 5760)
+        self.win.fire("Grade")
+        self.assertFalse(grade.minimized)
+        self.assertEqual(desk.windows["NOLGIA Grade"]["rect"], (1060, 280, 1920, 1040))
+        self.assertEqual(desk.front, "NOLGIA Grade")
+
+    def test_nolgia_chosen_again_brings_an_open_grade_window_back_too_but_never_a_closed_one(self):
+        import nolgia_resolve
+
+        desk = self.desktop(**{"NOLGIA": (120, 60, 560, 920), "NOLGIA Grade": (480, 80, 1340, 840)})
+        self.win.Show()
+        self.win.fire("Grade")
+        grade = self.fusion.UIManager.windows["com.nolgia.resolve.grade"]
+        grade.minimized = True
+        desk.windows["NOLGIA Grade"]["rect"] = (-9000, 5000, -8140, 5760)
+        nolgia_resolve.open_window(None, self.fusion, self.bmd)
+        self.assertFalse(grade.minimized)
+        self.assertEqual(desk.windows["NOLGIA Grade"]["rect"], (0, 280, 860, 1040))
+        self.assertEqual(desk.front, "NOLGIA", "the NOLGIA window comes last, with the keyboard")
+        grade.Hide()
+        desk.windows["NOLGIA Grade"]["visible"] = False
+        nolgia_resolve.open_window(None, self.fusion, self.bmd)
+        self.assertFalse(grade.shown, "a closed Grade window stays closed")
+
+    def test_a_request_comes_back_without_taking_the_keyboard(self):
+        desk = self.desktop(**{"NOLGIA request": (-4000, -4000, -3320, -3700)})
+        self.sign_in()
+        self.controller.set_setting("ask_before_run", True)
+        self.command("run", {"code": "result = 1"})
+        self.tick_until(lambda: self.panel.request_shown is not None)
+        self.assertEqual(desk.windows["NOLGIA request"]["rect"], (0, 0, 680, 300))
+        self.assertIsNone(desk.front)
+
     def test_close_window_from_run_code(self):
         self.sign_in()
         cid = self.command("run", {"code": "import nolgia_resolve\nresult = nolgia_resolve.close_window()"})

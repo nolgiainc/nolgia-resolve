@@ -11,11 +11,13 @@ Resolve was busy does nothing, as everywhere in the NOLGIA window.
 import time
 import uuid
 
+from . import bringback
 from .core.commands import CommandError
 from .grading import colour as C
 from .grading import engine, looks, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
+GRADE_TITLE = "NOLGIA Grade"
 NO_FOCUS = {"NoFocus": True}
 CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
@@ -32,13 +34,11 @@ class GradeWindow(object):
         self.win = None
 
     def show(self):
+        """Open the window, or bring it back when it is open: out of the Dock
+        or taskbar, onto a screen, in front (bringback.py)."""
         if self.win is None:
             self.build()
-        self.win.Show()
-        try:
-            self.win.Raise()
-        except Exception:
-            pass
+        bringback.bring_back(self.win, GRADE_TITLE)
 
     def hide(self):
         if self.win is not None:
@@ -96,7 +96,7 @@ class GradeWindow(object):
             ui.Label({"ID": "NamesNote", "Text": looks.NON_AFFILIATION, "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, 36]}),
         ])
-        self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": "NOLGIA Grade",
+        self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": GRADE_TITLE,
                                         "Geometry": [480, 80, 860, 760], "MinimumSize": [520, 600]}, layout)
         items = self.items = self.win.GetItems()
         tree = items["Looks"]
