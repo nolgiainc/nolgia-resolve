@@ -37,7 +37,7 @@ MAX_BOX = 512 * 1024           # the most read from one box (an XML or a text)
 # Logs DaVinci Resolve 21.1.1's Color Space Transform does not have (its names, read from Resolve.exe, have no
 # D-Log M and no OM-Log): CST IN is the maker's own conversion LUT, from its log to Rec.709.
 MAKER_LUTS = {
-    "dlogm": {"name": "DJI D-Log M", "maker": "DJI", "lut": (r"d-?log[\s_-]?m(?![a-z])", r"dlogm"),
+    "dlogm": {"name": "DJI D-Log M", "maker": "DJI", "lut": (r"(?<![a-z])d-?log[\s_-]?m(?![a-z])",),
               "get": "DJI's own D-Log M to Rec.709 LUT, from the download page of the camera on DJI's site"},
     "omlog400": {"name": "OM System OM-Log400", "maker": "OM System", "lut": (r"om-?log\s?400",),
                  "get": "the OM-Log400 to BT.709 LUT that DaVinci Resolve installs in its LUT folder (Olympus), or "
@@ -47,28 +47,28 @@ MAKER_LUTS = {
 # A log named in text -> its camera. Order matters: D-Log M before D-Log, F-Log2 C before F-Log2 before F-Log, Log C4
 # before LogC, Canon Log 3 and 2 before Canon Log.
 LOG_WORDS = (
-    ("dlogm", (r"d-?log[\s_-]?m(?![a-z])", r"dlogm")),
+    ("dlogm", (r"(?<![a-z])d-?log[\s_-]?m(?![a-z])",)),
     ("omlog400", (r"om-?log",)),
     ("log3g10", (r"log3g10", r"log3-g10", r"red\s?wide\s?gamut", r"redwidegamut", r"\brwg\b")),
     ("logc4", (r"log\s?-?c\s?4", r"\bawg4\b", r"arri wide gamut 4")),
-    ("logc3", (r"log\s?-?c\s?3", r"logc(?!\s?4)", r"log-c(?!\s?4)", r"\bawg3\b", r"arri wide gamut 3")),
-    ("slog3", (r"s-?log\s?3",)),
-    ("vlog", (r"v-?log",)),
-    ("clog3", (r"c-?log\s?3", r"canon\s?log\s?3")),
-    ("clog2", (r"c-?log\s?2", r"canon\s?log\s?2")),
+    ("logc3", (r"log\s?-?c\s?3", r"logc(?![a-z]|\s?4)", r"log-c(?![a-z]|\s?4)", r"\bawg3\b", r"arri wide gamut 3")),
+    ("slog3", (r"(?<![a-z])s-?log\s?3",)),
+    ("vlog", (r"(?<![a-z])v-?log",)),
+    ("clog3", (r"(?<![a-z])c-?log\s?3", r"canon\s?log\s?3")),
+    ("clog2", (r"(?<![a-z])c-?log\s?2", r"canon\s?log\s?2")),
     ("bmdfilm5", (r"blackmagic design film", r"film gen\s?5", r"gen\s?5 film", r"\bbmd\s?film", r"blackmagic film")),
     ("applelog", (r"apple\s?log",)),
-    ("flog2c", (r"f-?log\s?2\s?c", r"f-?gamut\s?c")),
-    ("flog2", (r"f-?log\s?2",)),
-    ("flog", (r"f-?log",)),
-    ("dlog", (r"d-?log", r"d-?gamut")),
-    ("nlog", (r"n-?log",)),
+    ("flog2c", (r"(?<![a-z])f-?log\s?2\s?c", r"(?<![a-z])f-?gamut\s?c")),
+    ("flog2", (r"(?<![a-z])f-?log\s?2",)),
+    ("flog", (r"(?<![a-z])f-?log",)),
+    ("dlog", (r"(?<![a-z])d-?log", r"(?<![a-z])d-?gamut")),
+    ("nlog", (r"(?<![a-z])n-?log",)),
 )
 # Logs and signals NOLGIA has no CST IN for: refused by name, never taken for another.
 UNMAPPED = (
-    ("Sony S-Log2", (r"s-?log\s?2",)),
-    ("Sony S-Log", (r"s-?log(?!\s?[23])",)),
-    ("Leica L-Log", (r"l-?log",)),
+    ("Sony S-Log2", (r"(?<![a-z])s-?log\s?2",)),
+    ("Sony S-Log", (r"(?<![a-z])s-?log(?!\s?[23])",)),
+    ("Leica L-Log", (r"(?<![a-z])l-?log",)),
     ("Samsung Log", (r"samsung\s?log",)),
     ("REDlogFilm", (r"redlog\s?film",)),
     ("Canon Log", (r"canon\s?log(?!\s?[23])", r"\bc-?log(?!\s?[23])")),
@@ -100,7 +100,6 @@ MODEL_LOGS = (("DJI", r"\bosmo\b", "dlogm"),)
 # File name patterns -> the maker (a hint: never the gamma).
 NAME_PATTERNS = (
     (r"^dji_\d{4}", "DJI", "DJI_0001"),
-    (r"^dji_\d{14}_\d{4}", "DJI", "DJI_20250101120000_0001"),
     (r"^c\d{4}\.mp4$", "Sony", "C0001.MP4"),
     (r"^c\d{4}m01\.xml$", "Sony", "C0001M01.XML"),
 )
@@ -222,6 +221,7 @@ def container_facts(path, limit=MAX_BYTES):
                 return
             kind, at, length, header = h
             out["read"] += header
+            budget[0] -= header
             yield kind, at + header, at + length
             handle.seek(at + length)
 
@@ -407,6 +407,7 @@ def given(camera, how="given"):
 def ask_words(a, clip=None):
     """The question for a clip that is not sure: its name and its choices."""
     choices = " or ".join("%s (%s)" % (label(c), c) for c in a.get("choices") or ())
+    clip = clip or a.get("clip")
     who = ("clip %d%s" % (clip, " (%s)" % a["name"] if a.get("name") else "")) if clip else "this clip"
     return "Which is %s: %s?" % (who, choices) if choices else "Which camera log is %s?" % who
 
@@ -433,17 +434,19 @@ def identify_from(props, path, name):
             maker, _ = maker_of(text)
             if maker:
                 found["maker"] = maker
-                signals.append("maker %s (%s)" % (maker, where))
+                signals.append(where)
 
     # 1. Resolve's clip properties.
+    for key in ("Camera Manufacturer", "Camera Type"):
+        value = str(props.get(key) or "").strip()
+        if value:
+            maker_from(value, "DaVinci Resolve's %s %s" % (key, value))
+            if key == "Camera Type" and found["model"] is None:
+                found["model"] = value
     for key in CAMERA_PROPERTIES:
         value = str(props.get(key) or "").strip()
         if not value:
             continue
-        if key in ("Camera Manufacturer", "Camera Type"):
-            maker_from(value, "Resolve's %s %s" % (key, value))
-            if key == "Camera Type" and found["model"] is None:
-                found["model"] = value
         kind, cam = log_in_text(value)
         if kind == "unmapped":
             return unmapped(cam, "DaVinci Resolve's %s: %s" % (key, value), found)
@@ -528,8 +531,9 @@ def needs_picture(found, hints, signals):
         guess = model_log or (logs[0] if len(logs) == 1 else None)
         choices = ([model_log] if model_log else logs) + ["rec709"]
         if maker:
-            found_by = "a %s camera%s; no log named in its metadata" % (
-                maker, (" (%s)" % found["model"]) if found.get("model") else "")
+            found_by = "a %s camera%s by %s; no log named in its metadata" % (
+                maker, (" (%s)" % found["model"]) if found.get("model") else "", signals[0])
+            signals = signals[1:]
         else:
             found_by = "no camera log named in the clip's metadata, its file or its name"
     if signals:
@@ -645,13 +649,13 @@ def maker_lut(camera, entries, model=None):
     found = []
     for e in entries:
         text = (e.get("name", "") + " " + e.get("folder", "")).lower()
-        if not _find(spec["lut"], text) or not userluts.path_is_safe(e.get("path", "")):
-            continue
+        if not _find(spec["lut"], text) or "709" not in text or not userluts.path_is_safe(e.get("path", "")):
+            continue  # a conversion LUT names Rec.709 (or BT.709); a look made for the log does not
         if re.search(r"(?<![a-z])(log|cineon|linear|acescct|dwg)(?![a-z])\s*$", e.get("name", "").lower()):
             continue  # a LUT into a log, not out of it
         score = (0 if e.get("group") == userluts.INSTALLED else 1,
                  0 if model and model.lower() in text else 1,
-                 0 if re.search(r"709|rec", text) else 1, e.get("name", ""))
+                 e.get("name", ""))
         found.append((score, e))
     return sorted(found, key=lambda t: t[0])[0][1] if found else None
 

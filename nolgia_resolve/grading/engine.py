@@ -823,7 +823,9 @@ class Grader(object):
                 a = K.given(args["camera"], "given (`camera`)")
             else:
                 a = K.identify(item, call)
-            a["name"] = call(item, "GetName")
+            a.update(clip=n, name=call(item, "GetName"))
+            if not a["sure"]:
+                a["ask"] = K.ask_words(a)
             out[n] = a
         return out
 
@@ -875,6 +877,32 @@ class Grader(object):
             else:
                 answers[n] = K.decide(a, *self.picture_verdict(project, tl, facts, item, folder))
         return later
+
+    def clip_cameras(self, project, tl, clips, args, science):
+        """Each clip's camera answer with nothing in the project changed: its metadata, then the picture of each
+        ungraded clip that needs it (a still at a few frames; the playhead and the page are put back). A graded clip is
+        not measured here: a grade measures it in its new version."""
+        answers = self.camera_answers(clips, args)
+        if not any(a.get("measure") for a in answers.values()):
+            return answers
+        page = call(self.resolve, "GetCurrentPage")
+        before_tc = call(tl, "GetCurrentTimecode")
+        folder = tempfile.mkdtemp(prefix="nolgia-camera-")
+        try:
+            if science == "yrgb" and page and page != "color":
+                call(self.resolve, "OpenPage", "color")
+            items = dict(clips)
+            for n in self.measure_cameras(answers, clips, project, tl, self.ops.timeline_facts(tl), folder, science):
+                answers[n] = K.decide(answers[n], "unclear", "not measured: the clip has %s, and a still shows it "
+                                      "(a grade measures it in its new version, every node empty)"
+                                      % K.grade_on(items[n], tl, call, LABELS))
+        finally:
+            if before_tc:
+                self.ops.set_playhead(tl, before_tc)
+            shutil.rmtree(folder, ignore_errors=True)
+            if science == "yrgb" and page and page != "color":
+                call(self.resolve, "OpenPage", page)
+        return answers
 
     def maker_luts(self, answers, args, install=True):
         """{camera: {"path", "name", "dctl"}} for the clips whose camera only the maker's LUT converts (MAKER_LUTS),
@@ -985,16 +1013,8 @@ class Grader(object):
         before_tc = call(tl, "GetCurrentTimecode")
         folder = None
         clips = self.clips(tl, args["clips"])
-        answers = self.camera_answers(clips, args)
+        answers = self.clip_cameras(project, tl, clips, args, science)
         try:
-            if any(a.get("measure") for a in answers.values()):
-                folder = tempfile.mkdtemp(prefix="nolgia-inspect-")
-                if page != "color":
-                    call(self.resolve, "OpenPage", "color")
-                for n in self.measure_cameras(answers, clips, project, tl, self.ops.timeline_facts(tl), folder, science):
-                    answers[n] = K.decide(answers[n], "unclear", "not measured: the clip has %s, and a still shows it "
-                                          "(a grade measures it in its new version, every node empty)"
-                                          % K.grade_on(dict(clips)[n], tl, call, LABELS))
             makers = self.maker_luts(answers, args, install=False) if science == "yrgb" else {}
             for n, item in clips:
                 version = call(item, "GetCurrentVersion", default={}) or {}
