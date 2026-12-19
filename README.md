@@ -175,6 +175,11 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   colourist's printer lights), measured from each clip's own frames; with a
   hero, each clip's white and level are matched to the hero's. **CONTRAST**
   and **SAT** are the Primaries' Contrast, Pivot and Saturation.
+- A clip that is dark or bright on its own, 1.5 stops or more from middle
+  gray after the correction, is named with its stops ("about 2 stops dark")
+  in the grade's answer and on the Grade window's status line. Nothing moves
+  for it: a night scene can be dark on purpose. To raise it, set its
+  EXPOSURE node, or ask NOLGIA for an exposure trim on that clip.
 - **REF TONE** and **REF COLOR** match the clip to one or more reference
   pictures: **Match to pictures** in the Grade window (**Add pictures**, or
   paste a path), or `reference` for an agent. DaVinci Resolve reads each

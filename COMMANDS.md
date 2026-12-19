@@ -394,6 +394,33 @@ a sentence for the person). The person balances it by eye on 02 BALANCE and 03
 EXPOSURE; or, when the palest bright thing in the shot really is white or
 grey, `trust_white` with the clip's number corrects it as measured.
 
+**Dark or bright on its own.** The correction evens clips against each other
+or matches them to a hero; it has no level of its own to aim at, so a lone
+clip three stops under gets no move. The grade names such a clip instead and
+moves nothing for it. Its level is the key the correction already measured
+(the mid tones' geometric mean in scene light, after CST IN), moved by the
+stops on its 03 EXPOSURE node (the correction's and `exposure_trim`), against
+middle gray (0.18 in scene light, 0.336 in DaVinci Intermediate). That node is
+an Offset in DaVinci Intermediate, which doubles scene light plus 0.0075 per
+stop, so in the shadows a stop of trim raises the key by more than a stop: a
+clip two stops under reaches middle gray with a trim of 1.8. At 1.5 stops
+or more either way, the clip gets `exposure_hint`: `stops` (negative is
+dark), `about` ("about 2 stops dark", one decimal at most), `key`, `say` and
+`grade_with`, the arguments that bring it to middle gray: `{clips: [n],
+exposure: "keep", exposure_trim}`. `exposure_trim` goes on every clip of a
+call, so that call grades the one clip on its own, and with `exposure: "keep"`
+the trim counts from the clip as shot; the trim stops at 3 stops either way (`trim_cut`),
+and `say` names the rest for the 03 EXPOSURE node by hand. The answer's own
+`exposure_hint` holds `clips`, `middle_gray`, `hint_stops` and `say`: one line
+per clip (ten at most) and a note that a night scene or a bright beach can sit
+there on purpose, so the raise is the person's word. With `match`, graded on
+its own a clip's color is balanced to its own white, not to the hero's; with
+`reference`, the level is read before 04 REF TONE. The NOLGIA Grade window
+says the same on its status line. With `correct: false`, or in a color
+managed project, nothing was measured and nothing is named. Each grade keeps
+its clips' levels on this computer (`exposure-levels.json` in NOLGIA's
+settings folder), by clip and color version, for `inspect`.
+
 **The finished picture (0.3.6).** Last, the grade reads what it made, as a colourist
 checks a grade on the scopes before calling it done: the same frames it
 measured (no extra frames), exported with every node on, so the Rec.709
@@ -439,8 +466,9 @@ seconds, cost, clips: [{clip, name, camera, camera_found_by, camera_sure,
 camera_label?, camera_maker?, camera_model?, camera_measured?, cst_in,
 cst_in_why?, cst_out?, version,
 your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
-residual_after_first_pass, second_pass?, left_as_shot?, finished_picture,
-nodes: [{node, label, lut}]}], left_as_shot?, finished_picture: {outside,
+residual_after_first_pass, second_pass?, left_as_shot?, exposure_hint?,
+finished_picture, nodes: [{node, label, lut}]}], left_as_shot?,
+exposure_hint?: {clips, middle_gray, hint_stops, say}, finished_picture: {outside,
 unread, say, table, trimmed?}, steps?: {on, held_top, exposure_trim_stops},
 recipe?: {name, filled, grain}, reference?: {pictures, strength, numbers, each,
 hero, matched, not_matched?, units, say}, note?, warning?}`; with `reference`
@@ -620,6 +648,12 @@ a Resolve FX gets `fx_settings` (for the Color Space Transform, the plain
 names below), and the clip gets `conversions` (the nodes that convert into the
 working space, out of it, or between two other spaces) and
 `double_conversion`. `fx_note` on the answer says how the settings were read.
+A clip whose current color version a NOLGIA grade made on this computer has
+`exposure_hint` when that grade named it (see "Dark or bright on its own"),
+with `from` saying which grade; the answer then has `exposure_hint` too.
+inspect measures nothing for it and changes nothing: scripting cannot read
+whether a node is on, so it reads the level that grade kept, and a change
+made by hand since is not seen.
 
 **Resolve FX (`fx`).** The command kind `grade_fx` is `grade` with `action:
 "fx"`: it puts DaVinci Resolve's own Color Space Transform on a node of each
