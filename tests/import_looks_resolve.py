@@ -703,7 +703,7 @@ result = {"enabled_index": int(gw.items["MadeFor"].CurrentIndex), "input": entry
 
     checks.check("close the NOLGIA window", closes)
     log = window_log()
-    numbers["log"] = [l for l in log.splitlines() if "Import a look" in l or "hit a bug" in l][-12:]
+    numbers["log"] = [l for l in log.splitlines() if "Import a" in l or "hit a bug" in l][-12:]
     if state["run"] is not None and state["run"].poll() is None:
         state["run"].kill()
     server.stop()
