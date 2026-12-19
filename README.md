@@ -240,7 +240,8 @@ Your choice is kept, and the picture, the preview, the grade and an agent's
 `lut` all use it. A LUT you import that names a log NOLGIA cannot read stays in
 the list without a picture until you set Made for. **Remove from the list**
 takes the picked LUT off the list; the file is not touched. Import it again to
-bring it back. A folder goes off the list with its last LUT.
+bring it back. A folder goes off the list with its last LUT. How the file
+dialogs work and what was measured in Resolve: `docs/import-looks.md`.
 
 ## Settings
 
