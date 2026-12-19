@@ -639,6 +639,8 @@ class Panel:
         self._arm_request()
         ctl = self.controller
         ctl.tick()
+        if self.gradewin is not None:
+            self.gradewin.tick()  # the look pictures, a few milliseconds at a time (NOL-2859)
         if self._scroll_to:
             self._scroll_thread()
         busy = (ctl.login is not None or (ctl.worker is not None and ctl.worker.busy_with is not None)

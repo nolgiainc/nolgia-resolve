@@ -16,8 +16,12 @@ KNOWN_PROPS = {
     # TextEdit: seen taking effect in Resolve 21.1.1's UIManager (2026-10-30,
     # with HasFocus() and IsActiveWindow() to read them back).
     "CheckBox": {"ID", "Text", "Weight", "Checked", "Hidden", "ToolTip", "FocusPolicy"},
+    # IconSize ([w, h]) on a Tree with TreeItem.Icon[column] = ui.Icon({"File": png}): the look pictures (NOL-2859),
+    # seen showing in Resolve 21.1.1's UIManager on Windows 11 (2026-12-18). A picture smaller than its place on the
+    # screen is drawn as a stretched square; a larger one is shrunk to fit with its shape kept (thumbs.framed).
+    # A probe that read IconSize and Icon back crashed that Resolve: set them, never read them.
     "Tree": {"ID", "Weight", "RootIsDecorated", "AlternatingRowColors", "SelectionMode", "ColumnCount", "Hidden",
-             "MinimumSize", "MaximumSize", "FocusPolicy"},
+             "MinimumSize", "MaximumSize", "FocusPolicy", "IconSize"},
     # HTML, PlaceholderText, MinimumSize, MaximumSize and Enabled: seen working
     # in Resolve 21.1.1's UIManager (2026-10-29), as were MoveCursor("End"),
     # EnsureCursorVisible(), ScrollToAnchor(name), SetFocus() and Clear().
@@ -148,6 +152,11 @@ class TreeItem:
     def __init__(self):
         self.Text = {}
         self.ToolTip = {}
+        self.Icon = {}
+
+
+class Icon(dict):
+    """ui.Icon({"File": path}): what the fake keeps of it is its file."""
 
 
 class Window:
@@ -246,6 +255,10 @@ class UIManager:
 
     def Font(self, props):
         return dict(props)
+
+    def Icon(self, props):
+        assert set(props) == {"File"}, props
+        return Icon(props)
 
     def FindWindow(self, window_id):
         win = self.windows.get(window_id)
