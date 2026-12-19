@@ -50,22 +50,64 @@ def tiff_layout(data):
             "start": tags[273]}
 
 
-def grid_of(data, layout, cols=GRID[0], rows=GRID[1]):
-    """(r, g, b) code values 0..1 on a cols x rows grid of the TIFF in data (tiff_layout tells where)."""
+def grid_of(data, layout, cols=GRID[0], rows=GRID[1], box=None):
+    """(r, g, b) code values 0..1 on a cols x rows grid of the TIFF in data (tiff_layout tells where). box: the part
+    of the frame to read, (x0, y0, x1, y1) in pixels, x1 and y1 not included (default: all of it)."""
     order, width, height = layout["order"], layout["width"], layout["height"]
     bits, spp, start = layout["bits"], layout["spp"], layout["start"]
+    x0, y0, x1, y1 = box or (0, 0, width, height)
     step = bits // 8
     scale = float((1 << bits) - 1)
     fmt = order + ("H" if step == 2 else "B")
     stride = width * spp * step
     grid = []
     for j in range(rows):
-        y = int((j + 0.5) * height / rows)
+        y = y0 + int((j + 0.5) * (y1 - y0) / rows)
         row = start + y * stride
         for i in range(cols):
-            p = row + int((i + 0.5) * width / cols) * spp * step
+            p = row + (x0 + int((i + 0.5) * (x1 - x0) / cols)) * spp * step
             grid.append(tuple(struct.unpack_from(fmt, data, p + k * step)[0] / scale for k in range(3)))
     return grid
+
+
+def content_box(data, layout, samples=256, inset=0.01):
+    """(x0, y0, x1, y1) in pixels: the frame without the even bars a picture of another shape is shown between
+    (rows and columns at the edges where every pixel read has the same value), a little inside them. None when
+    the whole frame is one even color."""
+    order, width, height = layout["order"], layout["width"], layout["height"]
+    bits, spp, start = layout["bits"], layout["spp"], layout["start"]
+    step = bits // 8
+    fmt = order + ("H" if step == 2 else "B")
+    stride = width * spp * step
+
+    def px(x, y):
+        p = start + y * stride + x * spp * step
+        return tuple(struct.unpack_from(fmt, data, p + k * step)[0] for k in range(3))
+
+    def even_row(y):
+        first = px(0, y)
+        return all(px(int((i + 0.5) * width / samples), y) == first for i in range(samples))
+
+    def even_column(x):
+        first = px(x, 0)
+        return all(px(x, int((j + 0.5) * height / samples)) == first for j in range(samples))
+
+    y0 = 0
+    while y0 < height and even_row(y0):
+        y0 += 1
+    if y0 >= height:
+        return None
+    y1 = height
+    while y1 > y0 and even_row(y1 - 1):
+        y1 -= 1
+    x0 = 0
+    while x0 < width and even_column(x0):
+        x0 += 1
+    x1 = width
+    while x1 > x0 and even_column(x1 - 1):
+        x1 -= 1
+    dx, dy = int((x1 - x0) * inset), int((y1 - y0) * inset)
+    return x0 + dx, y0 + dy, max(x0 + dx + 1, x1 - dx), max(y0 + dy + 1, y1 - dy)
 
 
 def _percentile(sorted_values, q):

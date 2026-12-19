@@ -16,9 +16,10 @@ clip from its own frames, the clips of a scene matched to one hero shot, and
 only then a film look at a strength. One tool does all of it,
 `nolgia_app_grade` (NOLGIA for DaVinci Resolve 0.3.0 and newer). It lands as
 labelled nodes in a new color version of each clip, named `NOLGIA grade`
-(01 CST IN, 02 BALANCE, 03 EXPOSURE, 04 CONTRAST, 05 SAT, then SKIN, LOOK and
+(01 CST IN, 02 BALANCE, 03 EXPOSURE, CONTRAST, SAT, then SKIN, LOOK and
 CST OUT; plugin 0.3.6 and newer also has LUMA SAT, HUE, VIGNETTE, SKY,
-HALATION and an empty GRAIN between SAT and LOOK), so the person keeps
+HALATION and an empty GRAIN between SAT and LOOK, and a plugin with the
+reference match has REF TONE and REF COLOR right after EXPOSURE), so the person keeps
 working on it by hand and their own grade stays in the clip's Versions menu.
 The look can be swapped, turned down or switched off at any time. The grading
 costs no NOLGIA credits.
@@ -146,8 +147,8 @@ them.
 - A LUT on their computer works the same way with `lut`. When the picture
   comes out wrong (washed out or crushed), the LUT expects another input:
   send it again with `lut_input` (`cineon`, `rec709`, or the camera log).
-- Less or more color or contrast under the look: 05 SAT (Primaries
-  Saturation) and 04 CONTRAST (Primaries Contrast) by hand, or an apply with
+- Less or more color or contrast under the look: SAT (Primaries
+  Saturation) and CONTRAST (Primaries Contrast) by hand, or an apply with
   `saturation` or `contrast` (1 is none, 0.85 is a little less), which makes
   a new version next to the first.
 - By hand: 02 BALANCE and 03 EXPOSURE are the Offset wheel; the look's

@@ -132,9 +132,11 @@ Every clip gets a new color version, **NOLGIA grade**, so your own grade
 stays in the clip's Versions menu. In it, labelled nodes you can keep
 working on:
 
-    CST IN > BALANCE > EXPOSURE > CONTRAST > SAT > LUMA SAT > HUE > SKIN
-      > VIGNETTE > SKY > HALATION > GRAIN > LOOK > CST OUT
+    CST IN > BALANCE > EXPOSURE > REF TONE > REF COLOR > CONTRAST > SAT
+      > LUMA SAT > HUE > SKIN > VIGNETTE > SKY > HALATION > GRAIN > LOOK
+      > CST OUT
 
+REF TONE and REF COLOR are empty unless you match to reference pictures.
 The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 [`COMMANDS.md`](COMMANDS.md) for them and for the `film print` recipe.
 
@@ -160,6 +162,18 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   colourist's printer lights), measured from each clip's own frames; with a
   hero, each clip's white and level are matched to the hero's. **CONTRAST**
   and **SAT** are the Primaries' Contrast, Pivot and Saturation.
+- **REF TONE** and **REF COLOR** match the clip to one or more reference
+  pictures: **Match to pictures** in the Grade window (**Add pictures**, or
+  paste a path), or `reference` for an agent. DaVinci Resolve reads each
+  picture on your computer, in a timeline of its own that is deleted after;
+  nothing is uploaded and it costs no credits. The window keeps the list on
+  this computer. REF TONE takes the clip's black, mid and white per channel
+  to the pictures'; REF COLOR takes its color in shadows, mids and highlights
+  to theirs, luma kept, and skin to their skin. Both are fitted on the clip
+  after BALANCE and EXPOSURE, so switching them off shows the corrected clip.
+  With a hero clip, the hero is matched and every clip gets the same match.
+  The Strength slider sets them as it sets the look, and the look pictures
+  and the preview show the match.
 - **SKIN** pulls skin hues onto the skin line (only skin hues move).
 - **LUMA SAT**, **HUE**, **VIGNETTE**, **SKY** and **HALATION**, when asked
   for: saturation against luma, hue bands, the corners, a gradient only the

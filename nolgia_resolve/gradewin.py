@@ -18,7 +18,7 @@ from . import bringback
 from .core.commands import CommandError
 from .grading import camera as K
 from .grading import colour as C
-from .grading import engine, lattice, looks, thumbs, userluts
+from .grading import engine, lattice, looks, reference, refmatch, thumbs, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
 GRADE_TITLE = "NOLGIA Grade"
@@ -46,6 +46,11 @@ MADE_FOR = userluts.made_for_choices()
 NOT_KNOWN = "Pick what it is made for"
 PICK_DIALOG = "Import a look: pick one or more .cube files"
 PICK_FOLDER_DIALOG = "Import a folder of looks (.cube files)"
+ADD_REF = "Add pictures"
+REMOVE_REF = "Remove picture"
+NO_REF = "None: no reference match"
+PICK_REF_DIALOG = "Match to pictures: pick one or more pictures"
+REF_FIT_PIXELS = 16000  # the pixels of a frame the pictures' reference match is fitted on (every nth)
 PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
 # The transform the window's grade uses (engine: Resolve's own Color Space Transform), so the pictures' too (NOL-2886).
 TRANSFORM = "native"
@@ -80,6 +85,12 @@ class GradeWindow(object):
         self.lattice_why = None   # why they are not read, in words
         self.approximate = False  # some picture shown uses NOLGIA's DCTL math in place of Resolve's own
         self.force_lattice = False  # Refresh asks DaVinci Resolve again after a refusal
+        # The reference pictures (NOL-2878): kept on this computer (reference.kept), read by DaVinci Resolve once.
+        self.ref_stats = None     # their numbers pooled (refmatch.stats), None until read
+        self.ref_key = None       # names the pictures and the CST IN they were read through
+        self.ref_why = None       # why they are not read, in words
+        self.ref_fits = {}        # (frame key, ref_key): the match fitted on that frame
+        self.ref_frames = {}      # (frame key, ref_key, strength): the frame as REF TONE and REF COLOR leave it
 
     def show(self):
         """Open the window, or bring it back when it is open: out of the Dock
@@ -159,6 +170,15 @@ class GradeWindow(object):
                             "SpecialValueText": "none (balance each clip)"}),
             ]),
             ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Match to pictures", "Weight": 0, "MinimumSize": [90, 0]}),
+                ui.ComboBox({"ID": "RefPictures", "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "AddRef", "Text": ADD_REF, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "RemoveRef", "Text": REMOVE_REF, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.LineEdit({"ID": "RefPath", "PlaceholderText": "Or paste the path of a picture",
+                             "FocusPolicy": {"ClickFocus": True}}),
+                ui.Button({"ID": "AddRefPath", "Text": ADD_PATH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
                 ui.CheckBox({"ID": "Correct", "Text": "Balance and expose each clip", "Checked": True,
                              "FocusPolicy": NO_FOCUS}),
                 ui.CheckBox({"ID": "Skin", "Text": "Skin line", "Checked": True, "FocusPolicy": NO_FOCUS}),
@@ -199,6 +219,7 @@ class GradeWindow(object):
         for column, width in enumerate((200, 260, 560)):
             clip_tree.ColumnWidth[column] = width
         self._show_cameras({})
+        self._fill_refs()
         for _key, label in SCOPES:
             items["Clips"].AddItem(label)
         auto = engine.cst.output_gamma()[0]
@@ -222,6 +243,9 @@ class GradeWindow(object):
         on.PreviewClip.Clicked = click("PreviewClip", lambda ev: self.preview_on_clip())
         on.FindCameras.Clicked = click("FindCameras", lambda ev: self.find_cameras())
         on.SetClipCamera.Clicked = click("SetClipCamera", lambda ev: self.set_clip_camera())
+        on.AddRef.Clicked = click("AddRef", lambda ev: self.add_refs())
+        on.RemoveRef.Clicked = click("RemoveRef", lambda ev: self.remove_ref())
+        on.AddRefPath.Clicked = click("AddRefPath", lambda ev: self._add_ref_path())
         on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._picked())
         on.Gamma.CurrentIndexChanged = self.panel._guard(lambda ev: self._gamma_changed())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
@@ -350,9 +374,10 @@ class GradeWindow(object):
             return None
         return frame.source.get("camera") or "rec709"
 
-    def picture_input(self, frame, source):
+    def picture_input(self, frame, source, match=None):
         """(the frame in DWG/DI, CST OUT, lattice.Pair) for a picture of `frame` with `source`'s look, as the grade
-        would convert it."""
+        would convert it; with `match` (a strength, 0 to 1) and reference pictures read, the frame as REF TONE and
+        REF COLOR at that strength leave it."""
         colors = self._colors()
         colors.transform, colors.output_gamma = TRANSFORM, self.picture_gamma()
         pair = colors.pair(self._frame_camera(frame), self.display.get(source.key, False))
@@ -363,6 +388,8 @@ class GradeWindow(object):
             if len(self.frames) > 4:
                 self.frames.pop(next(iter(self.frames)))
             self.frames[key] = converted
+        if match is not None:
+            converted = self._matched(converted, match)
         return converted, pair.cst_out, pair
 
     def lattices_needed(self, frame, ops):
@@ -417,6 +444,8 @@ class GradeWindow(object):
         """The Output gamma menu changed: the pictures and the preview follow it (CST OUT)."""
         if self.win is None or self.frame is None:
             return
+        if reference.kept():
+            self._read_refs()  # the pictures come in through the CST IN for this gamma
         ops = getattr(getattr(self.panel, "controller", None), "ops", None)
         needed = self.lattices_needed(self.frame, ops)
         if needed:
@@ -441,7 +470,7 @@ class GradeWindow(object):
         self.first_picture = None
         self.approximate = False
         for tag, (row, source) in enumerate(self.picture_rows):
-            frame, out, pair = self.picture_input(self.frame, source)
+            frame, out, pair = self.picture_input(self.frame, source, match=self.picture_strength())
             self.approximate = self.approximate or pair.approximate
             path = self.painter.add(tag, frame, source, self.picture_strength(), out)
             if path:
@@ -482,6 +511,8 @@ class GradeWindow(object):
         if self.want_frame:
             self.want_frame = False
             self._read_frame()
+            if reference.kept() and self.ref_stats is None:
+                self._read_refs()
             if self.want_lattice:
                 self._pictures_line(READING_CST)  # shown while the next tick reads them
             else:
@@ -598,6 +629,7 @@ class GradeWindow(object):
                 if getattr(self, "frame_note", None) and self.frame.source.get("kind") == "reference":
                     text = "Pictures show %s: %s." % (self.frame.what, self.frame_note.rstrip("."))
                 text += self.approximate_note()
+                text += self.ref_words()
                 if self.painter is not None and self.painter.busy:
                     text += " Making them: %d of %d." % (len(self.pictures), len(self.picture_rows))
         try:
@@ -648,6 +680,9 @@ class GradeWindow(object):
         hero = int(it["Hero"].Value)
         if hero:
             out["match"] = hero
+        refs = reference.kept()
+        if refs and action == "apply":
+            out["reference"] = refs
         if action == "apply":
             out["output_gamma"] = GAMMAS[max(0, int(it["Gamma"].CurrentIndex))][0]
             if self.clip_cameras:
@@ -805,6 +840,165 @@ class GradeWindow(object):
         self._follow_preview()
         self._status("%s is made for %s now: its picture, the preview and the grade use that, and NOLGIA keeps it."
                      % (e["name"], userluts.input_label(space)))
+
+    # ......................................................... reference pictures (NOL-2878)
+
+    def _fill_refs(self):
+        combo = self.items["RefPictures"]
+        combo.Clear()
+        pictures = reference.kept()
+        if not pictures:
+            combo.AddItem(NO_REF)
+        for p in pictures:
+            combo.AddItem(os.path.basename(p))
+        try:
+            combo.ToolTip = "\n".join(pictures) if pictures else NO_REF
+        except Exception:
+            pass
+
+    def add_refs(self):
+        """Add pictures: one or more pictures picked in DaVinci Resolve's own file dialog."""
+        picked = self._request(ADD_REF, lambda fusion: fusion.RequestFile("", "", {"FReqB_Multi": True,
+                                                                                  "FReqS_Title": PICK_REF_DIALOG}))
+        if picked is None:
+            return
+        if not picked:
+            self._status("No reference picture was added: no file was picked.")
+            return
+        self._add_refs(picked)
+
+    def _add_ref_path(self):
+        given = reference.clean(self.items["RefPath"].Text)
+        if not given:
+            self._status("Paste the path of a picture in the box, then %s. Or use %s." % (ADD_PATH, ADD_REF))
+            return
+        if self._add_refs([given]):
+            self.items["RefPath"].Text = ""
+
+    def _add_refs(self, given):
+        """Keep the pictures that are pictures on this computer (their paths, never the files), say what was not, and
+        read them. True when one came in."""
+        good, refused = reference.check(given)
+        before = reference.kept()
+        kept = reference.keep(before + good) if good else before
+        added = [p for p in kept if p not in before]
+        text = ""
+        if added:
+            text = "Reference picture%s added: %s. Correct and grade matches the clips to %s on the REF TONE and " \
+                   "REF COLOR nodes." % ("" if len(added) == 1 else "s", ", ".join(reference.names(added)),
+                                         "it" if len(kept) == 1 else "the %d pictures" % len(kept))
+        elif good:
+            text = "%s %s already in the list." % (", ".join(reference.names(good)), "is" if len(good) == 1 else "are")
+        if len(before) + len(good) > reference.MAX_PICTURES:
+            text += " NOLGIA keeps up to %d pictures." % reference.MAX_PICTURES
+        if refused:
+            text += " Not added: %s." % "; ".join("%s: %s" % (os.path.basename(p) or p, why) for p, why in refused[:3])
+        if added:
+            self._refs_changed()
+            if self.ref_why:
+                text += " They are not read yet (%s): the pictures show no match until they are." % self.ref_why
+        self._status(text.strip())
+        self.panel.log("Reference pictures: %s" % text.strip())
+        return bool(added)
+
+    def remove_ref(self):
+        """Remove picture: the picture shown in the list goes off it. The file stays where it is."""
+        pictures = reference.kept()
+        index = int(self.items["RefPictures"].CurrentIndex)
+        if not pictures or not 0 <= index < len(pictures):
+            self._status("There is no reference picture to remove.")
+            return
+        gone = pictures.pop(index)
+        reference.keep(pictures)
+        self._refs_changed()
+        self._status("Removed %s from the reference pictures. The file stays where it is.%s" % (
+            os.path.basename(gone), "" if pictures else " The grade is not matched to pictures now."))
+
+    def _refs_changed(self):
+        self._fill_refs()
+        self._read_refs()
+        if self.frame is not None:
+            self._queue_pictures()
+        self._follow_preview()
+
+    def _read_refs(self):
+        """The kept pictures' numbers for the pictures and the preview: from this computer's cache, else DaVinci
+        Resolve reads them (reference.read) through the CST IN a Rec.709 clip gets in this window's grade."""
+        pictures = reference.kept()
+        self.ref_fits, self.ref_frames = {}, {}
+        self.ref_stats = self.ref_key = self.ref_why = None
+        if not pictures:
+            return
+        gamma = self.picture_gamma()
+        tag = "%s|%s" % (TRANSFORM, engine.cst.output_gamma(gamma)[0])
+        grids = dict((p, reference.cached(p, tag)) for p in pictures)
+        missing = [p for p in pictures if grids[p] is None]
+        if missing:
+            ops = getattr(getattr(self.panel, "controller", None), "ops", None)
+            if ops is None:
+                self.ref_why = "NOLGIA is not connected to DaVinci Resolve to read them"
+                return
+            grader = engine.Grader(ops, self.panel.log)
+            try:
+                project = ops.project()
+                science, mode = grader.project_science(project)
+                if science != "yrgb":
+                    self.ref_why = "the project is colour managed (%s)" % mode
+                    return
+                self._status("Reading the reference picture%s in DaVinci Resolve..." % ("" if len(missing) == 1 else "s"))
+                node_in = grader.transforms("rec709", science, {"transform": TRANSFORM, "output_gamma": gamma}, {})[0]
+                for path, grid in reference.read(ops, missing, node_in, self.panel.log):
+                    grids[path] = grid
+                    reference.store(path, tag, grid)
+            except CommandError as err:
+                self.ref_why = str(err)
+                self._status("NOLGIA could not read the reference pictures: %s" % err)
+                return
+            except Exception as err:  # the pictures never break the window
+                self.ref_why = "DaVinci Resolve raised an error (%s)" % err
+                self.panel.log("Reference pictures: reading them raised: %r" % err)
+                return
+        stats = refmatch.stats([grids[p] for p in pictures])
+        if not stats.get("ok"):
+            self.ref_why = stats.get("why")
+            return
+        self.ref_stats = stats
+        self.ref_key = reference.key_of(pictures, tag)
+
+    def _matched(self, frame, strength):
+        """The frame (in DWG/DI) as REF TONE and REF COLOR at `strength` would leave it: the match fitted on this
+        frame to the kept pictures, as the grade fits it on a clip. The frame itself when there is no match."""
+        if self.ref_stats is None or strength <= 0.0:
+            return frame
+        fit = self.ref_fits.get((frame.key, self.ref_key))
+        if fit is None:
+            every = max(1, len(frame.pixels) // REF_FIT_PIXELS)
+            fit = refmatch.fit([frame.pixels[::every]], self.ref_stats)
+            if len(self.ref_fits) > 4:
+                self.ref_fits.pop(next(iter(self.ref_fits)))
+            self.ref_fits[(frame.key, self.ref_key)] = fit
+        if not fit.get("ok"):
+            return frame
+        key = (frame.key, self.ref_key, round(strength, 3))
+        matched = self.ref_frames.get(key)
+        if matched is None:
+            matched = thumbs.Frame(frame.width, frame.height,
+                                   [tuple(refmatch.match_python(p, fit, strength)) for p in frame.pixels], frame.what,
+                                   key="%s|ref %s at %.3f" % (frame.key, self.ref_key, strength), source=frame.source)
+            if len(self.ref_frames) > 6:
+                self.ref_frames.pop(next(iter(self.ref_frames)))
+            self.ref_frames[key] = matched
+        return matched
+
+    def ref_words(self):
+        """What the pictures say of the reference match, "" when there are no reference pictures."""
+        pictures = reference.kept()
+        if not pictures:
+            return ""
+        if self.ref_stats is None:
+            return " Not matched to the reference picture%s: %s." % (
+                "" if len(pictures) == 1 else "s", (self.ref_why or "not read yet").rstrip("."))
+        return " Matched to %s." % (", ".join(reference.names(pictures)))
 
     def _open_page(self):
         sel = self._selected_row()
@@ -1126,6 +1320,14 @@ def summary(result, action, seconds):
     elif result.get("lut"):
         parts.append("%s at %d%%" % (result["lut"]["name"], round((result.get("strength") or 1) * 100)))
     text = ", ".join(parts) + "."
+    if result.get("reference"):
+        ref = result["reference"]
+        text += " Matched %d clip%s to %s on REF TONE and REF COLOR at %d%%." % (
+            len(ref.get("matched") or []), "" if len(ref.get("matched") or []) == 1 else "s",
+            ", ".join(os.path.basename(p) for p in ref.get("pictures") or []), round((ref.get("strength") or 1) * 100))
+        if ref.get("not_matched"):
+            text += " Not matched: clip%s %s." % ("" if len(ref["not_matched"]) == 1 else "s",
+                                                  ", ".join(str(n) for n in ref["not_matched"]))
     if result.get("output_gamma"):
         text += " CST OUT: Rec.709, %s (%s)." % (result["output_gamma"]["used"], result["output_gamma"]["chosen_by"])
     moved = ["clip %d: exposure %+.2f stop" % (c["clip"], c.get("exposure_stops") or 0) for c in clips

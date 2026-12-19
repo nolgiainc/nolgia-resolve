@@ -227,6 +227,7 @@ costs no NOLGIA credits.
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
+| `reference` | with `apply` or `inspect`: the path of a picture on this computer, or a list of up to 12, for the grade to match on REF TONE and REF COLOR (see "Reference match" below). With `match`, the hero is matched and every clip gets the hero's match. Only in a project that is not colour managed |
 | `look` | a look's slug or name from the library, or `none` |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
 | `lut_input` | what that LUT takes in: `auto` (default: what the person set under Made for in the Grade window, else read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |
@@ -254,7 +255,7 @@ run. `looks` and `inspect` only read.
 
 **`apply`.** Each clip gets a new local color version, `NOLGIA grade` (then
 `NOLGIA grade 2`, ...), so the person's own grade stays in the clip's Versions
-menu. In it, through `Graph.ApplyGradeFromDRX`, fourteen labelled serial nodes
+menu. In it, through `Graph.ApplyGradeFromDRX`, sixteen labelled serial nodes
 (the plugin finds them by label). A step that is not asked for is an empty
 node with its label, as SKIN is with `skin: false`:
 
@@ -263,17 +264,19 @@ node with its label, as SKIN is with `skin: false`:
 | 01 CST IN | the camera log to DaVinci Wide Gamut / DaVinci Intermediate: DaVinci Resolve's own Color Space Transform, tone mapping DaVinci (see "CST IN and CST OUT"); with `transform: "dctl"` NOLGIA's DCTL, which gives the same picture as Resolve's own colour management with no tone mapping; for Rec.709 clips under a film print look, the DCTL with the top held (see "Film steps") |
 | 02 BALANCE | white balance on the Offset wheel, per channel (a CDL offset in log) |
 | 03 EXPOSURE | exposure on the Offset wheel (one stop is 0.0733 in DaVinci Intermediate), with `exposure_trim` on top |
-| 04 CONTRAST | Primaries Contrast and Pivot |
-| 05 SAT | Primaries Saturation |
-| 06 LUMA SAT | `luma_sat` (a DCTL) |
-| 07 HUE | `hue_bands` (a DCTL) |
-| 08 SKIN | the skin line DCTL (skin hues only) |
-| 09 VIGNETTE | `vignette` (a DCTL) |
-| 10 SKY | `sky` (a DCTL that reads the pixels around) |
-| 11 HALATION | `halation` (a DCTL that reads the pixels around) |
-| 12 GRAIN | always empty: the place for grain added by hand, before the look |
-| 13 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
-| 14 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709, Rec.709-A on macOS and Gamma 2.4 on Windows and Linux (`output_gamma`): DaVinci Resolve's own Color Space Transform, set as Resolve's own DaVinci output transform; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
+| 04 REF TONE | `reference`: the clip's black, mid and white per channel taken to the reference pictures' (a DCTL) |
+| 05 REF COLOR | `reference`: the clip's color in shadows, mids and highlights taken to the reference pictures', luma kept (a DCTL) |
+| 06 CONTRAST | Primaries Contrast and Pivot |
+| 07 SAT | Primaries Saturation |
+| 08 LUMA SAT | `luma_sat` (a DCTL) |
+| 09 HUE | `hue_bands` (a DCTL) |
+| 10 SKIN | the skin line DCTL (skin hues only) |
+| 11 VIGNETTE | `vignette` (a DCTL) |
+| 12 SKY | `sky` (a DCTL that reads the pixels around) |
+| 13 HALATION | `halation` (a DCTL that reads the pixels around) |
+| 14 GRAIN | always empty: the place for grain added by hand, before the look |
+| 15 LOOK | the look at its strength: a DCTL that applies the look's .cube with `DEFINE_LUT` and mixes it |
+| 16 CST OUT | DaVinci Wide Gamut / Intermediate to Rec.709, Rec.709-A on macOS and Gamma 2.4 on Windows and Linux (`output_gamma`): DaVinci Resolve's own Color Space Transform, set as Resolve's own DaVinci output transform; NOLGIA's display DCTL (a filmic tone curve, exactly invertible) with `transform: "dctl"` and under a look that ends on a display picture |
 
 White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
@@ -282,6 +285,28 @@ skin when the two agree within half a stop. A second measurement after the
 first pass corrects what is left. In a colour managed or ACES project CST IN
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
+
+**Reference match (`reference`).** DaVinci Resolve reads each picture on
+this computer: a bin and a timeline of their own, the picture graded with the
+CST IN a Rec.709 clip gets in this grade (the exact inverse of its CST OUT),
+exported as a 16-bit still and read in DaVinci Wide Gamut / Intermediate;
+then they are deleted and the person's timeline, playhead, bin and page are
+put back. Nothing is uploaded. Bars around a picture of another shape than the
+timeline are left out. Several pictures are one sample, each weighted the
+same. After BALANCE and EXPOSURE are set (and checked), each clip is measured
+as corrected and the match is fitted: REF TONE takes each channel's 2nd, 50th
+and 98th percentile (black, mid, white) to the pictures' with a monotone curve;
+REF COLOR takes the chroma (b - y, r - y) mean and spread in three luma bands
+(the pictures' own thirds) to theirs with a 2 x 2 map per band, luma kept, and
+pulls the clip's skin to their skin when both have skin. Moves are held: two
+stops a point, slopes 0.33 to 3, spreads x0.5 to x2, chroma means 0.08, skin
+0.04. Each node is a DCTL in NOLGIA Grade/Steps with its numbers in its header
+(one line is the fit as JSON) and `strength` in it. With `match`, the hero is
+fitted and every clip gets its two files. The clip is measured again with the
+two nodes on: `reference_match` has `before` and `after` (black, mid and white
+per channel, chroma per band, skin) and their `gap` from the pictures. A
+picture DaVinci Resolve cannot read stops the grade before anything changes.
+`inspect` with `reference` reads the pictures' numbers only.
 
 **CST IN and CST OUT (`transform`).** By default both are DaVinci Resolve's
 own Color Space Transform (Resolve FX), written into the .drx as Resolve
@@ -413,7 +438,10 @@ your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
 residual_after_first_pass, second_pass?, left_as_shot?, finished_picture,
 nodes: [{node, label, lut}]}], left_as_shot?, finished_picture: {outside,
 unread, say, table, trimmed?}, steps?: {on, held_top, exposure_trim_stops},
-recipe?: {name, filled, grain}, note?, warning?}`. `exposure_stops` is what
+recipe?: {name, filled, grain}, reference?: {pictures, strength, numbers, each,
+hero, matched, not_matched?, units, say}, note?, warning?}`; with `reference`
+each clip also has `reference_match: {matched, fitted_on, tone_dctl,
+color_dctl, before, after, gap_before, gap_after, capped?}`. `exposure_stops` is what
 the correction set; `exposure_trim` is on top of it. A clip's own `cst_out`
 is there when it differs from the answer's (a camera that comes in through its
 maker's LUT). When `camera` is `auto` and NOLGIA is not sure of a clip's
@@ -608,7 +636,7 @@ What it does, clip by clip:
 - A clip whose current version has NOLGIA's labelled nodes (one CST IN, one
   CST OUT) keeps them as they are: NOLGIA reads the grade back from a gallery
   still exported as .drx, every node with its own values, and writes it again
-  with the change. A clip with no NOLGIA grade gets NOLGIA's fourteen labelled
+  with the change. A clip with no NOLGIA grade gets NOLGIA's sixteen labelled
   nodes, empty but for CST IN and CST OUT.
 - `cst_in_and_out` puts NOLGIA's own settings for the clip's camera on both
   (the same as a new `apply` makes). `cst_in` and `cst_out` keep that node's

@@ -227,7 +227,8 @@ class ZstdTest(unittest.TestCase):
 class ReadTreeTest(unittest.TestCase):
     def test_resolves_own_still(self):
         nodes = drx.read_tree(drx.read_still(still_text(fixture()["stills"]["slog3_native_cst"]["body_hex"])))
-        self.assertEqual([n.label for n in nodes], list(engine.LABELS))
+        # graded before REF TONE and REF COLOR came (NOL-2878): the tree of that time
+        self.assertEqual([n.label for n in nodes], [l for l in engine.LABELS if l not in engine.REF_LABELS])
         self.assertEqual(nodes[0].ofx(), dict(cst.cst_in("slog3").ofx.params, plugin=cst.PLUGIN))
         self.assertEqual(nodes[-1].ofx(), dict(cst.cst_out().ofx.params, plugin=cst.PLUGIN))
         self.assertEqual(nodes[7].lut(), "NOLGIA Grade\\Corrections\\Skin.dctl")
@@ -452,7 +453,7 @@ class FxGraderTest(unittest.TestCase):
             self.assertEqual(clip["conversions"], [
                 {"node": 1, "label": "CST IN", "by": "Color Space Transform", "converts": "in",
                  "read_back": {"lut": "", "fx": "Color Space Transform"}},
-                {"node": 14, "label": "CST OUT", "by": "Color Space Transform", "converts": "out",
+                {"node": len(engine.LABELS), "label": "CST OUT", "by": "Color Space Transform", "converts": "out",
                  "read_back": {"lut": "", "fx": "Color Space Transform"}}])
             self.assertFalse(clip["double_conversion"])
             # The still is gone from the gallery.
@@ -528,7 +529,7 @@ class FxGraderTest(unittest.TestCase):
         self.assertEqual(labels(item), list(engine.LABELS))
         self.assertIn("the clip had no NOLGIA grade", out["changed"][0]["from"])
         self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputColorSpace"], "SGAMUT3CINE_COLORSPACE")
-        self.assertEqual([n["params"] for n in item.nodes[1:-1]], [{}] * 12)  # every other node empty, SKIN too
+        self.assertEqual([n["params"] for n in item.nodes[1:-1]], [{}] * (len(engine.LABELS) - 2))  # SKIN too
 
     def test_a_new_node_after_a_label(self):
         self.graded_with_dctls()
@@ -536,7 +537,7 @@ class FxGraderTest(unittest.TestCase):
                     "output_color_space": "awg3", "output_gamma": "logc3", "tone_mapping": "none"}
         out = self.run_fx(place="after", after="sat", label="TO LOGC3", settings=settings, clips=[1])
         item = self.items[0]
-        self.assertEqual(labels(item)[3:7], ["CONTRAST", "SAT", "TO LOGC3", "LUMA SAT"])
+        self.assertEqual(labels(item)[5:9], ["CONTRAST", "SAT", "TO LOGC3", "LUMA SAT"])
         self.assertEqual(node(item, "TO LOGC3")["params"]["ofx"]["outputGamma"], "LOGC_EI800_GAMMA")
         self.assertEqual(out["changed"][0]["changed"][0]["was"], "a new node")
         self.assertEqual(out["left_to_resolve"]["gamut_mapping"], "None")

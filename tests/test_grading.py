@@ -1559,8 +1559,9 @@ class GraderTest(unittest.TestCase):
     # .............................................................. the node tree and the optional steps
 
     def test_the_tree_in_order_with_every_step_a_labelled_node(self):
-        self.assertEqual(engine.LABELS, ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN",
-                                         "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK", "CST OUT"))
+        self.assertEqual(engine.LABELS, ("CST IN", "BALANCE", "EXPOSURE", "REF TONE", "REF COLOR", "CONTRAST", "SAT",
+                                         "LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK",
+                                         "CST OUT"))
         args = engine.validate_args({"match": 3, "look": "kodak-2383-print-warm", "exposure_trim": 0.3, "vignette": -0.25,
                                      "luma_sat": {"shadows": 0.75, "shadow_end": 0.2}, "halation": 0.15,
                                      "hue_bands": [{"centre": 116, "sat": 1.25}], "sky": {"stops": -0.6}})
