@@ -619,8 +619,8 @@ class GradeWindow(object):
             out["output_gamma"] = GAMMAS[max(0, int(it["Gamma"].CurrentIndex))][0]
         look = self.selected_look()
         if isinstance(look, dict) and "official" in look:
-            raise CommandError("%s is a maker's free download: Open download page, save it, add its folder, then "
-                               "pick it under Your LUTs." % look["official"]["name"])
+            raise CommandError("%s is a maker's free download: Open download page, save it, then %s (or %s), and "
+                               "pick it under Your LUTs." % (look["official"]["name"], IMPORT_FOLDER, IMPORT_LOOK))
         if isinstance(look, dict):
             if look.get("unknown"):
                 raise CommandError("NOLGIA cannot tell what %s is made for: pick it under Made for first."
@@ -779,7 +779,8 @@ class GradeWindow(object):
         opener = getattr(self.panel, "_open", None)
         if opener:
             opener(sel[1]["url"])
-        self._status("Opened %s in your browser. Save the LUTs, then add their folder here." % sel[1]["url"])
+        self._status("Opened %s in your browser. Save the LUTs, then bring them in here with %s or %s."
+                     % (sel[1]["url"], IMPORT_FOLDER, IMPORT_LOOK))
 
     # ......................................................... running
 
