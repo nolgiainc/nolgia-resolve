@@ -294,7 +294,7 @@ class RefItem(FakeItem):
         return w, h, pixels
 
 
-class GradeTest(Settings):
+class GradeBase(Settings):
     def setUp(self):
         Settings.setUp(self)
         as_if_on(self, "win32")
@@ -319,6 +319,8 @@ class GradeTest(Settings):
     def grade(self, **given):
         return engine.Grader(self.ops).run(engine.validate_args(dict({"camera": "slog3"}, **given)))
 
+
+class GradeTest(GradeBase):
     def test_each_clip_is_matched_on_its_own_nodes(self):
         out = self.grade(reference=[self.warm])
         self.assertEqual(self.read, [([self.warm], "CST IN")])
@@ -392,6 +394,66 @@ class GradeTest(Settings):
 
 
 # ------------------------------------------------------------ the NOLGIA Grade window's row
+
+class LateItem(RefItem):
+    """A clip whose REF TONE and REF COLOR are drawn only from the `late`th frame on (Resolve compiles a new DCTL
+    the first time it draws it, and shows the frame without it until then)."""
+    late = 0
+
+    def frame(self):
+        if not self.all_on() and any(n["on"] and n["params"].get(drx.LUT_PATH) for n in self.nodes
+                                     if n["label"] in engine.REF_LABELS) and self.late > 0:
+            self.late -= 1
+            return FakeItem.frame(self)
+        return RefItem.frame(self)
+
+
+class SettleTest(GradeBase):
+    def setUp(self):
+        GradeBase.setUp(self)
+        self.items = [LateItem(i.name, i.start, i.end, i.gains, i.stops) for i in self.items]
+        self.ops = FakeOps(self.root, self.items)
+        patch = mock.patch.object(engine, "TWIN_WAIT", 0.0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_still_is_kept_once_two_exports_in_a_row_are_the_same(self):
+        class Ops(object):
+            def __init__(self, frames):
+                self.frames, self.exports = list(frames), 0
+
+            def _export_still(self, project, path):
+                self.exports += 1
+                if not self.frames:
+                    return False
+                with open(path, "wb") as handle:
+                    handle.write(self.frames.pop(0) if len(self.frames) > 1 else self.frames[0])
+                return True
+        path = os.path.join(self.dir, "still.tif")
+        ops = Ops([b"before", b"drawn", b"drawn"])
+        self.assertEqual((R.settled_still(ops, None, path), ops.exports), (b"drawn", 3))
+        ops = Ops([b"drawn"])
+        self.assertEqual((R.settled_still(ops, None, path), ops.exports), (b"drawn", 2))
+        self.assertIsNone(R.settled_still(Ops([]), None, path))
+
+    def test_the_frames_after_are_read_again_until_resolve_draws_the_match(self):
+        for item in self.items:
+            item.late = 4  # more than one settled still: the first reading after shows the clip without the match
+        out = self.grade(reference=[self.warm])
+        for item, clip in zip(self.items, out["clips"]):
+            m = clip["reference_match"]
+            self.assertNotIn("after_note", m)
+            self.assertLess(m["gap_after"]["tone"], m["gap_before"]["tone"])
+            self.assertEqual(item.late, 0)
+
+    def test_a_match_resolve_never_draws_is_said(self):
+        for item in self.items:
+            item.late = 10 ** 6
+        out = self.grade(reference=[self.warm])
+        for clip in out["clips"]:
+            m = clip["reference_match"]
+            self.assertIn("the numbers after may not be the match's", m["after_note"])
+            self.assertEqual(m["after"], m["before"])
 
 class WindowTest(Settings):
     def setUp(self):

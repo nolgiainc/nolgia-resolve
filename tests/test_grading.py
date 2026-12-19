@@ -1607,7 +1607,7 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(off, after * 2)  # the first measurement and the check after it
         self.assertEqual([e[1] for e in item.events if e[0] == "SetNodeEnabled" and e[2] is True], after)
         measured = [e for e in item.events if e[0] == "export" and not e[1]]
-        self.assertEqual(len(measured), 6)
+        self.assertEqual(len(measured), 12)  # 3 frames, twice; each still exported until two in a row are the same
 
         class Unlabelled(object):  # a graph whose labels do not read back: LABELS' own order is used
             def GetNumNodes(self):

@@ -85,7 +85,12 @@ TRANSFORMS = {"native": "native", "resolve": "native", "cst": "native", "colorsp
 LABELS = ("CST IN", "BALANCE", "EXPOSURE", "REF TONE", "REF COLOR", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN",
           "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK", "CST OUT")
 MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip is measured; the rest are switched off
-REF_LABELS = ("REF TONE", "REF COLOR")  # the match to reference pictures (NOL-2878): empty when none is given
+REF_LABELS = ("REF TONE", "REF COLOR")
+# The frames with REF TONE and REF COLOR on are read again (TWIN_TRIES times, TWIN_WAIT s apart) while their mean
+# difference from the nodes' Python twins is over TWIN_GAP (DI code values; the DCTLs and twins agree to ~0.0005).
+TWIN_GAP = 0.003
+TWIN_TRIES = 4
+TWIN_WAIT = 0.5  # the match to reference pictures (NOL-2878): empty when none is given
 # A recipe fills the general settings of a grade that was made and approved, each still overridable; a shot's own
 # settings (its exposure trim, hue bands, sky) are always given. "film print": golden hour daylight under a film print
 # look (a LUT that takes Cineon log, such as DaVinci Resolve's own Rec709 Kodak 2383 D65). Its grain (0.003) is not
@@ -711,7 +716,7 @@ class Grader(object):
             target = self.ops.offset_timecode(facts, offset)
             if not self.ops.set_playhead(tl, target):
                 continue
-            if not self.ops._export_still(project, path):
+            if R.settled_still(self.ops, project, path) is None:  # the frame as drawn, not the one before
                 continue
             try:
                 st = M.measure(M.read_tiff_grid(path))
@@ -1714,7 +1719,7 @@ class Grader(object):
             path = os.path.join(folder, "r%d.tif" % k)
             if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
                 continue
-            if not self.ops._export_still(project, path):
+            if R.settled_still(self.ops, project, path) is None:
                 continue
             try:
                 grids.append(M.read_tiff_grid(path))
@@ -1773,17 +1778,40 @@ class Grader(object):
             bal, exp = final[n]
             self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path,
                                              dict(steps or {}, **paths[n])), facts, folder, "ref%d" % n)
-            after = self.measured_grids(item, project, tl, facts, folder, args, MEASURED + REF_LABELS)
+            after, twin_gap = self.matched_grids(item, project, tl, facts, folder, args, before[n], fits[n])
             was = RM.stats(before[n], edges=pooled["edges"])
             now = RM.stats(after, edges=pooled["edges"]) if after else {"ok": False, "why": "no frame exported"}
             out[n] = {"matched": True, "fitted_on": ("clip %d, the hero" % hero) if hero else "this clip",
                       "tone_dctl": paths[n]["REF TONE"], "color_dctl": paths[n]["REF COLOR"],
                       "before": RM.numbers(was), "after": RM.numbers(now),
                       "gap_before": RM.gap(was, pooled), "gap_after": RM.gap(now, pooled)}
+            if twin_gap is not None and twin_gap > TWIN_GAP:
+                out[n]["after_note"] = ("DaVinci Resolve's frame still differed from the two nodes' own math after "
+                                        "%.0f s (mean %.4f), so the numbers after may not be the match's"
+                                        % (TWIN_WAIT * TWIN_TRIES, twin_gap))
             capped = {"tone": fit["tone"]["capped"], "color": fit["color"]["capped"]}
             if capped["tone"] or capped["color"]:
                 out[n]["capped"] = capped
         return out
+
+    def matched_grids(self, item, project, tl, facts, folder, args, before, fit):
+        """(grids, gap): the clip's frames with REF TONE and REF COLOR on, as DaVinci Resolve draws them, and their
+        mean difference from the two nodes' Python twins on the same frames before. A new DCTL is compiled the first
+        time it is drawn, and until then Resolve can show the frame without it, so the frames are read again, TWIN_WAIT
+        seconds apart, while they are further than TWIN_GAP from the twins."""
+        predicted = [[RM.match_python(p, fit, args["strength"]) for p in grid] for grid in before]
+        after, gap = [], None
+        for k in range(TWIN_TRIES + 1):
+            if k:
+                time.sleep(TWIN_WAIT)
+            after = self.measured_grids(item, project, tl, facts, folder, args, MEASURED + REF_LABELS)
+            if len(after) != len(predicted):
+                return after, None
+            diffs = [abs(a - b) for g, h in zip(after, predicted) for p, q in zip(g, h) for a, b in zip(p, q)]
+            gap = sum(diffs) / max(1, len(diffs))
+            if gap <= TWIN_GAP:
+                break
+        return after, gap
 
     def reference_words(self, args, ref, results, clips):
         """The answer's reference part: the pictures, their numbers (pooled and each), and what to read."""

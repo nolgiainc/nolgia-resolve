@@ -28,6 +28,10 @@ from . import measure as M
 HIDDEN = "NOLGIA reference pictures (temporary)"
 KINDS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".dpx", ".exr", ".tga", ".jp2", ".webp", ".heic")
 MAX_PICTURES = 12
+# A still is taken once DaVinci Resolve has drawn the frame: two exports in a row with the same pixels, at most
+# SETTLE_TRIES exports SETTLE_PAUSE seconds apart (settled_still).
+SETTLE_TRIES = 6
+SETTLE_PAUSE = 0.15
 
 
 # ------------------------------------------------------------------ the pictures kept on this computer
@@ -163,6 +167,32 @@ def _file_path(clip):
     return path or _call(clip, "GetClipProperty", "File Path", default="") or ""
 
 
+def _pixels(data):
+    try:
+        layout = M.tiff_layout(data)
+        return data[layout["start"]:]
+    except Exception:  # not a TIFF NOLGIA reads: the whole file
+        return data
+
+
+def settled_still(ops, project, path):
+    """The still at path as DaVinci Resolve shows the frame once it has drawn it: its bytes, or None when Resolve
+    exports nothing. Right after a grade is applied, a node switched or the timeline changed, Resolve 21.1.1's first
+    export can still hold the frame from before, so it exports until two in a row have the same pixels (at most
+    SETTLE_TRIES, SETTLE_PAUSE seconds apart) and keeps the last."""
+    last = None
+    for k in range(SETTLE_TRIES):
+        if k:
+            time.sleep(SETTLE_PAUSE)
+        if not ops._export_still(project, path):
+            return last
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if last is not None and _pixels(data) == _pixels(last):
+            return data
+        last = data
+    return last
+
 def read(ops, pictures, cst_in, log=lambda message: None):
     """[(path, grid in DI)] for each picture, in the order given: DaVinci Resolve imports them into a bin and a
     timeline of their own, grades each with `cst_in` (the grade's CST IN for Rec.709, a drx.Node) and exports it;
@@ -222,11 +252,9 @@ def read(ops, pictures, cst_in, log=lambda message: None):
             end = int(_call(item, "GetEnd", default=start + 1)) - facts["start"]
             if not ops.set_playhead(tl, ops.offset_timecode(facts, start + max(0, end - start) // 2)):
                 raise CommandError("DaVinci Resolve did not move to the reference picture %s" % os.path.basename(path))
-            still = os.path.join(folder, "ref%d.tif" % k)
-            if not ops._export_still(project, still):
+            data = settled_still(ops, project, os.path.join(folder, "ref%d.tif" % k))
+            if data is None:
                 raise CommandError("DaVinci Resolve did not export the reference picture %s" % os.path.basename(path))
-            with open(still, "rb") as handle:
-                data = handle.read()
             layout = M.tiff_layout(data)
             box = M.content_box(data, layout)
             if box is None:

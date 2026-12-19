@@ -15,11 +15,13 @@ NOLGIA Agent's tools send it. Run it alone, as a heavy job.
 3. The NOLGIA Grade window's own code (the plugin's gradewin, in ResolvePython, with the tests' stand-in UI and the
    real Resolve): the warm picture added, the look pictures and the preview of the clip under the playhead, each
    against DaVinci Resolve's own render of that clip graded with the same match (correct off, no look).
-4. grade apply without a reference: the corrected clip (nodes 04 on switched off) and the finished picture.
+4. grade apply without a reference, then the same with clip 1 the hero: the corrected clip (nodes 04 on switched off)
+   and the finished picture. Then what Resolve exports right after a node is switched (recorded, not judged).
 5. grade apply with each reference (warm; cool; the set of two with clip 1 as the hero; warm at 50%): the answer's
    numbers per clip (the reference's, the clip before and after), the same numbers read independently from stills
    exported with REF TONE and REF COLOR on, Resolve's render of the two DCTLs against their Python twins on the
-   corrected clip, and the finished picture with the two nodes switched off against the grade without a reference.
+   corrected clip, the correction (BALANCE and EXPOSURE) against the same grade without a reference, and the
+   finished picture with the two nodes switched off against that grade's.
 6. inspect with the cool picture: its numbers, the same as the grade read.
 7. Deletes the project, the files this run added to Resolve's LUT folder and the scratch folder, quits the Resolve it
    started and checks it is gone.
@@ -105,6 +107,43 @@ elif action == "export":
     out["labels"] = labels
     out["off"] = off
     out["version"] = (item.GetCurrentVersion() or {}).get("versionName")
+elif action == "stale":
+    # Does a still exported right after a node switch show the frame as switched? Pixels only (the TIFF's own
+    # header is the same for every still of one size).
+    project, tl, item = clip(arg["clip"])
+    resolve.OpenPage("color")
+    graph = item.GetNodeGraph()
+    labels = [graph.GetNodeLabel(i) for i in range(1, graph.GetNumNodes() + 1)]
+    off = [i for i, l in enumerate(labels, start=1) if l in arg["off"]]
+    fps = float(tl.GetSetting("timelineFrameRate"))
+    tl.SetCurrentTimecode(tc(fps, (item.GetStart() + item.GetEnd()) // 2))
+    time.sleep(1.0)
+    def grab(name):
+        p = os.path.join(arg["dir"], "stale_%s.tif" % name)
+        if os.path.exists(p):
+            os.remove(p)
+        project.ExportCurrentFrameAsStill(p)
+        with open(p, "rb") as h:
+            return h.read()[-1000000:]
+    rows = []
+    for k in range(arg.get("rounds", 3)):
+        on = grab("on")
+        for i in off:
+            graph.SetNodeEnabled(i, False)
+        a = grab("a")
+        b = grab("b")
+        time.sleep(1.0)
+        c = grab("c")
+        for i in off:
+            graph.SetNodeEnabled(i, True)
+        d = grab("d")
+        time.sleep(1.0)
+        e = grab("e")
+        rows.append({"first_after_switch_off_is_drawn": a == c, "first_is_the_frame_before": a == on,
+                     "second_is_drawn": b == c, "first_after_switch_on_is_drawn": d == e,
+                     "on_again_same_as_before": on == e, "off_differs_from_on": c != e})
+    out["rows"] = rows
+    out["ok"] = True
 elif action == "nodes":
     project, tl, item = clip(arg["clip"])
     graph = item.GetNodeGraph()
@@ -562,26 +601,43 @@ def main():
         checks.check("the window's picture and preview against Resolve's render of the same match", follow)
 
         def plain():
-            res = grade({"action": "apply", "camera": "rec709", "look": "none"})
-            state["plain"] = {n: (export(n, "plain_full_%d" % n), export(n, "plain_corrected_%d" % n,
-                                                                           off=[l for l in LABELS_AFTER]))
+            # Without a reference, and the same with clip 1 the hero (the set of two's grade has a hero).
+            for tag, extra in (("plain", {}), ("plainhero", {"match": 1})):
+                res = grade(dict({"action": "apply", "camera": "rec709", "look": "none"}, **extra))
+                state[tag] = {n: (export(n, "%s_full_%d" % (tag, n)),
+                                  export(n, "%s_corrected_%d" % (tag, n), off=[l for l in LABELS_AFTER]))
                               for n in (1, 2)}
-            numbers["plain"] = [{"clip": c["clip"], "balance_stops": c["balance_stops"],
+                numbers[tag] = [{"clip": c["clip"], "balance_stops": c["balance_stops"],
                                  "exposure_stops": c["exposure_stops"]} for c in res["clips"]]
-            assert "reference" not in res
+                state[tag + "_numbers"] = dict((c["clip"], (c["balance_stops"], c["exposure_stops"]))
+                                               for c in res["clips"])
+                assert "reference" not in res
 
-        checks.check("grade apply without a reference (the corrected clips)", plain)
+        checks.check("grade apply without a reference, and with clip 1 the hero (the corrected clips)", plain)
+
+        def stale():
+            res = run("stale", {"clip": 1, "off": LABELS_AFTER, "dir": native(work), "rounds": 3})
+            assert res["ok"], res
+            numbers["stills_right_after_a_node_switch"] = res["rows"]
+            print("  " + json.dumps(res["rows"]), flush=True)
+
+        checks.check("what Resolve exports right after a node is switched (recorded, not judged)", stale)
 
         def matched(tag, args, pictures):
             def go():
                 res = grade(dict({"action": "apply", "camera": "rec709", "look": "none"}, **args))
                 ref = res["reference"]
+                base = "plainhero" if args.get("match") else "plain"  # the same grade without the reference
                 entry = {"pictures": [os.path.basename(p) for p in ref["pictures"]], "reference": ref["numbers"],
                          "each": ref["each"], "strength": ref["strength"], "hero": ref["hero"], "clips": []}
                 for clip in res["clips"]:
                     n = clip["clip"]
                     m = clip["reference_match"]
                     assert m["matched"], m
+                    entry.setdefault("correction", []).append(
+                        {"clip": n, "balance_stops": clip["balance_stops"], "exposure_stops": clip["exposure_stops"],
+                         "same_as_without_a_reference": (clip["balance_stops"], clip["exposure_stops"]) ==
+                         tuple(state[base + "_numbers"][n])})
                     corrected = export(n, "%s_corrected_%d" % (tag, n), off=LABELS_AFTER)
                     on = export(n, "%s_ref_on_%d" % (tag, n), off=LABELS_AFTER[2:])
                     off_full = export(n, "%s_ref_off_full_%d" % (tag, n), off=["REF TONE", "REF COLOR"])
@@ -596,10 +652,11 @@ def main():
                     twin = [RM.color_python(RM.tone_python(p, tone, strength), color, strength)
                             for p in grid(corrected)]
                     diffs = sorted(abs(a - b) for p, q in zip(twin, grid(on)) for a, b in zip(p, q))
-                    plain_full, plain_corrected = state["plain"][n]
+                    plain_full, plain_corrected = state[base][n]
                     off_same = same_still(off_full, plain_full)
                     corrected_same = same_still(corrected, plain_corrected)
                     row = {"clip": n, "fitted_on": m["fitted_on"], "before": m["before"], "after": m["after"],
+                           "after_note": m.get("after_note"),
                            "gap_before": m["gap_before"], "gap_after": m["gap_after"], "capped": m.get("capped"),
                            "read_again": {"before": RM.numbers(before), "after": RM.numbers(after)},
                            "dctl_vs_twin_di": {"mean": round(sum(diffs) / len(diffs), 6),
@@ -609,6 +666,9 @@ def main():
                            "corrected_vs_no_reference": {"max_16bit_levels": corrected_same[0]},
                            "tone_dctl": m["tone_dctl"], "color_dctl": m["color_dctl"]}
                     entry["clips"].append(row)
+                    numbers.setdefault("matches", {})[tag] = entry
+                    save()
+                    assert entry["correction"][-1]["same_as_without_a_reference"], entry["correction"]
                     assert m["gap_after"]["tone"] < m["gap_before"]["tone"], row
                     assert off_same[0] == 0, row
                     assert corrected_same[0] == 0, row
