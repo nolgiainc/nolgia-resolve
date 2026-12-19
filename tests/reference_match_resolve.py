@@ -682,11 +682,14 @@ def main():
                     numbers.setdefault("matches", {})[tag] = entry
                     save()
                     assert entry["correction"][-1]["same_as_without_a_reference"], entry["correction"]
-                    # Closer to the pictures: the larger gap smaller, and neither tone nor chroma further by more
-                    # than 0.002 (a clip already at the pictures' tone keeps it within that).
+                    # A clip fitted on itself (each clip, or the hero) comes closer to the pictures: the larger gap
+                    # smaller, and neither tone nor chroma further by more than 0.002 (a clip already at the
+                    # pictures' tone keeps it within that). With a hero, the other clips get the hero's two nodes as
+                    # they are (hero_same): their numbers are recorded, not judged.
                     g0, g1 = m["gap_before"], m["gap_after"]
-                    assert max(g1["tone"], g1["chroma"]) < max(g0["tone"], g0["chroma"]), row
-                    assert g1["tone"] <= g0["tone"] + 0.002 and g1["chroma"] <= g0["chroma"] + 0.002, row
+                    if not args.get("match") or n == args["match"]:
+                        assert max(g1["tone"], g1["chroma"]) < max(g0["tone"], g0["chroma"]), row
+                        assert g1["tone"] <= g0["tone"] + 0.002 and g1["chroma"] <= g0["chroma"] + 0.002, row
                     assert off_same[0] == 0, row
                     assert corrected_same[0] == 0, row
                     assert diffs[-1] < 0.01, row
