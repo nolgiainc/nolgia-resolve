@@ -35,7 +35,9 @@ KNOWN_PROPS = {
     # (AddItem, CurrentIndex), a SpinBox (Minimum, Maximum, Value,
     # SpecialValueText at Minimum) and a Tree's CurrentItem().
     "Slider": {"ID", "Minimum", "Maximum", "Value", "Orientation", "FocusPolicy", "Weight"},
-    "ComboBox": {"ID", "FocusPolicy", "Weight"},
+    # Enabled on a ComboBox (a QWidget property, as on a Button): the Grade window's Made for (NOL-2862), off until
+    # one of the person's LUTs is picked in the list.
+    "ComboBox": {"ID", "FocusPolicy", "Weight", "Enabled"},
     "SpinBox": {"ID", "Minimum", "Maximum", "Value", "FocusPolicy", "SpecialValueText", "Weight"},
     "LineEdit": {"ID", "Text", "PlaceholderText", "FocusPolicy", "Weight"},
     "VGroup": {"Spacing", "Weight"},

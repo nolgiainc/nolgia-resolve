@@ -31,6 +31,16 @@ PICTURE = thumbs.SIZE  # each row's picture (NOL-2859): Tree.IconSize and TreeIt
 REFRESH = "Refresh pictures from the clip under the playhead"
 FOLLOW = "Pictures follow the Strength dial"
 PREVIEW_CLIP = "Preview on this clip"
+# The person's own looks (NOL-2862): .cube files picked with DaVinci Resolve's own file dialog (fusion.RequestFile, as in
+# Resolve's Workflow Integrations example) or a folder (fusion.RequestDir), read in place, never copied.
+IMPORT_LOOK = "Import a look"
+IMPORT_FOLDER = "Import a folder"
+REMOVE_LOOK = "Remove from the list"
+ADD_PATH = "Add"
+MADE_FOR = userluts.made_for_choices()
+NOT_KNOWN = "Not known: pick what it is made for"
+PICK_DIALOG = "Import a look: pick one or more .cube files"
+PICK_FOLDER_DIALOG = "Import a folder of looks (.cube files)"
 PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
 # The transform the window's grade uses (engine: Resolve's own Color Space Transform), so the pictures' too (NOL-2886).
 TRANSFORM = "native"
@@ -96,9 +106,17 @@ class GradeWindow(object):
                 ui.Button({"ID": "PreviewClip", "Text": PREVIEW_CLIP, "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.HGroup({"Weight": 0}, [
-                ui.LineEdit({"ID": "Folder", "PlaceholderText": "Add a folder of your LUTs (paste its path)",
+                ui.Button({"ID": "ImportLook", "Text": IMPORT_LOOK, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "ImportFolder", "Text": IMPORT_FOLDER, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "RemoveLook", "Text": REMOVE_LOOK, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Label({"Text": "Made for", "Weight": 0, "Alignment": {"AlignRight": True, "AlignVCenter": True},
+                          "MinimumSize": [90, 0]}),
+                ui.ComboBox({"ID": "MadeFor", "FocusPolicy": NO_FOCUS, "Enabled": False}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.LineEdit({"ID": "Folder", "PlaceholderText": "Or paste the path of a .cube file or a folder of them",
                              "FocusPolicy": {"ClickFocus": True}}),
-                ui.Button({"ID": "AddFolder", "Text": "Add folder", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                ui.Button({"ID": "AddFolder", "Text": ADD_PATH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
                 ui.Button({"ID": "OpenPage", "Text": "Open download page", "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.HGroup({"Weight": 0}, [
@@ -153,6 +171,9 @@ class GradeWindow(object):
         # so the window is on screen before DaVinci Resolve exports it.
         self.want_frame = True
         self._fill_tree()
+        items["MadeFor"].AddItem(NOT_KNOWN)
+        for _key, label in MADE_FOR:
+            items["MadeFor"].AddItem(label)
         for _key, label in CAMERAS:
             items["Camera"].AddItem(label)
         for _key, label in SCOPES:
@@ -168,11 +189,15 @@ class GradeWindow(object):
         on.LookOnly.Clicked = click("LookOnly", lambda ev: self._run("look"))
         on.InstallAll.Clicked = click("InstallAll", lambda ev: self._install_all())
         on.AddFolder.Clicked = click("AddFolder", lambda ev: self._add_folder())
+        on.ImportLook.Clicked = click("ImportLook", lambda ev: self.import_looks())
+        on.ImportFolder.Clicked = click("ImportFolder", lambda ev: self.import_folder())
+        on.RemoveLook.Clicked = click("RemoveLook", lambda ev: self.remove_look())
+        on.MadeFor.CurrentIndexChanged = self.panel._guard(lambda ev: self._made_for_changed())
         on.OpenPage.Clicked = click("OpenPage", lambda ev: self._open_page())
         on.RefreshPictures.Clicked = click("RefreshPictures", lambda ev: self.refresh_pictures())
         on.FollowStrength.Clicked = self.panel._guard(lambda ev: self._queue_pictures())
         on.PreviewClip.Clicked = click("PreviewClip", lambda ev: self.preview_on_clip())
-        on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._follow_preview())
+        on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._picked())
         on.Gamma.CurrentIndexChanged = self.panel._guard(lambda ev: self._gamma_changed())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
         return self.win
@@ -211,7 +236,9 @@ class GradeWindow(object):
         self._queue_pictures()
 
     def _add_lut_rows(self, entries=None):
-        """Resolve's own LUTs and the person's, under their own names, then the makers' free LUTs to download."""
+        """The person's LUTs first, beside NOLGIA's looks (NOL-2862), then Resolve's own, under their own names, then
+        the makers' free LUTs to download. A LUT the person imported or added with a folder is listed even when NOLGIA
+        cannot tell what it is made for (no picture until they pick it under Made for)."""
         tree = self.items["Looks"]
         if entries is None:
             try:
@@ -219,20 +246,20 @@ class GradeWindow(object):
             except Exception as err:  # a folder that cannot be read never breaks the window
                 self.panel.log("Could not list the LUTs on this computer: %s" % err)
                 entries = []
-        for e in entries:
-            if e["input"] == "unsupported" or e.get("output") == "dci-p3":
+        self.lut_rows = {}
+        mine = [e for e in entries if e["group"] == userluts.YOURS]
+        for e in mine + [e for e in entries if e["group"] != userluts.YOURS]:
+            if e.get("output") == "dci-p3" or (e["input"] == "unsupported" and not e.get("imported")):
                 continue
             row = tree.NewItem()
             row.Text[0] = e["group"]
             row.Text[1] = e["name"]
-            row.Text[2] = "%s. Takes %s. Your file: %s" % (e["folder"] or "LUT", e["input"], e["path"])
+            row.Text[2] = lut_words(e)
             row.ToolTip[2] = row.Text[2]
             tree.AddTopLevelItem(row)
             self.rows.append(("lut", e))
-            # as the grade lays it: anything but a working space LUT ends on a display picture (engine.look_path)
-            self._picture_row(row, self._source_key("lut", e),
-                              lambda e=e: thumbs.cube_source(e["path"], e["input"], e["name"]),
-                              e["input"] not in ("dwg", "acescct"))
+            self.lut_rows[userluts.same_path(e["path"])] = row
+            self._lut_picture(row, e)
         for item in userluts.OFFICIAL:
             row = tree.NewItem()
             row.Text[0] = "Free from the maker"
@@ -259,6 +286,15 @@ class GradeWindow(object):
         if kind == "lut":
             return "lut:%s:%s" % (value["path"], value["input"])
         return None
+
+    def _lut_picture(self, row, e):
+        """A LUT row's picture, as the grade lays the LUT: anything but a working space LUT ends on a display picture
+        (engine.look_path). None while NOLGIA cannot tell what the LUT is made for."""
+        if e["input"] == "unsupported":
+            return
+        self._picture_row(row, self._source_key("lut", e),
+                          lambda e=dict(e): thumbs.cube_source(e["path"], e["input"], e["name"]),
+                          e["input"] not in ("dwg", "acescct"))
 
     def _picture_row(self, row, key, make, display):
         """A row that gets a picture: its look (one Source per look, shared by every picture of it), and whether the
@@ -543,10 +579,13 @@ class GradeWindow(object):
         name, family = row.Text[1], row.Text[0]
         if name == NO_LOOK:
             return ("none", None)
+        luts = [value for kind, value in self.rows if kind == "lut" and value["name"] == name and value["group"] == family]
+        if len(luts) > 1:  # two LUTs of one name (in two folders): the row's words name its file
+            luts = [v for v in luts if v["path"] in (row.Text[2] or "")] or luts
         for kind, value in self.rows:
             if kind == "look" and looks.BY_SLUG[value].name == name:
                 return kind, value
-            if kind == "lut" and value["name"] == name and value["group"] == family:
+            if kind == "lut" and luts and value is luts[0]:
                 return kind, value
             if kind == "official" and value["name"] == name and family == "Free from the maker":
                 return kind, value
@@ -562,7 +601,7 @@ class GradeWindow(object):
         if kind == "look":
             return value
         if kind == "lut":
-            return {"lut": value["path"]}
+            return {"lut": value["path"], "unknown": value["name"] if value["input"] == "unsupported" else None}
         return {"official": value}
 
     def args(self, action):
@@ -583,6 +622,9 @@ class GradeWindow(object):
             raise CommandError("%s is a maker's free download: Open download page, save it, add its folder, then "
                                "pick it under Your LUTs." % look["official"]["name"])
         if isinstance(look, dict):
+            if look.get("unknown"):
+                raise CommandError("NOLGIA cannot tell what %s is made for: pick it under Made for first."
+                                   % look["unknown"])
             out["lut"] = look["lut"]
         elif look:
             out["look"] = look
@@ -591,19 +633,143 @@ class GradeWindow(object):
         return out
 
     def _add_folder(self):
-        import os
-        folder = (self.items["Folder"].Text or "").strip().strip('"')
-        if not folder:
-            self._status("Paste the path of a folder with your LUTs in the box, then Add folder.")
+        """Add: the path pasted in the box, a .cube file or a folder of them (as Import a look and Import a folder)."""
+        given = userluts.clean_path(self.items["Folder"].Text)
+        if not given:
+            self._status("Paste the path of a .cube file or a folder of them in the box, then Add. Or use Import a "
+                         "look.")
             return
-        if not os.path.isdir(folder):
-            self._status("There is no folder %s on this computer." % folder)
+        if self._import([given]):
+            self.items["Folder"].Text = ""
+
+    # ......................................................... the person's own looks (NOL-2862)
+
+    def import_looks(self):
+        """Import a look: one or more .cube files picked in DaVinci Resolve's own file dialog."""
+        picked = self._request(lambda fusion: fusion.RequestFile("", "", {"FReqB_Multi": True,
+                                                                         "FReqS_Title": PICK_DIALOG}))
+        if picked is None:
             return
-        userluts.save_folders(userluts.extra_folders() + [folder])
-        found = userluts.index(lut_dirs=[], folders=[folder])
-        self._fill_tree()  # the whole list again, so the makers' rows stay once and at the end
-        self.items["Folder"].Text = ""
-        self._status("Added %s: %d LUT%s, now under Your LUTs." % (folder, len(found), "" if len(found) == 1 else "s"))
+        if not picked:
+            self._status("Nothing was imported: no file was picked.")
+            return
+        self._import(picked)
+
+    def import_folder(self):
+        """Import a folder: every .cube in a folder (and the folders in it), picked in DaVinci Resolve's own dialog."""
+        picked = self._request(lambda fusion: fusion.RequestDir("", {"FReqS_Title": PICK_FOLDER_DIALOG}))
+        if picked is None:
+            return
+        if not picked:
+            self._status("Nothing was imported: no folder was picked.")
+            return
+        self._import(picked[:1])
+
+    def _request(self, ask):
+        """DaVinci Resolve's own file dialog, as fusion gives it; the paths picked ([] for none), or None when there is
+        no dialog (said in the status, with the way round it)."""
+        fusion = getattr(self.panel, "fusion", None)
+        started = time.monotonic()
+        try:
+            got = ask(fusion)
+        except Exception as err:
+            self.panel.log("Import a look: DaVinci Resolve's file dialog did not open: %r" % err)
+            self._status("DaVinci Resolve did not open its file dialog (%s). Paste the path of the file or the folder in "
+                         "the box below, then Add." % err)
+            return None
+        paths = picked_paths(got)
+        self.panel.log("Import a look: the file dialog gave %d path%s in %.1f s." % (
+            len(paths), "" if len(paths) == 1 else "s", time.monotonic() - started))
+        return paths
+
+    def _import(self, given):
+        """Read each file whole, list the good ones under Your LUTs (in place, never copied), and say what came in and
+        what was refused, by name, with the reason. True when something came in."""
+        self._status("Reading %s..." % (os.path.basename(given[0].rstrip("/\\")) or given[0] if len(given) == 1
+                                         else "%d files" % len(given)))
+        try:
+            self.win.RecalcLayout()
+        except Exception:
+            pass
+        try:
+            report = userluts.import_paths(given)
+        except Exception as err:  # shown, logged, never raised into Resolve
+            self._status("NOLGIA could not import that: %s" % err)
+            self.panel.log("Import a look raised: %r" % err)
+            return False
+        self._fill_tree()
+        text = import_words(report, dict((userluts.same_path(v["path"]), v) for k, v in self.rows if k == "lut"))
+        self._status(text)
+        self.panel.log("Import a look: %s" % text)
+        for path, why in report["refused"][3:]:
+            self.panel.log("Import a look: not imported: %s: %s" % (path, why))
+        return bool(report["added"] or any(f["luts"] for f in report["folders"]))
+
+    def remove_look(self):
+        """Remove from the list: the LUT picked in the list goes off it. The file stays where it is."""
+        sel = self._selected_row()
+        if sel is None or sel[0] != "lut":
+            self._status("Pick one of Your LUTs (or one installed with DaVinci Resolve) in the list first, then %s."
+                         % REMOVE_LOOK)
+            return
+        e = sel[1]
+        try:
+            gone = userluts.remove(e["path"])
+        except Exception as err:
+            self._status("NOLGIA could not change its list: %s" % err)
+            return
+        self._fill_tree()
+        text = ("Removed %s from the list. The file stays where it is (%s): %s or Add brings it back."
+                % (e["name"], e["path"], IMPORT_LOOK))
+        for folder in gone:
+            text += " It was the last LUT listed from %s, so that folder is off the list too." % folder
+        self._status(text)
+        self.panel.log(text)
+
+    def _picked(self):
+        """A row was picked in the list: the preview follows it and Made for shows what that LUT is made for."""
+        self._follow_preview()
+        self._show_made_for()
+
+    def _show_made_for(self):
+        combo = self.items["MadeFor"]
+        sel = self._selected_row()
+        if sel is None or sel[0] != "lut":
+            combo.Enabled = False
+            return
+        combo.Enabled = True
+        keys = [k for k, _ in MADE_FOR]
+        at = keys.index(sel[1]["input"]) + 1 if sel[1]["input"] in keys else 0
+        if int(combo.CurrentIndex) != at:
+            combo.CurrentIndex = at  # DaVinci Resolve sends CurrentIndexChanged for this too: it changes nothing
+
+    def _made_for_changed(self):
+        """Made for: what the picked LUT is made for, as the person sets it. Kept (userluts.set_made_for) for the list,
+        its picture, the preview, the grade and an agent's `lut`. An event from the window's own change (the row
+        picked) finds the LUT made for that already and does nothing."""
+        sel = self._selected_row()
+        at = int(self.items["MadeFor"].CurrentIndex)
+        if sel is None or sel[0] != "lut" or at <= 0 or at > len(MADE_FOR):
+            return
+        e, space = sel[1], MADE_FOR[at - 1][0]
+        if space == e["input"]:
+            return
+        try:
+            userluts.set_made_for(e["path"], space)
+        except Exception as err:
+            self._status("NOLGIA could not keep that: %s" % err)
+            return
+        userluts._choice(e, {userluts.same_path(e["path"]): space})  # the same as the list will read it next time
+        row = self.lut_rows.get(userluts.same_path(e["path"]))
+        if row is not None:
+            row.Text[2] = lut_words(e)
+            row.ToolTip[2] = row.Text[2]
+            self.picture_rows = [(r, s) for r, s in self.picture_rows if r is not row]
+            self._lut_picture(row, e)
+            self._queue_pictures()
+        self._follow_preview()
+        self._status("%s is made for %s now: its picture, the preview and the grade use that, and NOLGIA keeps it."
+                     % (e["name"], userluts.input_label(space)))
 
     def _open_page(self):
         sel = self._selected_row()
@@ -669,6 +835,92 @@ class GradeWindow(object):
             return
         self._status("Added %d looks (and their 10%% strength steps) to Resolve's LUT list, under NOLGIA Grade > "
                      "Looks." % len(paths))
+
+
+def lut_words(e):
+    """A LUT row's words: what it is made for and how NOLGIA knows, what it is, and where the file is."""
+    space, how = e["input"], e.get("input_found_by") or ""
+    if space == "unsupported":
+        made = "Made for: not known (%s). Pick what it is made for under Made for" % (
+            e.get("note") or "it names a log NOLGIA cannot convert yet")
+    elif how == userluts.CHOSEN:
+        made = "Made for %s (your choice)" % userluts.input_label(space)
+    elif how.startswith("assumed"):
+        made = "Made for %s (nothing in it names a log)" % userluts.input_label(space)
+    else:
+        made = "Made for %s (read from %s)" % (userluts.input_label(space), how or "it")
+    facts = e.get("facts") or {}
+    size = " %d point 3D LUT." % facts["points"] if facts.get("points") else ""
+    where = e["folder"] if e["group"] == userluts.INSTALLED else ""
+    return "%s%s.%s %s: %s" % (where + ". " if where else "", made, size,
+                                "Your file" if e["group"] == userluts.YOURS else "File", e["path"])
+
+
+def picked_paths(got):
+    """The paths DaVinci Resolve's file dialog gave: one path (a string), or with FReqB_Multi a table of the folder
+    ("Path") and the file names under 1, 2, 3 ... (as Resolve's Workflow Integrations example reads it). [] when the
+    dialog was closed with nothing picked."""
+    if not got:
+        return []
+    if isinstance(got, str):
+        return [got]
+    if isinstance(got, (list, tuple)):
+        return [str(p) for p in got if p]
+    if not isinstance(got, dict):
+        import ast
+        try:
+            got = ast.literal_eval(str(got))
+        except (ValueError, SyntaxError):
+            return [str(got)]
+        return picked_paths(got)
+    base = str(got.get("Path") or "")
+
+    def order(key):
+        try:
+            return (0, float(key))
+        except (TypeError, ValueError):
+            return (1, str(key))
+
+    names = [str(got[k]) for k in sorted((k for k in got if k != "Path"), key=order) if got[k]]
+    if not names and base:
+        return [base]
+    return [n if os.path.isabs(n) or not base else os.path.join(base, n) for n in names]
+
+
+def import_words(report, listed):
+    """In words for the Grade window, what Import a look did (userluts.import_paths' report). listed: the LUTs now in
+    the list by userluts.same_path."""
+    def name(path):
+        return os.path.splitext(os.path.basename(path.rstrip("/\\")))[0] or path
+
+    def made(path):
+        e = listed.get(userluts.same_path(path))
+        if e is None:
+            return name(path)
+        if e["input"] == "unsupported":
+            return "%s (made for: not known, pick it under Made for)" % e["name"]
+        return "%s (made for %s)" % (e["name"], userluts.input_label(e["input"]))
+
+    parts = []
+    added = report.get("added") or []
+    if added:
+        parts.append("Imported %d look%s under %s: %s." % (len(added), "" if len(added) == 1 else "s", userluts.YOURS,
+                                                          ", ".join(made(p) for p in added)))
+    for f in report.get("folders") or []:
+        if f["luts"]:
+            parts.append("Added the folder %s: %d LUT%s under %s." % (f["folder"], f["luts"],
+                                                                     "" if f["luts"] == 1 else "s", userluts.YOURS))
+        elif not f["refused"]:
+            parts.append("%s has no .cube files." % f["folder"])
+    already = report.get("already") or []
+    if already:
+        parts.append("Already in the list: %s." % ", ".join(name(p) for p in already))
+    refused = report.get("refused") or []
+    if refused:
+        shown = "; ".join("%s: %s" % (os.path.basename(p) or p, why) for p, why in refused[:3])
+        more = " And %d more (named in the NOLGIA log)." % (len(refused) - 3) if len(refused) > 3 else ""
+        parts.append("Not imported: %s.%s" % (shown, more))
+    return " ".join(parts) or "Nothing was imported."
 
 
 def grade_on(item, tl):
