@@ -84,7 +84,9 @@ as before.
 
 Bars baked into the file are left out the same way when they decode to one
 even value: every made picture below between such bars reads as it does
-alone. A Rec.709 picture's own black, crushed to one even value in full rows,
+alone. A compressed file's bars may not: an H.264 test clip's baked bars came
+out of DaVinci Resolve near black but with many small differences, so that
+clip is read whole, as before. A Rec.709 picture's own black, crushed to one even value in full rows,
 looks the same. At one edge only (a night sky) it is read. At both edges the
 smaller of the two is left out like a bar, and the rule reads the rest. With
 2, 5 or 8 of 27 rows crushed at both edges of each made Rec.709 picture (270

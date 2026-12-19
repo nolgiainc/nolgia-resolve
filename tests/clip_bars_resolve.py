@@ -10,7 +10,8 @@ Agent's tools send it.
      1 TEST_V1.MP4         S-Log3 picture, 9:16 (432 x 768), nothing names its log
      2 TEST_V2_SLOG3.MP4   the same picture; its name says S-Log3, so the picture must agree
      3 TEST_W3_SLOG3.MP4   the same scene in 16:9 (768 x 432): a full frame
-     4 TEST_W4.MP4         a Rec.709 picture in 16:9 with black bars baked into the file (a 2.4:1 picture)
+     4 TEST_W4.MP4         a Rec.709 picture in 16:9 with black bars baked into the file (a 2.4:1 picture); the
+                           codec leaves them near black, not one even value, so they are read as before
      5 TEST_V5.MP4         a Rec.709 picture, 9:16
 2. Builds both plugins, starts DaVinci Resolve without its window (`Resolve -nogui`; it refuses to use a Resolve that
    is already open) once Windows has 10000 MB free, makes a throwaway project ("TEST NOLGIA bars ...", not colour
@@ -109,6 +110,24 @@ def free_mb():
                           "(Get-Counter '\\Memory\\Available MBytes').CounterSamples[0].CookedValue"],
                          capture_output=True, text=True, cwd="/mnt/c/Windows/System32", timeout=120)
     return float(out.stdout.strip().splitlines()[-1])
+
+
+def baked_bars(data, layout, samples=256):
+    """(rows, values): how many rows at the top of a 16-bit still are dark (every sample at most measure.BAR_DARK),
+    and the different values read in them."""
+    w, h, start = layout["width"], layout["height"], layout["start"]
+    top = M.BAR_DARK * 65535
+    values, rows = set(), 0
+    for y in range(h):
+        row = set()
+        for i in range(samples):
+            p = start + (y * w + int((i + 0.5) * w / samples)) * 6
+            row.add(tuple(int.from_bytes(data[p + 2 * k:p + 2 * k + 2], "little") for k in range(3)))
+        if max(max(v) for v in row) > top:
+            break
+        values |= row
+        rows += 1
+    return rows, values
 
 
 def verdict_line(stats):
@@ -263,8 +282,12 @@ def main():
                       flush=True)
                 print("    log test, without bars (now):   %s" % verdict_line(K.picture_stats(M.read_clip_grid(path))),
                       flush=True)
-            assert found[1] and found[2] and found[5] and found[4], found
-            assert found[3] is None, found[3]
+                if n == 4:
+                    rows, values = baked_bars(data, layout)
+                    print("    its baked bars: the top %d rows are dark, with %d different values up to %d of 65535"
+                          % (rows, len(values), max(max(v) for v in values)), flush=True)
+            assert found[1] and found[2] and found[5], found
+            assert found[3] is None and found[4] is None, found
 
         checks.check("each clip's frame as DaVinci Resolve exports it: the bars found where there are bars", stills)
 
@@ -324,7 +347,7 @@ def main():
             assert "measures as log" in now[1][2] and now[1][1] is False, now[1]
             assert "measures as not log" in was[2][2] and was[2][1] is False, was[2]
             assert now[2][:2] == ("slog3", True) and "measures as log" in now[2][2], now[2]
-            assert was[3] == now[3], (was[3], now[3])
+            assert was[3] == now[3] and was[4] == now[4], (was[3], now[3], was[4], now[4])
             for n in (4, 5):
                 assert now[n][0] in ("rec709", None) and "measures as log" not in now[n][2], now[n]
 

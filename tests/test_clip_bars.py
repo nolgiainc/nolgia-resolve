@@ -17,7 +17,7 @@ import camera_footage as F
 from nolgia_resolve.core.commands import CommandError
 from nolgia_resolve.grading import camera as K
 from nolgia_resolve.grading import colour as C
-from nolgia_resolve.grading import engine, measure as M, scopes as S
+from nolgia_resolve.grading import engine, measure as M, reference as R, scopes as S
 from test_grading import FakeItem, FakeOps, W, H, as_if_on, inside_picture, scene, write_tiff
 
 BLACK = (0.0, 0.0, 0.0)
@@ -283,6 +283,28 @@ class EngineTest(unittest.TestCase):
     def test_a_full_frame_correction_is_as_before(self):
         now = self.correction(FakeItem)
         self.assertEqual(self.correction(FakeItem, before=True), now)
+
+    def test_the_reference_match_reads_the_clip_without_its_bars(self):
+        """still_grids, the clip side of the reference match (measured_grids): the same grids as the full frame's."""
+        patch = mock.patch.object(R, "SETTLE_PAUSE", 0.0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        grids = {}
+        for kind in (FakeItem, BarredItem):
+            item = self.clip(kind, "A_SLOG3.mov", gains=(0.86, 1.0, 1.18), stops=-0.8)
+            ops = FakeOps(self.root, [item])
+            grader = engine.Grader(ops)
+            facts = ops.timeline_facts(ops.tl)
+            grids[kind] = grader.still_grids(ops, ops.tl, facts, grader.frame_offsets(item, facts, 2), self.root)
+        self.assertEqual(len(grids[FakeItem]), 2)
+        self.assertEqual(grids[BarredItem], grids[FakeItem])
+        self.as_before()
+        item = self.clip(BarredItem, "A_SLOG3.mov", gains=(0.86, 1.0, 1.18), stops=-0.8)
+        ops = FakeOps(self.root, [item])
+        grader = engine.Grader(ops)
+        facts = ops.timeline_facts(ops.tl)
+        self.assertNotEqual(grader.still_grids(ops, ops.tl, facts, grader.frame_offsets(item, facts, 2), self.root),
+                            grids[FakeItem])
 
     def test_before_the_bars_moved_the_correction(self):
         full = self.correction(FakeItem)
