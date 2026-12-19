@@ -39,8 +39,9 @@ ASK = " A click puts the request in the box below: change it if you like, then S
 ENTRIES = (
     Entry("CanGrade", "Grade: looks and correction", GRADE,
           "Opens NOLGIA Grade: NOLGIA's film looks and your own LUTs, each with a picture of your clip, a preview on "
-          "the clip, Strength, each clip's camera, output gamma, a clip to match to, balance and exposure, the skin "
-          "line, Correct and grade, and Change look only. It runs here, with no NOLGIA credits and no sign in. For "
+          "the clip, Strength, each clip's camera, output gamma, a clip to match to, pictures to match to, balance and "
+          "exposure, the skin line, Correct and grade, and Change look only. It runs here, with no NOLGIA credits and "
+          "no sign in. For "
           "film steps (halation, vignette, sky and more), ask NOLGIA Agent.", None),
     Entry("CanLutMenu", "Add looks to the LUT menu", LUT_MENU,
           "Puts every NOLGIA look and its 10% strength steps in DaVinci Resolve's LUT list, so a node's LUT menu has "
