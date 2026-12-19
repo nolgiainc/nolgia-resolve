@@ -269,3 +269,27 @@ every field: timelines, current timeline and playhead,
 page, media pool clips, folders and current folder, stills, each item's
 versions and node count, project and timeline settings. Reading two nodes
 at 33 and 65 points took 2.4 s.
+
+In the Grade window of a windowed Resolve Studio 21.1.1 on Windows
+(`tests/pictures_resolve.py`, the same chart as a clip on a timeline, 18 of
+18 checks), each picture was compared with Resolve's still of the clip
+graded with the same look by the grade (no correction, no skin node), at
+160 x 90. Away from edges (about 10,460 of 14,400 pixels) every look was
+within 1 level:
+
+| Look | Output gamma | CST OUT | Mean, all pixels | Mean away from edges |
+|---|---|---|---|---|
+| Kodak Vision3 250D 5207 | Gamma 2.4 | Resolve's own | 0.37 | 0.11 |
+| Fujifilm Eterna 250D 8563 | Gamma 2.4 | Resolve's own | 0.35 | 0.11 |
+| Kodak 2383 print | Gamma 2.4 | NOLGIA's display DCTL | 0.71 | 0.12 |
+| Kodak Vision3 250D 5207 | Rec.709-A | Resolve's own | 0.52 | 0.10 |
+| Fujifilm Eterna 250D 8563 | Rec.709-A | Resolve's own | 0.48 | 0.09 |
+| Kodak 2383 print | Rec.709-A | NOLGIA's display DCTL | 0.84 | 0.13 |
+
+The larger differences are on the chart's edges: a picture is made from
+the frame made small first, Resolve's still is graded first and made
+small after. The preview of Kodak Vision3 500T 5219 at 30% was within 1
+level away from edges (mean 0.13). Reading the three lattices (CST IN for
+S-Log3, CST OUT at both gammas) took 4.8 s, from the Edit page. The
+project read before and after the pictures, the Output gamma change and
+the preview was the same.
