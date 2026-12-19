@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from . import bringback, chatview
+from . import bringback, cando, chatview
 from . import progress as progress_module
 from .core import AGENT_URL
 from .core.worker import Status
@@ -207,10 +207,14 @@ REQUEST_SIGNS = {
 }
 SHOW_DETAILS = "Show details"
 HIDE_DETAILS = "Hide details"
+# Whether What NOLGIA can do here shows its buttons (settings.json; the person's Hide and Show).
+CAN_TOGGLE_SETTING = "show_can_do"
 # Button text sets a minimum width: kept short so no button widens the window.
 EXAMPLE_CHARS = 44
 OPTION_CHARS = 26
 OPTIONS = 4
+# What NOLGIA can do here: two buttons to a row, each label at most this long.
+CAN_CHARS = 28
 
 # The open window, for nolgia_resolve.close_window().
 current = None
@@ -361,6 +365,23 @@ class Panel:
                 ui.Label({"ID": "Waiting", "Text": "", "WordWrap": True}),
                 ui.Button({"ID": "Review", "Text": "Show request", "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
+            # What NOLGIA can do here (NOL-2867, cando.py): one button for each group of what the plugin does, which
+            # opens or runs it; the person can hide the list to give the chat room (CAN_TOGGLE_SETTING).
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"ID": "CanTitle", "Text": cando.TITLE, "Font": bold}),
+                ui.HGap(0, 1),
+                ui.Button({"ID": "CanToggle", "Text": cando.HIDE, "Weight": 0, "FocusPolicy": NO_FOCUS,
+                           "ToolTip": cando.TOGGLE_TIP}),
+            ]),
+        ] + [
+            ui.HGroup({"Weight": 0}, [
+                ui.Button({"ID": cando.BY_ID[i].id, "Text": cando.BY_ID[i].label, "ToolTip": cando.BY_ID[i].tip,
+                           "FocusPolicy": NO_FOCUS})
+                for i in row])
+            for row in cando.ROWS
+        ] + [
+            ui.Label({"ID": "CanNote", "Text": cando.NOTE, "WordWrap": True, "Weight": 0,
+                      "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
             # The NOLGIA Agent chat: what the person types goes to their NOLGIA
             # Agent, which works in this Resolve (chat.py).
             ui.HGroup({"Weight": 0}, [
@@ -463,6 +484,9 @@ class Panel:
             on["Example%d" % i].Clicked = click("Example%d" % i, lambda ev, text=full: self._put_in_box(text))
         for i in range(OPTIONS):
             on["Option%d" % i].Clicked = click("Option%d" % i, lambda ev, n=i: self._on_option(n))
+        on.CanToggle.Clicked = click("CanToggle", lambda ev: self.show_can_do(not self.can_do_shown()))
+        for entry in cando.ENTRIES:
+            on[entry.id].Clicked = click(entry.id, lambda ev, e=entry.id: self.can_do(e))
         self._start_timer()
         self.refresh(force=True)
         return self.win
@@ -765,6 +789,56 @@ class Panel:
             self.controller.disconnect()
         else:
             self.controller.connect()
+
+    # ------------------------------------------------------------- what NOLGIA can do here (NOL-2867)
+
+    def can_do_shown(self):
+        return bool(self.controller.setting(CAN_TOGGLE_SETTING))
+
+    def show_can_do(self, shown):
+        """Hide or Show: the buttons of What NOLGIA can do here, kept for the next time the window opens."""
+        self.controller.set_setting(CAN_TOGGLE_SETTING, bool(shown))
+
+    def can_do(self, entry_id):
+        """A button of What NOLGIA can do here: opens or runs what it names (cando.py)."""
+        entry = cando.BY_ID[entry_id]
+        if entry.kind == cando.GRADE:
+            self.grade_window().show()
+            self.log("What NOLGIA can do here: %s opened NOLGIA Grade." % entry.label)
+        elif entry.kind == cando.LUT_MENU:
+            grade = self.grade_window()
+            grade.show()
+            grade._install_all()  # Add all looks to the LUT list; NOLGIA Grade's status line says how it went
+            self.log("What NOLGIA can do here: %s: %s" % (entry.label, grade.items["GradeStatus"].Text))
+        elif entry.kind == cando.REQUEST:
+            self._put_request(entry.text)
+            self.log("What NOLGIA can do here: %s put its request in the chat box." % entry.label)
+
+    def _put_request(self, text):
+        """A request for NOLGIA Agent in the chat box, for the person to change and send. What they typed there
+        themselves stays: the request goes on a new line after it. A request one of these buttons or the examples put
+        there is replaced."""
+        held = str(self.items["Box"].PlainText or "").strip()
+        ours = set(cando.REQUEST_TEXTS) | set(full for _short, full in chatview.EXAMPLES)
+        self._put_in_box(text if not held or held in ours else held + "\n" + text)
+
+    def _draw_can_do(self, chat):
+        """What NOLGIA can do here. The Grade window's two buttons and the LUT menu line always show. The four
+        requests show where the chat's examples did, before the first message of a chat (they need a sign in, as
+        the chat does): with a conversation under way the chat is the way to ask, and its thread needs the room.
+        Measured in Resolve 21.1.1 on Windows with all six shown at MIN_HEIGHT: with a question's answers and a
+        request waiting the thread kept 3 lines and the window grew to 831; at the first look with a notice, the
+        examples too, it grew to 902. While the list is hidden, Grade shows beside the chat. Returns what _show
+        returned."""
+        it = self.items
+        on = self.can_do_shown()
+        view = self.controller.chat.view()
+        first_look = chat and view["loaded"] and view["empty"]
+        it["CanToggle"].Text = cando.HIDE if on else cando.SHOW
+        shown = [_show(it["Grade"], not on), _show(it["CanNote"], on)]
+        for entry in cando.ENTRIES:
+            shown.append(_show(it[entry.id], on and (entry.kind != cando.REQUEST or first_look)))
+        return shown
 
     def close(self):
         """Close the window, as its close button does."""
@@ -1082,6 +1156,7 @@ class Panel:
         it["Pause"].Text = "Pause" if ctl.connected else "Resume"
         shown.append(_show(it["Pause"], signed_in))
         shown.extend(self._draw_chat(signed_in and not signing_in))
+        shown.extend(self._draw_can_do(signed_in and not signing_in))
         if any(shown):
             self._relayout()
         self._scroll_thread()
@@ -1097,6 +1172,9 @@ class Panel:
         view = ctl.chat.view()
         notice = self._chat_notice(view) if visible else None
         intro = visible and view["loaded"] and view["empty"]
+        # The chat's own examples, while What NOLGIA can do here is hidden; while it shows, its requests take their
+        # place (_draw_can_do), so the window still fits MIN_HEIGHT (NOL-2867).
+        examples = intro and not self.can_do_shown()
         rows = view["rows"] if visible else []
         question = rows[-1]["question"] if rows and not notice and not view["busy"] else None
         options = [str(o.get("label") or "") for o in (question or {}).get("options", []) if isinstance(o, dict)]
@@ -1104,7 +1182,7 @@ class Panel:
         shown = [
             _show(it["ChatTitle"], visible),
             _show(it["NewChat"], visible and not view["empty"]),
-            _show(it["ChatIntro"], intro),
+            _show(it["ChatIntro"], examples),
             _show(it["Thread"], visible and bool(rows)),
             _show(it["ChatNotice"], bool(notice)),
             _show(it["ChatAction"], bool(notice and notice["label"])),
@@ -1115,7 +1193,7 @@ class Panel:
             _show(it["ChatCost"], visible),
         ]
         for i in range(len(chatview.EXAMPLES)):
-            shown.append(_show(it["Example%d" % i], intro))
+            shown.append(_show(it["Example%d" % i], examples))
         for i in range(OPTIONS):
             label = self._options[i] if i < len(self._options) else ""
             if label:
