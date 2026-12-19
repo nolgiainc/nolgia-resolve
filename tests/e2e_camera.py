@@ -263,6 +263,21 @@ def main():
         return found
 
     grade_before = listing(grade_dir) if os.path.isdir(grade_dir) else None
+    # DaVinci Resolve's own log, where a DCTL it cannot compile is named ("Error Processing DaVinci CTL"): the node
+    # then passes its input through, so the picture checks alone could miss it.
+    log_path = None  # read on Windows through WSL only
+    if host.wsl:
+        log_path = os.path.join(host.local(host.windows_env("APPDATA")), "Blackmagic Design", "DaVinci Resolve",
+                                "Support", "logs", "davinci_resolve.log")
+
+    def dctl_errors():
+        """Resolve's log lines since this run's Resolve started that name a DCTL it could not compile."""
+        if not log_path or not os.path.exists(log_path):
+            return None
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+        since = state.get("log_from", 0) if len(lines) >= state.get("log_from", 0) else 0
+        return [l.strip() for l in lines[since:] if "Error Processing DaVinci CTL" in l]
 
     def build_and_make():
         path = E.build.build(os.path.join(work, "dist"))
@@ -280,6 +295,9 @@ def main():
         probe = E.helper(host, work, "probe")
         assert not probe["ok"] and not host.resolve_running(), \
             "DaVinci Resolve is already open: this proof starts its own and touches no other"
+        if log_path and os.path.exists(log_path):
+            with open(log_path, encoding="utf-8", errors="replace") as handle:
+                state["log_from"] = sum(1 for _ in handle)
         state["resolve_proc"] = host.start_resolve(os.path.join(work, "resolve.log"))
         end = time.time() + 60
         while not state.get("pids") and time.time() < end:
@@ -487,7 +505,7 @@ def main():
                     want = TEST_LUT if n == 3 else OLYMPUS
                     if not lut.replace("\\", "/").endswith("CST IN/Maker LUTs/%s.dctl" % want[:-5]):
                         bad.append(n)
-            assert not bad, "CST IN not as expected on clips %s" % bad
+            far = []
             for n, path in ((3, os.path.join(lut_folder, TEST_LUT)),
                             (7, os.path.join(resolve_luts, "Olympus", OLYMPUS))):
                 got = grid(n, "clip%d_graded" % n)
@@ -496,7 +514,10 @@ def main():
                 worst, mean = levels(got, want)
                 print("  clip %d graded against the maker's LUT applied here to its own picture: max %.2f, mean %.2f "
                       "levels (%d points)" % (n, worst, mean, len(got)), flush=True)
-                assert worst < 3.0, (n, worst, mean)
+                if worst >= 3.0:
+                    far.append((n, round(worst, 2), round(mean, 2)))
+            assert not bad, "CST IN not as expected on clips %s" % bad
+            assert not far, "not the maker's LUT's picture: %s" % far
 
         checks.check("apply with clip 5 said and a D-Log M LUT's folder: each CST IN read back; D-Log M and "
                      "OM-Log400 through the maker's LUT", applies)
@@ -522,6 +543,17 @@ def main():
 
         checks.check("the new Color Space Transform inputs (S-Log3 / S-Gamut3, RED Log3G10) against colour.py",
                      new_csts)
+
+        def no_dctl_errors():
+            errors = dctl_errors()
+            if errors is None:
+                print("  DaVinci Resolve's log was not found; not read", flush=True)
+                return
+            print("  DaVinci Resolve's log: %d DCTL errors since it started" % len(errors), flush=True)
+            assert not errors, "\n".join(e[-200:] for e in errors[:6])
+
+        checks.check("DaVinci Resolve compiled every DCTL this run put on a node (its log names none it could not)",
+                     no_dctl_errors)
 
         def switch_off():
             res = caller.command("run", {"code": "import nolgia_resolve\nnolgia_resolve.disconnect()\nresult = 'bye'"})
