@@ -222,6 +222,19 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(self.line(), "Failed: There is no timeline open. Try again from the Grade window once "
                                       "that is fixed.")
 
+    def test_a_grade_click_that_fails_during_a_chat_turn_shows_on_the_line(self):
+        rows = self.send()
+        self.activity.add("local-1", "grade", "you")
+        self.activity.update("local-1", "running", "Change look")
+        self.activity.update("local-1", "failed", "There is no timeline open")
+        self.assertEqual(self.line(), "Working for 0:00: NOLGIA Agent is working out what to do. Also failed: "
+                                      "Grade window: Change look: There is no timeline open. Try again from the "
+                                      "Grade window once that is fixed.")
+        self.clock.go(5)
+        self.settle(rows, status="complete", content="Done.")
+        self.assertEqual(self.line(), "Finished: Done.")  # the request that ended last
+        self.assertEqual([d["word"] for d in self.p.details()], ["Failed", "Finished"])
+
     def test_details_keep_the_newest_steps(self):
         for n in range(30):
             self.activity.add("o%d" % n, "info", "user")

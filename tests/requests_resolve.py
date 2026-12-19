@@ -385,20 +385,23 @@ def main():
 
     def chat_turn():
         t0 = time.time()
-        probe("w._put_in_box(%r)\nw._send_from_box()\nresult = True" % "Read the project, check it and save it.")
+        probe("w._put_in_box(%r)\nw._send_from_box()\nresult = True" % "Read the project and count its timelines.")
         got = wait_shown(lambda s: s["line"] and s["line"]["state"] == "working" and s["chat_busy"], "working")
         seen = [got["line"]["text"]]
         assert not got["label_hidden"] and "Working</b>" in got["label"], got
         photograph("1-working")
-        commands = [("info", {}), ("run", {"code": "result = project.GetName()"}), ("save", {})]
+        # Three commands that work in a new project (save would not: a project
+        # never saved asks for a name in a Save dialog, so NOLGIA refuses it).
+        commands = [("info", {}), ("run", {"code": "result = project.GetName()"}),
+                    ("run", {"code": "result = project.GetTimelineCount()"})]
         for kind, args in commands:
             command_id = caller.enqueue(kind, args, headers=AGENT)
             res = caller.wait(command_id, 120)
             assert res["status"] == "succeeded", res
             got = wait_shown(lambda s: s["line"] and "done" in s["line"]["text"], "a step done")
             seen.append(got["line"]["text"])
-        status, reply = caller.http("POST", "/mock/agent/reply", {"content": "I read the project, checked its "
-                                                                             "timeline and saved it."}, auth=False)
+        status, reply = caller.http("POST", "/mock/agent/reply", {"content": "I read the project and counted "
+                                                                             "its timelines: it has none yet."}, auth=False)
         assert status == 200, reply
         got = wait_shown(lambda s: s["line"] and s["line"]["state"] == "finished", "finished")
         seen.append(got["line"]["text"])
@@ -409,7 +412,7 @@ def main():
         assert "Finished</b>" in got["label"] and "I read the project" in got["label"], got
         assert got["details_hidden"], "Details shows by itself"
         steps = got["requests"][0]["steps"]
-        assert [s["kind"] for s in steps] == ["info", "run", "save"], got["requests"]
+        assert [s["kind"] for s in steps] == ["info", "run", "run"], got["requests"]
         photograph("2-finished")
 
     checks.check("a chat turn with three commands: one line from working to finished, Details hidden", chat_turn)
@@ -424,7 +427,7 @@ def main():
         if "error" not in tree:
             assert len(tree["rows"]) == 1, tree
             assert tree["rows"][0]["text"][2] == "Finished", tree
-            assert [c[1] for c in tree["rows"][0]["children"]] == ["info", "run", "save"], tree
+            assert [c[1] for c in tree["rows"][0]["children"]] == ["info", "run", "run"], tree
             assert [c[2] for c in tree["rows"][0]["children"]] == ["Done"] * 3, tree
         photograph("3-details")
 

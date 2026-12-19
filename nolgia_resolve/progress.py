@@ -348,7 +348,7 @@ class Progress(object):
 
     def current(self):
         """The request the line shows: one waiting for an approval, else the
-        newest working one, else the newest."""
+        newest working one, else the one that ended last."""
         with self._lock:
             newest_first = list(reversed(self._requests))
             for request in newest_first:
@@ -357,7 +357,9 @@ class Progress(object):
             for request in newest_first:
                 if self._state(request) == WORKING:
                     return request
-            return newest_first[0] if newest_first else None
+            if not newest_first:
+                return None
+            return max(newest_first, key=lambda r: (r.ended if r.ended is not None else r.started, r.number))
 
     def line(self, now=None):
         """The line for the current request, or None before the first one:
@@ -369,6 +371,12 @@ class Progress(object):
             now = self.clock() if now is None else now
             state = self._state(request)
             rest = self._rest(request, state, now)
+            if state in (WORKING, WAITING):
+                # A newer request that failed while this one goes on (a Grade
+                # window click during a chat turn): said here too, never hidden.
+                newer = [r for r in self._requests if r.number > request.number and self._state(r) == FAILED]
+                if newer:
+                    rest += " Also failed: %s%s" % (newer[-1].title, self._rest(newer[-1], FAILED, now))
             return {"state": state, "word": WORDS[state], "rest": rest, "text": WORDS[state] + rest,
                     "title": request.title, "number": request.number}
 
@@ -468,6 +476,9 @@ class Progress(object):
                          "status": ActivityLog.STATUS_LABELS.get(s.status, s.status),
                          "detail": s.detail if s.status in FAILURES or not s.note else s.note} for s in shown]
                 summary = self._rest(request, state, now).lstrip(":. ")
+                if state == WORKING and summary.startswith("for "):
+                    summary = summary.split(": ", 1)[-1]  # the Time column has when it started
+                summary = summary[:1].upper() + summary[1:]
                 if state != WORKING and request.ended is not None:
                     summary += " Took %s." % clock_text(request.ended - request.started)
                 out.append({"number": request.number, "title": request.title, "state": state,

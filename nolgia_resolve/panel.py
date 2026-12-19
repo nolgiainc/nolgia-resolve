@@ -1429,5 +1429,8 @@ def request_html(line):
     in bold, then the rest in plain words (escaped, cut at REQUEST_CHARS)."""
     sign, color = REQUEST_SIGNS.get(line["state"], ("&#9679;", "#B4B4B4"))
     room = max(20, REQUEST_CHARS - len(line["word"]))
+    rest = _shorten(line["rest"], room)
+    if line["rest"][:1].isspace():
+        rest = " " + rest  # "Working for 0:42", not "Workingfor 0:42"
     return '<span style="color:%s">%s&nbsp;<b>%s</b></span>%s' % (
-        color, sign, html.escape(line["word"]), html.escape(_shorten(line["rest"], room)))
+        color, sign, html.escape(line["word"]), html.escape(rest))
