@@ -1370,7 +1370,7 @@ class Grader(object):
                                mode, " (ACEScct), and SKIN and the optional steps are left empty, as they work in "
                                "DaVinci Wide Gamut" if science == "aces" else ""))
             if args.get("output_gamma", "auto") != "auto":
-                out["note"] += (" output_gamma was not used: the project's own colour management sets the output "
+                out["note"] += (" output_gamma was not used: the project's own color management sets the output "
                                 "gamma (Project Settings > Color Management).")
         return fit_result(out)
 

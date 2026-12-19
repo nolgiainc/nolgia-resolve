@@ -340,7 +340,7 @@ encoded; under a Rec.709-A CST OUT it comes back as the same light, encoded
 for Rec.709-A. The answer's `output_gamma` says which was used (`used`) and
 why (`chosen_by`: `asked`, or the default on the system), and the Grade
 window's status line says it too. The finished picture is read as the Gamma
-2.4 code values of the same light, which are the table's terms. In a colour
+2.4 code values of the same light, which are the table's terms. In a color
 managed project Resolve's own color management sets the output gamma and the
 answer's `note` says `output_gamma` was not used. The numbers are in
 `docs/resolve-fx.md`.

@@ -194,7 +194,7 @@ file too: the same rendering with gamma 1.961 in its last step
 same output gamma.
 
 Rendered in Resolve Studio 21.1.1 on Windows (`tests/e2e_output_gamma.py`,
-`-nogui`, the 144 patch chart, 16-bit stills, 8-bit levels, patches whose
+`-nogui`, the 144 patch chart, frames exported as TIFF, 8-bit levels, patches whose
 expected value is inside 0.02 to 0.98; the count of patches in brackets). A
 grade with no `output_gamma` wrote `TWOPOINTFOUR_GAMMA` there and one with
 `rec709-a` wrote `REC709_APPLE_GAMMA`, each read back from a gallery still
