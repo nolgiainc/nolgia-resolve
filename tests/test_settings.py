@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 
 import support  # noqa: F401
@@ -39,6 +40,35 @@ class SettingsFile(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(self.folder) if n.startswith(".settings-")], [], "temp file left")
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_the_last_change_is_on_disk_when_two_saves_overlap(self):
+        # NOL-2904: the sign in worker and a checkbox saving at once. The first save is held inside its write; the
+        # second change comes meanwhile. The file must end with both changes, not the first save's older copy.
+        s = Settings(self.folder)
+        write = s._write
+        inside, release, held = threading.Event(), threading.Event(), []
+
+        def slow_write(values):
+            if not held:
+                held.append(dict(values))
+                inside.set()
+                release.wait(5)
+            write(values)
+
+        s._write = slow_write
+        first = threading.Thread(target=lambda: s.update(account_email="test@nolgia.ai"))
+        first.start()
+        self.assertTrue(inside.wait(5))
+        second = threading.Thread(target=lambda: s.update(ask_before_run=True))
+        second.start()
+        second.join(0.5)  # left to finish its own write if the lock lets it
+        release.set()
+        first.join(5)
+        second.join(5)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        on_disk = Settings(self.folder)
+        self.assertTrue(on_disk["ask_before_run"])
+        self.assertEqual(on_disk["account_email"], "test@nolgia.ai")
+
     def test_only_you_can_read_it(self):
         s = Settings(self.folder)
         s.update(token="nol_secret")
