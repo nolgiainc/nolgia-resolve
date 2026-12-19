@@ -678,8 +678,8 @@ class GradeWindow(object):
                          "the box below, then Add." % err)
             return None
         paths = picked_paths(got)
-        self.panel.log("%s: the file dialog gave %d path%s in %.1f s." % (
-            what, len(paths), "" if len(paths) == 1 else "s", time.monotonic() - started))
+        self.panel.log("%s: the file dialog gave %d path%s in %.1f s (as %s)." % (
+            what, len(paths), "" if len(paths) == 1 else "s", time.monotonic() - started, type(got).__name__))
         return paths
 
     def _import(self, given):
