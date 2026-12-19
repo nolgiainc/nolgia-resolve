@@ -8,20 +8,28 @@ Resolve's main thread, from the person's own click. A click that waited while
 Resolve was busy does nothing, as everywhere in the NOLGIA window.
 """
 
+import os
+import shutil
+import tempfile
 import time
 import uuid
 
+from . import bringback
 from .core.commands import CommandError
 from .grading import colour as C
-from .grading import engine, looks, userluts
+from .grading import engine, looks, thumbs, userluts
 
 GRADE_ID = "com.nolgia.resolve.grade"
+GRADE_TITLE = "NOLGIA Grade"
 NO_FOCUS = {"NoFocus": True}
 CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
 # CST OUT's output gamma (NOL-2865). Automatic: Rec.709-A when DaVinci Resolve runs on macOS, else Gamma 2.4.
 GAMMAS = [("auto", "Automatic"), ("gamma 2.4", "Gamma 2.4"), ("rec709-a", "Rec.709-A")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
 NO_LOOK = "No look (correction only)"
+PICTURE = thumbs.SIZE  # each row's picture (NOL-2859): Tree.IconSize and TreeItem.Icon, in DaVinci Resolve 21.1.1
+REFRESH = "Refresh pictures from the clip under the playhead"
+PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
 FOOT = ("Runs in DaVinci Resolve on this computer: no NOLGIA credits. Each clip gets a new color version, "
         "NOLGIA grade, with labelled nodes you can adjust; your own grade stays in the clip's Versions menu.")
 
@@ -32,15 +40,21 @@ class GradeWindow(object):
         self.ui = panel.ui
         self.disp = panel.disp
         self.win = None
+        # The pictures (NOL-2859): the frame they show, what makes them, and each row's look.
+        self.frame = None
+        self.want_frame = False
+        self.painter = None
+        self.sources = {}
+        self.picture_rows = []
+        self.pictures = {}  # the row's place in picture_rows: the picture's file
+        self.painting_since = None
 
     def show(self):
+        """Open the window, or bring it back when it is open: out of the Dock
+        or taskbar, onto a screen, in front (bringback.py)."""
         if self.win is None:
             self.build()
-        self.win.Show()
-        try:
-            self.win.Raise()
-        except Exception:
-            pass
+        bringback.bring_back(self.win, GRADE_TITLE)
 
     def hide(self):
         if self.win is not None:
@@ -55,7 +69,11 @@ class GradeWindow(object):
         layout = ui.VGroup({"Spacing": 6}, [
             ui.Label({"Text": "Film look library", "Font": bold, "Weight": 0}),
             ui.Tree({"ID": "Looks", "Weight": 1, "RootIsDecorated": False, "AlternatingRowColors": True,
-                     "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS}),
+                     "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS, "IconSize": list(PICTURE)}),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "MinimumSize": [0, 36]}),
+                ui.Button({"ID": "RefreshPictures", "Text": REFRESH, "Weight": 0, "FocusPolicy": NO_FOCUS}),
+            ]),
             ui.HGroup({"Weight": 0}, [
                 ui.LineEdit({"ID": "Folder", "PlaceholderText": "Add a folder of your LUTs (paste its path)",
                              "FocusPolicy": {"ClickFocus": True}}),
@@ -102,14 +120,17 @@ class GradeWindow(object):
             ui.Label({"ID": "NamesNote", "Text": looks.NON_AFFILIATION, "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, 36]}),
         ])
-        self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": "NOLGIA Grade",
-                                        "Geometry": [480, 80, 860, 760], "MinimumSize": [520, 600]}, layout)
+        self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": GRADE_TITLE,
+                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [620, 600]}, layout)
         items = self.items = self.win.GetItems()
         tree = items["Looks"]
         tree.ColumnCount = 3
         tree.SetHeaderLabels(["Family", "Look", "What it does"])
-        for column, width in enumerate((200, 230, 600)):
+        for column, width in enumerate((130, PICTURE[0] + 250, 600)):
             tree.ColumnWidth[column] = width
+        # The first tick after the window shows reads the frame (the clip under the playhead, else the built-in one),
+        # so the window is on screen before DaVinci Resolve exports it.
+        self.want_frame = True
         self._fill_tree()
         for _key, label in CAMERAS:
             items["Camera"].AddItem(label)
@@ -127,6 +148,7 @@ class GradeWindow(object):
         on.InstallAll.Clicked = click("InstallAll", lambda ev: self._install_all())
         on.AddFolder.Clicked = click("AddFolder", lambda ev: self._add_folder())
         on.OpenPage.Clicked = click("OpenPage", lambda ev: self._open_page())
+        on.RefreshPictures.Clicked = click("RefreshPictures", lambda ev: self.refresh_pictures())
         on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
         return self.win
 
@@ -139,12 +161,14 @@ class GradeWindow(object):
         """NOLGIA's looks, then Resolve's own LUTs and the person's, then the makers' free LUTs."""
         tree = self.items["Looks"]
         tree.Clear()
+        self.picture_rows = []
         row = tree.NewItem()
         row.Text[0] = ""
         row.Text[1] = NO_LOOK
         row.Text[2] = "Colour management and correction, no look."
         tree.AddTopLevelItem(row)
         self.rows = [("none", None)]
+        self._picture_row(row, "none", thumbs.NoLook)
         for look in looks.LOOKS:
             row = tree.NewItem()
             row.Text[0] = look.family
@@ -153,7 +177,9 @@ class GradeWindow(object):
             row.ToolTip[2] = look.description
             tree.AddTopLevelItem(row)
             self.rows.append(("look", look.slug))
+            self._picture_row(row, "look:" + look.slug, lambda look=look: thumbs.look_source(look))
         self._add_lut_rows()
+        self._queue_pictures()
 
     def _add_lut_rows(self, entries=None):
         """Resolve's own LUTs and the person's, under their own names, then the makers' free LUTs to download."""
@@ -174,6 +200,8 @@ class GradeWindow(object):
             row.ToolTip[2] = row.Text[2]
             tree.AddTopLevelItem(row)
             self.rows.append(("lut", e))
+            self._picture_row(row, "lut:%s:%s" % (e["path"], e["input"]),
+                              lambda e=e: thumbs.cube_source(e["path"], e["input"], e["name"]))
         for item in userluts.OFFICIAL:
             row = tree.NewItem()
             row.Text[0] = "Free from the maker"
@@ -182,6 +210,125 @@ class GradeWindow(object):
             row.ToolTip[2] = item["url"]
             tree.AddTopLevelItem(row)
             self.rows.append(("official", item))
+
+    # ......................................................... pictures (NOL-2859)
+
+    def _cache(self):
+        if getattr(self, "cache", None) is None:
+            self.cache = thumbs.default_cache()
+        return self.cache
+
+    def _picture_row(self, row, key, make):
+        """A row that gets a picture: its look (one Source per look, shared by every picture of it)."""
+        source = self.sources.get(key)
+        if source is None:
+            source = self.sources[key] = make()
+        self.picture_rows.append((row, source))
+
+    def _queue_pictures(self):
+        """Ask for every row's picture of the frame: from the cache at once, else made a step at a time (tick)."""
+        self.pictures = {}
+        if self.frame is None or self.win is None:
+            return
+        if self.painter is None:
+            self.painter = thumbs.Painter(self._cache(), self.panel.log)
+        self.painter.clear()
+        self.painter.keep_frame(self.frame.key)
+        self.painter.made = self.painter.cached = 0
+        self.painter.seconds = 0.0
+        self.painting_since = time.monotonic()
+        self.first_picture = None
+        for tag, (row, source) in enumerate(self.picture_rows):
+            path = self.painter.add(tag, self.frame, source, self.picture_strength())
+            if path:
+                self._set_picture(tag, path)
+        if not self.painter.busy:
+            self._pictures_done()
+        self._pictures_line()
+
+    def _pictures_done(self):
+        seconds = time.monotonic() - self.painting_since if self.painting_since else 0.0
+        self.last_fill = {"rows": len(self.picture_rows), "pictures": len(self.pictures), "seconds": round(seconds, 2),
+                          "first_seconds": self.first_picture, "made": self.painter.made, "cached": self.painter.cached}
+        self.panel.log("Look pictures: %d of %d rows (%d made, %d from the cache) in %.1f s, of %s." % (
+            len(self.pictures), len(self.picture_rows), self.painter.made, self.painter.cached, seconds,
+            self.frame.what))
+
+    def picture_strength(self):
+        return 1.0
+
+    def _set_picture(self, tag, path):
+        row = self.picture_rows[tag][0]
+        row.Icon[1] = self.ui.Icon({"File": path})
+        self.pictures[tag] = path
+        if getattr(self, "first_picture", None) is None and self.painting_since is not None:
+            self.first_picture = round(time.monotonic() - self.painting_since, 2)
+
+    def tick(self):
+        """From the NOLGIA window's timer, on Resolve's main thread: read the frame when asked, then make pictures for
+        about PICTURE_BUDGET seconds."""
+        if self.win is None:
+            return
+        if self.want_frame:
+            self.want_frame = False
+            self._read_frame()
+            self._queue_pictures()
+            return
+        if self.painter is None or not self.painter.busy:
+            return
+        for tag, path, _why in self.painter.step(PICTURE_BUDGET):
+            if path and tag < len(self.picture_rows):
+                self._set_picture(tag, path)
+        if not self.painter.busy:
+            self._pictures_done()
+        self._pictures_line()
+
+    def refresh_pictures(self):
+        """The Refresh button: the frame of the clip under the playhead again, and every picture of it."""
+        self._read_frame()
+        self._queue_pictures()
+
+    def _read_frame(self):
+        """The frame the pictures show: the clip under the playhead when a project and a timeline are open (as the
+        grade would show it: CST IN for its camera), else the built-in frame, with the reason."""
+        frame, why = None, None
+        ops = getattr(getattr(self.panel, "controller", None), "ops", None)
+        if ops is not None:
+            self._pictures_line("Reading the frame under the playhead from DaVinci Resolve...")
+            try:
+                frame = clip_frame(ops, self.camera(), self.panel.log)
+            except CommandError as err:
+                why = str(err)
+            except Exception as err:  # the pictures never break the window
+                why = "DaVinci Resolve did not give the frame (%s)" % err
+                self.panel.log("Look pictures: could not read the frame under the playhead: %r" % err)
+        if frame is None:
+            frame = self._reference()
+        self.frame, self.frame_note = frame, why
+        self._pictures_line()
+
+    def _reference(self):
+        if getattr(self, "reference", None) is None:
+            self.reference = thumbs.reference_frame(*PICTURE)
+        return self.reference
+
+    def camera(self):
+        return CAMERAS[max(0, int(self.items["Camera"].CurrentIndex))][0]
+
+    def _pictures_line(self, text=None):
+        if text is None:
+            if self.frame is None:
+                text = "Pictures: reading the frame..."
+            else:
+                text = "Pictures show %s." % self.frame.what
+                if getattr(self, "frame_note", None) and self.frame.source.get("kind") == "reference":
+                    text = "Pictures show %s: %s." % (self.frame.what, self.frame_note.rstrip("."))
+                if self.painter is not None and self.painter.busy:
+                    text += " Making them: %d of %d." % (len(self.pictures), len(self.picture_rows))
+        try:
+            self.items["PicturesFrom"].Text = text
+        except Exception:
+            pass
 
     def _selected_row(self):
         row = self.items["Looks"].CurrentItem()
@@ -314,6 +461,80 @@ class GradeWindow(object):
             return
         self._status("Added %d looks (and their 10%% strength steps) to Resolve's LUT list, under NOLGIA Grade > "
                      "Looks." % len(paths))
+
+
+def grade_on(item, tl):
+    """In words, the grade the clip (or its timeline) already has, or None when it has none. The still DaVinci Resolve
+    exports shows that grade, and the scripting API cannot read whether a node is on, so NOLGIA does not switch nodes
+    off to look under it (it could not put them back as they were): the window says so instead."""
+    from .ops import call
+
+    def nodes(graph):
+        n = int(call(graph, "GetNumNodes", default=0) or 0) if graph is not None else 0
+        return [(call(graph, "GetNodeLabel", i, default="") or "", call(graph, "GetLUT", i, default="") or "",
+                 call(graph, "GetToolsInNode", i, default=None) or []) for i in range(1, n + 1)]
+
+    mine = nodes(call(item, "GetNodeGraph"))
+    said = []
+    if any(label in engine.LABELS for label, _, _ in mine):
+        said.append("NOLGIA's grade")
+    elif len(mine) > 1 or any(lut or tools for _, lut, tools in mine):
+        said.append("a grade (%d node%s)" % (len(mine), "" if len(mine) == 1 else "s"))
+    if any(lut or tools for _, lut, tools in nodes(call(tl, "GetNodeGraph"))):
+        said.append("a timeline grade")
+    return " and ".join(said) or None
+
+
+def clip_frame(ops, camera="auto", log=lambda message: None):
+    """The frame under the playhead as the grade would show it before its look: the still DaVinci Resolve exports
+    (ExportCurrentFrameAsStill), taken into DWG/DI with the clip's CST IN, as a small thumbs.Frame. Nothing in the
+    project changes. A clip that has a grade already is exported with it (grade_on), and `what` says so. Raises
+    CommandError (in words for the window) when there is no clip to read."""
+    import contextlib
+    page = getattr(ops, "playhead_page", None)  # the Media and Fusion pages have no playhead for scripts
+    with page() if page is not None else contextlib.ExitStack():
+        return _clip_frame(ops, camera, log)
+
+
+def _clip_frame(ops, camera, log):
+    from .ops import call
+    project = ops.project()
+    tl = ops.timeline(project)
+    item = ops.current_item(tl)
+    if item is None:
+        raise CommandError("there is no clip under the playhead")
+    grader = engine.Grader(ops, log)
+    number = next((n for n, other in grader.clips(tl, "all")
+                   if call(other, "GetUniqueId") == call(item, "GetUniqueId")), None)
+    here = call(tl, "GetCurrentTimecode", default="") or ""
+    name = call(item, "GetName", default="") or "the clip"
+    science, mode = grader.project_science(project)
+    if science == "yrgb":
+        if camera == "auto":
+            camera, how = engine.detect_camera(item)
+            camera = camera or "rec709"
+        else:
+            how = "the Camera menu"
+        to_dwg = C.display_to_dwg if camera == "rec709" else C.camera_to_dwg(camera)
+        label = "Rec.709" if camera == "rec709" else C.CAMERAS[camera][0]
+        read = "read as %s (%s)" % (label, how)
+    else:
+        camera, to_dwg = None, C.display_to_dwg
+        read = "as DaVinci Resolve shows it (the project is color managed, %s)" % mode
+    folder = tempfile.mkdtemp(prefix="nolgia-pictures-")
+    try:
+        path = os.path.join(folder, "frame.tif")
+        if not ops._export_still(project, path):
+            raise CommandError("DaVinci Resolve exported no frame")
+        what = "clip %s, %s, at %s, %s" % (number or "?", name, here or "the playhead", read)
+        graded = grade_on(item, tl)
+        if graded:
+            what += ". The clip has %s already, so each picture shows the look on top of it" % graded
+        return thumbs.frame_from_tiff(path, to_dwg, what=what, source={
+            "kind": "clip", "clip": number, "name": name, "timecode": here, "camera": camera,
+            "item": call(item, "GetUniqueId"), "graded": graded})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def summary(result, action, seconds):

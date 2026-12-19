@@ -13,7 +13,7 @@ import sys
 import time
 import traceback
 
-from . import chatview
+from . import bringback, chatview
 from .core import AGENT_URL
 from .core.commands import ActivityLog
 from .core.worker import Status
@@ -21,6 +21,8 @@ from .runtime import Controller, env_flag
 
 WINDOW_ID = "com.nolgia.resolve.panel"
 REQUEST_ID = "com.nolgia.resolve.request"
+TITLE = "NOLGIA"
+REQUEST_TITLE = "NOLGIA request"
 TIMER_ID = "NolgiaTick"
 TICK_MS = 50
 # UIManager's RunLoop keeps Python's GIL most of the time, so NOLGIA's network
@@ -228,6 +230,35 @@ def find_open_window(fusion):
     return win or None
 
 
+def bring_back_open(fusion, win, log=None):
+    """NOLGIA chosen again while its window is open: this runs in the second
+    run of NOLGIA.py, beside the window's own script. Brings the window back
+    where the person can use it (bringback.py), and an open NOLGIA Grade
+    window with it (Windows only: elsewhere nothing tells an open Grade
+    window from a closed one), and says so in the log. A request window is
+    left to Show request, which turns its buttons on only after a second."""
+    from .gradewin import GRADE_ID, GRADE_TITLE
+
+    desktop = bringback.system_desktop()
+    if bringback.is_open(GRADE_TITLE, desktop):
+        try:
+            grade = fusion.UIManager.FindWindow(GRADE_ID)
+        except Exception:
+            grade = None
+        if grade:
+            bringback.bring_back(grade, GRADE_TITLE, focus=False, desktop=desktop)
+    done = bringback.bring_back(win, TITLE, desktop=desktop)
+    if log is None and current is not None:
+        log = current.log
+    if log is None:
+        from . import paths
+        from .settings import Log
+
+        log = Log(paths.config_dir(), echo=False)
+    log("NOLGIA chosen again: brought its window to the front%s." % ((" (" + ", ".join(done) + ")") if done else ""))
+    return done
+
+
 class Panel:
     def __init__(self, resolve, fusion, bmd, controller=None, log=None):
         self.resolve = resolve
@@ -362,7 +393,7 @@ class Panel:
             ui.Label({"ID": "Footer", "Text": FOOTER, "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
         ])
-        self.win = self.disp.AddWindow({"ID": WINDOW_ID, "WindowTitle": "NOLGIA",
+        self.win = self.disp.AddWindow({"ID": WINDOW_ID, "WindowTitle": TITLE,
                                         "Geometry": [120, 60, 440, DEFAULT_HEIGHT],
                                         "MinimumSize": [MIN_WIDTH, MIN_HEIGHT]}, layout)
         self.items = self.win.GetItems()
@@ -608,6 +639,8 @@ class Panel:
         self._arm_request()
         ctl = self.controller
         ctl.tick()
+        if self.gradewin is not None:
+            self.gradewin.tick()  # the look pictures, a few milliseconds at a time (NOL-2859)
         if self._scroll_to:
             self._scroll_thread()
         busy = (ctl.login is not None or (ctl.worker is not None and ctl.worker.busy_with is not None)
@@ -813,11 +846,9 @@ class Panel:
                 pass
         items["Approve"].Text = request.approve_label
         self._disarm_request(items)
-        win.Show()
-        try:
-            win.Raise()
-        except Exception:
-            pass
+        # Back from the Dock or taskbar and onto a screen, in front; the
+        # keyboard stays where it is (a request never takes it from Resolve).
+        bringback.bring_back(win, REQUEST_TITLE, focus=False)
         try:
             items["RequestKeys"].SetFocus()  # keys typed here stay here (KEY_CATCHER)
         except Exception:
@@ -877,7 +908,7 @@ class Panel:
                 ui.Button(dict(REQUEST_BUTTON, ID="Approve", Text="Approve")),
             ]),
         ])
-        win = self.disp.AddWindow({"ID": REQUEST_ID, "WindowTitle": "NOLGIA request",
+        win = self.disp.AddWindow({"ID": REQUEST_ID, "WindowTitle": REQUEST_TITLE,
                                    "Geometry": [180, 160, 680, 460]}, layout)
 
         def pressed(bid):
@@ -1207,7 +1238,7 @@ class Panel:
 
 
 # The titles of NOLGIA's own windows, which do not count as Resolve's.
-OWN_TITLES = ("NOLGIA", "NOLGIA request")
+OWN_TITLES = (TITLE, REQUEST_TITLE)
 
 
 def resolve_windows_on_screen():

@@ -54,7 +54,9 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    - macOS: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility`
    - Linux: `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility`
 3. Start Resolve, open the Workspace > Scripts menu and choose NOLGIA. The
-   NOLGIA window opens.
+   NOLGIA window opens. Lost it? Choose NOLGIA again: the open window comes
+   back in front. On Windows that includes a minimized window and one that
+   is off your screens.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what
@@ -805,12 +807,15 @@ installed. The in-app test installs the download with its installer and runs
 the NOLGIA window inside the open Resolve (through Fusion's `RunScript`, as
 the Scripts menu does) against the mock API. Both need External scripting
 set to Local. From WSL they use the Windows Resolve (paths through
-`wslpath`, variables through `WSLENV`):
+`wslpath`, variables through `WSLENV`). On Windows, the bring back test runs
+the window the same way, minimizes it, hides it and moves it off screen with
+Win32, chooses NOLGIA again and reads the window back:
 
 ```sh
 python3 tests/e2e_resolve.py
 python3 tests/inapp_resolve.py
 python3 tests/inapp_resolve.py --download ~/Downloads/nolgia-resolve-0.1.0   # a release, unzipped
+python3 tests/bringback_resolve.py
 ```
 
 Build the download (Python 3, standard library). Releases are tagged

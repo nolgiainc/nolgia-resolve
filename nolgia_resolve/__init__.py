@@ -20,16 +20,13 @@ __all__ = ["PLUGIN_VERSION", "open_window", "close_window", "serve", "connect", 
 
 def open_window(resolve, fusion, bmd):
     """Show the NOLGIA window and run until it closes (blocks). When it is
-    already open, bring it to the front instead."""
+    already open (NOLGIA chosen again in Workspace > Scripts), bring it back
+    instead: out of the Dock or taskbar, onto a screen, in front."""
     from . import panel
 
     existing = panel.find_open_window(fusion)
     if existing is not None:
-        existing.Show()
-        try:
-            existing.Raise()
-        except Exception:
-            pass
+        panel.bring_back_open(fusion, existing)
         return False
     return panel.Panel(resolve, fusion, bmd).run()
 
