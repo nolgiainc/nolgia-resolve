@@ -64,8 +64,11 @@ FOOT = ("Runs in DaVinci Resolve on this computer: no NOLGIA credits. Each clip 
 HINT = "Pick a look, or none, then Correct and grade."
 # The window (NOL-2876): two columns, each control's label this wide; the window is never narrower than its widest
 # row (UIManager), which sets its smallest width, not MIN_WIDTH.
-LABEL_WIDTH = 110
+LABEL_WIDTH = 100
 MIN_WIDTH = 620
+# The height the two columns need. DaVinci Resolve 21.1.1 let the window be made shorter (551 px, NOL-2876), and the
+# camera list then spilled under the row below it, so each tick puts the window back to this height (_keep_height).
+MIN_HEIGHT = 660
 # The band's status: a sign and its word by what happened (signs.py). A hint carries no sign.
 WORKING, FINISHED, FAILED = signs.WORKING, signs.FINISHED, signs.FAILED
 
@@ -101,6 +104,7 @@ class GradeWindow(object):
         self.ref_why = None       # why they are not read, in words
         self.ref_fits = {}        # (frame key, ref_key): the match fitted on that frame
         self.ref_frames = {}      # (frame key, ref_key, strength): the frame as REF TONE and REF COLOR leave it
+        self._height_check_off = False
 
     def show(self):
         """Open the window, or bring it back when it is open: out of the Dock
@@ -139,18 +143,17 @@ class GradeWindow(object):
         clips = ui.VGroup({"Weight": 1, "Spacing": 8}, [
             ui.Label({"Text": "1  Clips and camera", "Font": title, "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 4}, [label("Clips"), ui.ComboBox({"ID": "Clips", "FocusPolicy": NO_FOCUS})]),
-            ui.HGroup({"Weight": 0, "Spacing": 4}, [
-                label("Camera"),
-                ui.ComboBox({"ID": "Camera", "FocusPolicy": NO_FOCUS}),
-                quiet("FindCameras", FIND_CAMERAS),
-            ]),
+            # Each button under its menu, not beside it: a camera name and a button on one row set the window's
+            # smallest width (measured in DaVinci Resolve 21.1.1: 971 px with them beside, NOL-2876).
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [label("Camera"), ui.ComboBox({"ID": "Camera", "FocusPolicy": NO_FOCUS})]),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [label(""), quiet("FindCameras", FIND_CAMERAS), ui.HGap(0, 1)]),
             ui.Tree({"ID": "ClipCameras", "Weight": 1, "MinimumSize": [0, 96], "RootIsDecorated": False,
                      "AlternatingRowColors": True, "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS}),
             ui.HGroup({"Weight": 0, "Spacing": 4}, [
                 label("Selected"),
                 ui.ComboBox({"ID": "ClipCamera", "FocusPolicy": NO_FOCUS}),
-                quiet("SetClipCamera", SET_CLIP_CAMERA),
             ]),
+            ui.HGroup({"Weight": 0, "Spacing": 4}, [label(""), quiet("SetClipCamera", SET_CLIP_CAMERA), ui.HGap(0, 1)]),
             ui.VGap(8, 0),
             heading("CORRECTION"),
             ui.CheckBox({"ID": "Correct", "Text": "Balance and expose each clip", "Checked": True,
@@ -177,12 +180,10 @@ class GradeWindow(object):
         ])
         look = ui.VGroup({"Weight": 1, "Spacing": 8}, [
             ui.Label({"Text": "2  Look", "Font": title, "Weight": 0}),
-            ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                # Three lines of small type: the frame, the camera and how NOLGIA knows (the whole line fits, NOL-2876).
-                ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "MinimumSize": [0, 40], "Font": small,
-                          "StyleSheet": style.NOTE_LABEL, "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-                quiet("RefreshPictures", REFRESH),
-            ]),
+            # Three lines of small type, the column's width: the frame, the camera and how NOLGIA knows.
+            ui.Label({"ID": "PicturesFrom", "Text": "", "WordWrap": True, "Weight": 0, "MinimumSize": [0, 44],
+                      "Font": small, "StyleSheet": style.NOTE_LABEL, "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+            ui.HGroup({"Weight": 0}, [quiet("RefreshPictures", REFRESH), ui.HGap(0, 1)]),
             ui.Tree({"ID": "Looks", "Weight": 1, "RootIsDecorated": False, "AlternatingRowColors": True,
                      "SelectionMode": "SingleSelection", "FocusPolicy": NO_FOCUS, "IconSize": list(ICON)}),
             ui.HGroup({"Weight": 0, "Spacing": 4}, [
@@ -225,10 +226,16 @@ class GradeWindow(object):
                           "Alignment": {"AlignTop": True, "AlignLeft": True}}),
                 ui.Label({"ID": "GradeStatus", "Text": HINT, "WordWrap": True, "MinimumSize": [0, 36],
                           "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-                quiet("InstallAll", "Add all looks to the LUT list"),
-                ui.Button({"ID": "LookOnly", "Text": "Change look only", "Weight": 0, "FocusPolicy": NO_FOCUS}),
-                ui.Button({"ID": "Apply", "Text": "Correct and grade", "Weight": 0, "FocusPolicy": NO_FOCUS,
-                           "StyleSheet": style.MAIN_BUTTON}),
+                # At their own height, at the top of the band (a button in a row grows to the row's height).
+                ui.VGroup({"Weight": 0, "Spacing": 0}, [
+                    ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                        quiet("InstallAll", "Add all looks to the LUT list"),
+                        ui.Button({"ID": "LookOnly", "Text": "Change look only", "Weight": 0, "FocusPolicy": NO_FOCUS}),
+                        ui.Button({"ID": "Apply", "Text": "Correct and grade", "Weight": 0, "FocusPolicy": NO_FOCUS,
+                                   "StyleSheet": style.MAIN_BUTTON}),
+                    ]),
+                    ui.VGap(0, 1),
+                ]),
             ]),
             ui.Label({"Text": FOOT, "WordWrap": True, "Weight": 0, "MinimumSize": [0, 30], "Font": small,
                       "StyleSheet": style.NOTE_LABEL, "Alignment": {"AlignTop": True, "AlignLeft": True}}),
@@ -237,7 +244,8 @@ class GradeWindow(object):
                       "Alignment": {"AlignTop": True, "AlignLeft": True}}),
         ])
         self.win = self.disp.AddWindow({"ID": GRADE_ID, "WindowTitle": GRADE_TITLE,
-                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [MIN_WIDTH, 600]}, layout)
+                                        "Geometry": [420, 80, 1040, 760], "MinimumSize": [MIN_WIDTH, MIN_HEIGHT]},
+                                       layout)
         items = self.items = self.win.GetItems()
         _show(items["GradeSign"], False)  # a hint first: no sign
         tree = items["Looks"]
@@ -551,6 +559,7 @@ class GradeWindow(object):
         about PICTURE_BUDGET seconds."""
         if self.win is None:
             return
+        self._keep_height()
         if self.want_frame:
             self.want_frame = False
             self._read_frame()
@@ -1056,6 +1065,27 @@ class GradeWindow(object):
                      % (sel[1]["url"], IMPORT_FOLDER, IMPORT_LOOK), FINISHED)
 
     # ......................................................... running
+
+    def _keep_height(self):
+        """Put the window back to MIN_HEIGHT when it was made shorter (see MIN_HEIGHT); as the NOLGIA window does
+        (panel.py). A UIManager that cannot tell the window's size or resize it turns the check off."""
+        if self._height_check_off:
+            return
+        from .panel import _window_size
+        try:
+            geometry = None
+            try:
+                geometry = self.win.GetGeometry()
+            except Exception:
+                pass
+            if _window_size(geometry) is None:
+                geometry = self.win.Geometry
+            size = _window_size(geometry)
+            if size is None or size[1] >= MIN_HEIGHT:
+                return
+            self.win.Resize([max(size[0], MIN_WIDTH), MIN_HEIGHT])
+        except Exception:
+            self._height_check_off = True
 
     def _status(self, text, sign=None):
         """The band's status: what happened in words, with its sign and word beside it (signs.py: Working, Finished,

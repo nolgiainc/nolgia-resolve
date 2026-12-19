@@ -198,9 +198,10 @@ QUIT_NOTE_SECONDS = 10.0
 UNTITLED_PROJECT = "Untitled Project"
 STATUS_LINES_PX = 40
 FOOTER_LINES_PX = 36
-# The cost line is four lines at the minimum width since 0.3.3 ("about N
-# credits a turn on your model, never more than C for its own work").
-COST_LINES_PX = 72
+# The cost under Send: since NOL-2876 the price is beside Send and the rest
+# ("On your model, never more than C for its own work. You can also use...")
+# two lines of small type under it.
+COST_NOTE_PX = 36
 BOX_PX = 56
 DETAILS_MAX_PX = 220
 # The request line (NOL-2875): one line for the request the person made, in
@@ -479,8 +480,9 @@ class Panel:
             ui.HGroup({"Weight": 0, "Spacing": 6}, [
                 ui.Label({"ID": "Request", "Text": "", "WordWrap": True,
                           "MinimumSize": [0, REQUEST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
-                quiet("Stop", "Stop"),
-                quiet("Review", "Show request"),
+                # At their own height, beside the line's first line (a button in a row grows to the row's height).
+                ui.VGroup({"Weight": 0, "Spacing": 0}, [quiet("Stop", "Stop"), quiet("Review", "Show request"),
+                                                        ui.VGap(0, 1)]),
             ]),
             # One notice at a time, with the one click that helps: what keeps the
             # chat from sending (Resume, Allow NOLGIA Agent) first, else what
@@ -498,7 +500,7 @@ class Panel:
                 ui.Button({"ID": "Send", "Text": "Send", "Weight": 0, "FocusPolicy": NO_FOCUS,
                            "StyleSheet": style.MAIN_BUTTON}),
             ]),
-            note("ChatCost", "", COST_LINES_PX),
+            note("ChatCost", "", COST_NOTE_PX),
             ui.HGroup({"Weight": 0}, [
                 quiet("DetailsButton", SHOW_DETAILS,
                       ToolTip="Each request with the steps NOLGIA took in DaVinci Resolve for it."),

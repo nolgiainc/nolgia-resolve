@@ -332,7 +332,7 @@ class LayoutTest(unittest.TestCase):
         # The request line holds its buttons: Stop while working, Show request while a request waits.
         line = next(e for e in self.win.layout.walk() if e.kind == "HGroup"
                     and any(c.props.get("ID") == "Request" for c in e.children))
-        self.assertEqual([c.props.get("ID") for c in line.children], ["Request", "Stop", "Review"])
+        self.assertEqual(ids(line), ["Request", "Stop", "Review"])
         grade = self.panel.grade_window()
         grade.show()
         filled = [e.props["ID"] for e in grade.win.layout.walk() if e.props.get("StyleSheet") == style.MAIN_BUTTON]
@@ -365,6 +365,14 @@ class LayoutTest(unittest.TestCase):
                            "ImportLook", "ImportFolder", "RemoveLook", "MadeFor", "Folder", "AddFolder", "OpenPage"):
             self.assertIn(element_id, right, element_id)
         self.assertLess(right.index("Looks"), right.index("Strength"), "Strength right under the list")
+        # Each camera button under its menu, the order of the work: Camera, Find, the list, Selected, Use.
+        self.assertEqual([i for i in left if i in ("Camera", "FindCameras", "ClipCameras", "ClipCamera",
+                                                    "SetClipCamera")],
+                         ["Camera", "FindCameras", "ClipCameras", "ClipCamera", "SetClipCamera"])
+        rows = [e for e in grade.win.layout.walk() if e.kind == "HGroup"]
+        for button in ("FindCameras", "SetClipCamera"):
+            row = next(r for r in rows if button in [c.props.get("ID") for c in r.children])
+            self.assertFalse([c for c in row.children if c.kind == "ComboBox"], "%s shares no row with a menu" % button)
         self.assertLess(right.index("Strength"), right.index("ImportLook"), "your LUTs last")
         band = ids(grade.win.layout)[ids(grade.win.layout).index("GradeSign"):]
         self.assertEqual(band[:5], ["GradeSign", "GradeStatus", "InstallAll", "LookOnly", "Apply"])
@@ -379,6 +387,18 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("failed.png", grade.items["GradeSign"].Text)
         grade._status("Pick a clip in the list under Camera first.")
         self.assertTrue(grade.items["GradeSign"].Hidden, "a hint carries no sign")
+
+    def test_grade_keeps_its_height(self):
+        # DaVinci Resolve 21.1.1 let NOLGIA Grade be made 551 px tall and the camera list spilled under the row below.
+        from nolgia_resolve import gradewin
+        grade = self.panel.grade_window()
+        grade.show()
+        grade.win.Geometry = [420, 80, 971, 551]
+        grade._keep_height()
+        self.assertEqual(grade.win.resized[-1], [971, gradewin.MIN_HEIGHT])
+        grade.win.Geometry = [420, 80, 1040, 760]
+        grade._keep_height()
+        self.assertEqual(len(grade.win.resized), 1, "a window tall enough is left alone")
 
     def test_spelling_in_shipped_strings(self):
         from nolgia_resolve import gradewin
