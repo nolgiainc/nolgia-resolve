@@ -88,20 +88,33 @@ if action == "media":
     out["size"] = [tl.GetSetting("timelineResolutionWidth"), tl.GetSetting("timelineResolutionHeight")]
     out["ok"] = len(out["clips"]) == len(arg["files"])
 elif action == "export":
+    # The clip under the playhead first, then its nodes switched, then stills until two in a row are the same:
+    # a still taken right after the playhead moved to another clip once showed that clip with every node on.
     project, tl, item = clip(arg["clip"])
     resolve.OpenPage("color")
+    fps = float(tl.GetSetting("timelineFrameRate"))
+    tl.SetCurrentTimecode(tc(fps, (item.GetStart() + item.GetEnd()) // 2))
+    time.sleep(0.5)
     graph = item.GetNodeGraph()
     n = graph.GetNumNodes()
     labels = [graph.GetNodeLabel(i) for i in range(1, n + 1)]
     off = [i for i, l in enumerate(labels, start=1) if l in arg.get("off", [])]
     for i in off:
         graph.SetNodeEnabled(i, False)
-    fps = float(tl.GetSetting("timelineFrameRate"))
-    tl.SetCurrentTimecode(tc(fps, (item.GetStart() + item.GetEnd()) // 2))
-    time.sleep(0.5)
-    if os.path.exists(arg["path"]):
-        os.remove(arg["path"])
-    out["ok"] = bool(project.ExportCurrentFrameAsStill(arg["path"])) and os.path.exists(arg["path"])
+    last, out["exports"] = None, 0
+    for k in range(8):
+        time.sleep(0.3)
+        if os.path.exists(arg["path"]):
+            os.remove(arg["path"])
+        if not (project.ExportCurrentFrameAsStill(arg["path"]) and os.path.exists(arg["path"])):
+            break
+        out["exports"] += 1
+        with open(arg["path"], "rb") as h:
+            data = h.read()
+        if data == last:
+            out["ok"] = True
+            break
+        last = data
     for i in off:
         graph.SetNodeEnabled(i, True)
     out["labels"] = labels
@@ -669,7 +682,11 @@ def main():
                     numbers.setdefault("matches", {})[tag] = entry
                     save()
                     assert entry["correction"][-1]["same_as_without_a_reference"], entry["correction"]
-                    assert m["gap_after"]["tone"] < m["gap_before"]["tone"], row
+                    # Closer to the pictures: the larger gap smaller, and neither tone nor chroma further by more
+                    # than 0.002 (a clip already at the pictures' tone keeps it within that).
+                    g0, g1 = m["gap_before"], m["gap_after"]
+                    assert max(g1["tone"], g1["chroma"]) < max(g0["tone"], g0["chroma"]), row
+                    assert g1["tone"] <= g0["tone"] + 0.002 and g1["chroma"] <= g0["chroma"] + 0.002, row
                     assert off_same[0] == 0, row
                     assert corrected_same[0] == 0, row
                     assert diffs[-1] < 0.01, row

@@ -1731,13 +1731,16 @@ class Grader(object):
         return grids
 
     def measured_grids(self, item, project, tl, facts, folder, args, keep=MEASURED):
-        """The clip's frames with only the nodes labelled in keep on; every node is switched on again after."""
+        """The clip's frames with only the nodes labelled in keep on; every node is switched on again after. The
+        playhead goes to the clip before its nodes are switched, so the switch is made on the clip Resolve shows."""
+        offsets = self.frame_offsets(item, facts, args["frames"])
+        self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offsets[0]))
         g = call(item, "GetNodeGraph")
         off = self.nodes_after_exposure(g, keep)
         for i in off:
             call(g, "SetNodeEnabled", i, False)
         try:
-            return self.still_grids(project, tl, facts, self.frame_offsets(item, facts, args["frames"]), folder)
+            return self.still_grids(project, tl, facts, offsets, folder)
         finally:
             for i in off:
                 call(g, "SetNodeEnabled", i, True)
