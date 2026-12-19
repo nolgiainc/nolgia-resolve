@@ -314,6 +314,8 @@ def summary(result, action, seconds):
         text = "Set %s on %d clip%s." % (what, n, "" if n == 1 else "s")
         if result.get("skipped"):
             text += " Skipped %d: %s." % (len(result["skipped"]), result["skipped"][0].get("why"))
+        if result.get("say"):
+            text += " " + result["say"]
         return text
     clips = result.get("clips") or []
     look = looks.BY_SLUG.get(result.get("look") or "")

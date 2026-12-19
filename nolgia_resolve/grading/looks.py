@@ -210,7 +210,8 @@ class Film(object):
 
 
 def film_lmt(film):
-    """A Film as a look: DWG/DI -> DWG/DI."""
+    """A Film as a look: DWG/DI -> DWG/DI. A print or a reversal ends on a display picture, taken back to DWG/DI
+    through the exact inverse of NOLGIA's own display rendering (colour.display_to_dwg): f.display says so."""
     def f(rgb_di):
         lin = C.mat_vec(C.DWG_TO_709, [C.di_decode(c) for c in rgb_di])
         lin = [max(v, 0.0) for v in C.gamut_compress(lin)]
@@ -219,6 +220,7 @@ def film_lmt(film):
             code = [min(C.DISPLAY_MAX, max(0.0, v)) ** (1.0 / 2.4) for v in out]
             return C.display_to_dwg(code)
         return [C.di_encode(v) for v in C.mat_vec(C.REC709_TO_DWG, out)]
+    f.display = film.mode != "negative"
     return f
 
 
@@ -287,6 +289,7 @@ def chain(*fs):
         for g in fs:
             rgb = g(rgb)
         return rgb
+    f.display = any(getattr(g, "display", False) for g in fs)
     return f
 
 
@@ -304,6 +307,14 @@ class Look(object):
         if self._f is None:
             self._f = self._build()
         return self._f
+
+    @property
+    def ends_on_display(self):
+        """True when the look makes a display picture (a print, a reversal) and comes back to DWG/DI through the
+        inverse of NOLGIA's own display rendering: it shows as made only through that rendering's CST OUT. A look
+        built without film_lmt or chain says so by its family: every family but Negative ends on a display."""
+        display = getattr(self.function, "display", None)
+        return self.family != "Negative" if display is None else bool(display)
 
     def as_dict(self):
         out = {"slug": self.slug, "name": self.name, "family": self.family, "description": self.description}
