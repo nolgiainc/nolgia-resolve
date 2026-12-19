@@ -31,11 +31,12 @@ import webbrowser
 from . import ops as ops_module
 from . import paths
 from .keeper import Keeper
+from .progress import Progress, TrackedActivity
 from .core import DEFAULT_API_URL, PLUGIN_VERSION
 from .core.api import ApiClient, normalize_base_url
 from .core.auth import DeviceLogin, LoginCancelled, LoginError
 from .core.chat import AgentChat, ChatStore, Link
-from .core.commands import ActivityLog, CommandError
+from .core.commands import CommandError
 from .core.instance import lease_instance_id
 from .core.mainthread import MainThreadExecutor
 from .core.worker import BridgeWorker, Status
@@ -111,7 +112,10 @@ class Controller:
         self.has_window = has_window
         self.open_url = open_url or _open_url
         self.ops = ops_module.Ops(resolve, self.log, can_ask=self.can_ask)
-        self.activity = ActivityLog()
+        # The person's requests and their steps (progress.py): the activity
+        # list tells it of every command.
+        self.progress = Progress()
+        self.activity = TrackedActivity(self.progress)
         self.executor = MainThreadExecutor(
             run=self._run_ticket,
             needs_approval=self._needs_approval,
@@ -503,7 +507,12 @@ class Controller:
             return False, None, "This plugin cannot do %s." % command.kind
         self.bump()
         try:
-            return True, runner(command.args, ticket.prepared, command), None
+            result = runner(command.args, ticket.prepared, command)
+            try:
+                self.progress.step_done(command.id, command.kind, result)
+            except Exception:  # the window's words never fail a command
+                self.log("Could not note what %s did:\n%s" % (command.kind, traceback.format_exc()))
+            return True, result, None
         except CommandError as err:
             return False, err.result, str(err)
         except Exception:
