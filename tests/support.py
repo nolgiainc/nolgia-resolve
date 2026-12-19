@@ -2,9 +2,12 @@
 # Copyright (C) 2026 NOLGIA Inc
 """Shared setup for the unit tests: import paths and a mock API server."""
 
+import atexit
 import json
 import os
+import shutil
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -18,6 +21,12 @@ for path in (PLUGIN_DIR, HERE, os.path.join(REPO, "tools")):
 
 from mock_bridge_server import MockBridgeServer  # noqa: E402
 from nolgia_resolve.grading import reference as _reference  # noqa: E402
+
+# NOLGIA's settings folder is the tests' own unless a test gives one: a grade keeps its clips' levels there
+# (grading/exposurehint.py), and a test run must not write into the person's own settings.
+if not os.environ.get("NOLGIA_CONFIG_DIR"):
+    os.environ["NOLGIA_CONFIG_DIR"] = tempfile.mkdtemp(prefix="nolgia-unit-config-")
+    atexit.register(shutil.rmtree, os.environ["NOLGIA_CONFIG_DIR"], True)
 
 # The stand-in Resolve draws each frame at once, so a still's exports need no pause between them (settled_still).
 _reference.SETTLE_PAUSE = 0.0
