@@ -195,6 +195,13 @@ class SettledByThePersonTest(unittest.TestCase):
         self.activity.update("c1", "expired", "NOLGIA no longer has this command")
         self.assertEqual(self.p.line()["word"], "Not answered in time")
 
+    def test_an_approved_step_that_expires_while_running_is_a_failure(self):
+        self.ask("c1", "run", "agent")
+        self.activity.update("c1", "running")  # approved
+        self.activity.update("c1", "expired", "NOLGIA no longer has this command")
+        line = self.p.line()
+        self.assertEqual((line["state"], line["word"]), (P.FAILED, "Failed"))
+
     def test_a_real_failure_stays_red(self):
         self.ask("c1")
         self.activity.update("c1", "running")  # approved

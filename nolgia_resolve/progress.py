@@ -194,6 +194,7 @@ class Progress(object):
             if step is None:
                 return
             now = self.clock()
+            was = step.status
             step.status = status
             if detail:
                 step.detail = detail.strip().splitlines()[-1][:200] if detail.strip() else ""
@@ -202,7 +203,9 @@ class Progress(object):
             elif step.asked and step.answer is None and status in FAILURES:
                 if step.detail == DENIED_DETAIL:
                     step.answer = DENIED
-                elif step.detail == NOT_ANSWERED_DETAIL or status == "expired":
+                elif step.detail == NOT_ANSWERED_DETAIL or (status == "expired" and was == "approval"):
+                    # Expired while it still waited for the OK. One the person approved that ran and then
+                    # expired is a real failure.
                     step.answer = NOT_ANSWERED
             if request.source == GRADE and status == "running" and step.detail and request.title == "Grade window":
                 request.title = "Grade window: " + step.detail
