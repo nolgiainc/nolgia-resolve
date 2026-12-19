@@ -1351,7 +1351,8 @@ def exposure_words(clips):
         return ("Clip %d (%s) is %s against middle gray; nothing was moved for it. If that is not meant, %s it on its "
                 "03 EXPOSURE node, or ask NOLGIA in the chat for an exposure trim of %+.1f on it." % (
                     c["clip"], c["name"], hint["about"], "raise" if hint["stops"] < 0 else "lower",
-                    hint["grade_with"]["exposure_trim"]))
+                    hint["grade_with"]["exposure_trim"])) + (
+                        " That is the most a trim takes; set the rest on the node." if hint.get("trim_cut") else "")
     listed = "; ".join("clip %d (%s) %s" % (c["clip"], c["name"], c["exposure_hint"]["about"]) for c in named[:3])
     more = " and %d more" % (len(named) - 3) if len(named) > 3 else ""
     return ("Against middle gray: %s%s. Nothing was moved for them. If that is not meant, set each on its 03 EXPOSURE "

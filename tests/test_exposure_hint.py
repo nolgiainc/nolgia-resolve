@@ -54,6 +54,8 @@ class WordsTest(unittest.TestCase):
         h = EH.hint(2, "Night.mov", EH.MIDDLE_GRAY * 2 ** -4.2)
         self.assertEqual(h["grade_with"]["exposure_trim"], 3.0)
         self.assertIn("That is the most a trim takes; set the rest by hand on its 03 EXPOSURE node.", h["say"])
+        self.assertTrue(h["trim_cut"])
+        self.assertNotIn("trim_cut", EH.hint(2, "Dark.mov", EH.MIDDLE_GRAY * 2 ** -2.5))
         self.assertEqual(EH.hint(2, "Sun.mov", EH.MIDDLE_GRAY * 2 ** 3.4)["grade_with"]["exposure_trim"], -3.0)
 
     def test_no_dashes_in_the_words(self):
@@ -250,6 +252,12 @@ class StatusLineTest(unittest.TestCase):
         result = {"clips": [self.clip(2, "Beach.mov", 1.7)], "exposure_hint": {"clips": [2]}}
         self.assertIn("lower it on its 03 EXPOSURE node, or ask NOLGIA in the chat for an exposure trim of -1.7 on "
                       "it.", summary(result, "apply", 4.0))
+
+    def test_past_the_trims_range(self):
+        from nolgia_resolve.gradewin import summary
+        result = {"clips": [self.clip(1, "Night.mov", -4.2)], "exposure_hint": {"clips": [1]}}
+        self.assertIn("an exposure trim of +3.0 on it. That is the most a trim takes; set the rest on the node.",
+                      summary(result, "apply", 4.0))
 
     def test_several_clips(self):
         from nolgia_resolve.gradewin import summary

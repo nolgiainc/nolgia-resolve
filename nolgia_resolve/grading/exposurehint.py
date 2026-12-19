@@ -65,9 +65,11 @@ def hint(clip, name, key, exposure_stops=0.0, trim=0.0):
     call = {"clips": [clip], "exposure": "keep", "exposure_trim": to}
     say = "Clip %d (%s) is %s against middle gray. To bring it to middle gray: clips [%d], exposure \"keep\", " \
           "exposure_trim %.1f." % (clip, name, about(stops), clip, to)
+    out = {"stops": round(stops, 2), "about": about(stops), "key": round(key, 4), "grade_with": call, "say": say}
     if cut:
-        say += " That is the most a trim takes; set the rest by hand on its 03 EXPOSURE node."
-    return {"stops": round(stops, 2), "about": about(stops), "key": round(key, 4), "grade_with": call, "say": say}
+        out["say"] += " That is the most a trim takes; set the rest by hand on its 03 EXPOSURE node."
+        out["trim_cut"] = True
+    return out
 
 
 def summary(hints, hero=None, reference=False):
