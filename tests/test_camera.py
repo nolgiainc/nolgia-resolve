@@ -363,9 +363,8 @@ class GradeTest(Folder):
         with open(os.path.join(self.dir, "root", dctl)) as handle:
             text = handle.read()
         self.assertIn("DEFINE_LUT(lut, %s)" % path.replace("\\", "/"), text)
-        # Resolve 21.1.1 did not compile a node's DCTL with DEFINE_LUT and no UI parameter: this one has one, used.
-        self.assertIn("DEFINE_UI_PARAMS(top, Highlight Limit, DCTLUI_SLIDER_FLOAT, 0.9999, 0.9, 0.9999, 0.0001)", text)
-        self.assertEqual(text.count("_clampf(c."), text.count(", 0.0f, top)"))
+        # Resolve 21.1.1 did not compile a node's DCTL whose result came from the pixel only through APPLY_LUT.
+        self.assertIn("return make_float3(o.x + 0.0f * p_R, o.y + 0.0f * p_G, o.z + 0.0f * p_B);", text)
         self.assertIn("has no DJI D-Log M", clip["cst_in_why"])
         # Its CST OUT is NOLGIA's display rendering, the exact inverse of how CST IN came back; the S-Log3 clip
         # keeps DaVinci Resolve's own.

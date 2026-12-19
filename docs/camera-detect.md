@@ -126,5 +126,14 @@ BT.709 in its file or folder name. Resolve installs
 With no LUT on the computer, the grade refuses that clip by name and says
 which LUT to get.
 
+The DCTL's result uses the pixel once more, times zero
+(`o.x + 0.0f * p_R`). In DaVinci Resolve 21.1.1, a DCTL in a node's LUT whose
+result came from the pixel only through `APPLY_LUT` did not compile:
+Resolve's log said "Error Processing DaVinci CTL" and the node passed its
+input through. In two probes, 15 such DCTLs failed, whatever else changed
+(the file names, no path in the comment, a UI parameter, the LUT next to the
+DCTL). Three whose result also used the pixel compiled, one of them a DCTL
+that only applies the LUT.
+
 A log NOLGIA has no CST IN for at all (Sony S-Log2, Leica L-Log, Samsung
 Log, Canon Log, REDlogFilm, HLG, PQ) is refused by name.
