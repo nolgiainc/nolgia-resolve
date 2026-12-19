@@ -101,7 +101,8 @@ class PreviewWindow(object):
         else:
             self._line("Reading the frame under the playhead from DaVinci Resolve...")
             try:
-                frame = clip_frame(ops, self.grade.camera(), self.panel.log, box=SIZE)
+                frame = clip_frame(ops, self.grade.camera(), self.panel.log, box=SIZE,
+                                   clips=self.grade.frame_cameras() if hasattr(self.grade, "frame_cameras") else None)
             except CommandError as err:
                 why = str(err)
             except Exception as err:  # the preview never breaks the window

@@ -53,6 +53,8 @@ COLOR_SPACES = Choice([
     ("bmd_wide_gamut", "BMDPOCKET4KFILM_COLORSPACE", "Blackmagic Wide Gamut Gen 4/5"),
     ("fgamut_c", "FGAMUT_C_COLORSPACE", "Fujifilm F-Gamut C"),
     ("dgamut", "DGAMUT_COLORSPACE", "DJI D-Gamut"),
+    ("sgamut3", "SGAMUT3_COLORSPACE", "Sony S-Gamut3"),
+    ("rwg", "RWG_COLORSPACE", "REDWideGamutRGB"),
 ])
 GAMMAS = Choice([
     ("davinci_intermediate", cst.DI, "DaVinci Intermediate"),
@@ -70,6 +72,7 @@ GAMMAS = Choice([
     ("flog2", "FLOG2_OETF_GAMMA", "Fujifilm F-Log2"),
     ("dlog", "DJI_DLOG_GAMMA", "DJI D-Log"),
     ("nlog", "NLOG_OETF_GAMMA", "Nikon N-Log"),
+    ("log3g10", "RED_LOG3G10_GAMMA", "RED Log3G10"),
 ])
 TONE_MAPPING = Choice([("davinci", cst.TONE_DAVINCI, "DaVinci"), ("none", cst.TONE_NONE, "None")])
 GAMUT_MAPPING = Choice([("none", cst.GAMUT_NONE, "None"),

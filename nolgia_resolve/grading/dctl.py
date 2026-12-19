@@ -107,7 +107,11 @@ DECODERS = {
 {{
     return y < {cut2} ? _powf(y / {a}, 3.0f) - {b} : _expf((y - {d}) / {c});
 }}
-""".format(cut2=f(C.NL["cut2"]), a=f(C.NL["a"]), b=f(C.NL["b"]), d=f(C.NL["d"]), c=f(C.NL["c"])),
+""".format(cut2=f(C.NL["cut2"]), a=f(C.NL["a"]), b=f(C.NL["b"]), d=f(C.NL["d"]), c=f(C.NL["c"])),    "log3g10": """__DEVICE__ float cam_decode(float y)
+{{
+    return (y < 0.0f ? y / {g} : (_exp10f(y / {a}) - 1.0f) / {b}) - {c};
+}}
+""".format(g=f(C.RL["g"]), a=f(C.RL["a"]), b=f(C.RL["b"]), c=f(C.RL["c"])),
 }
 
 
@@ -401,6 +405,12 @@ ENCODERS = {
     return {c} * _logf(x) + {d};
 }}
 """.format(cut1=f(C.NL["cut1"]), b=f(C.NL["b"]), a=f(C.NL["a"]), c=f(C.NL["c"]), d=f(C.NL["d"])),
+    "log3g10": """__DEVICE__ float lut_encode(float x)
+{{
+    x = x + {c};
+    return x < 0.0f ? x * {g} : {a} * _log10f(x * {b} + 1.0f);
+}}
+""".format(c=f(C.RL["c"]), g=f(C.RL["g"]), a=f(C.RL["a"]), b=f(C.RL["b"])),
     "cineon": """__DEVICE__ float lut_encode(float x)
 {{
     return (685.0f + 300.0f * _log10f(_fmaxf(x * {k} + {off}, 1e-10f))) / 1023.0f;
@@ -421,7 +431,45 @@ __DEVICE__ float lut_decode(float y)
 LUT_GAMUT = {"cineon": "rec709", "slog3": "sgamut3cine", "logc3": "awg3", "logc4": "awg4", "vlog": "vgamut",
              "clog2": "cinemagamut", "clog3": "cinemagamut", "bmdfilm5": "bmdwg5", "applelog": "rec2020",
              "acescct": "ap1", "flog": "rec2020", "flog2": "rec2020", "flog2c": "fgamutc", "dlog": "dgamut",
-             "nlog": "rec2020"}
+             "nlog": "rec2020", "slog3sg3": "sgamut3", "log3g10": "rwg"}
+
+
+def _back_from_display():
+    """DCTL lines: a Rec.709 display picture c (Gamma 2.4) back to DWG/DI as o, through the exact inverse of NOLGIA's
+    display rendering (colour.display_to_dwg)."""
+    return ("    float R = tone_inverse(_powf(_clampf(c.x, 0.0f, {mx}), 2.4f));\n"
+            "    float G = tone_inverse(_powf(_clampf(c.y, 0.0f, {mx}), 2.4f));\n"
+            "    float B = tone_inverse(_powf(_clampf(c.z, 0.0f, {mx}), 2.4f));\n"
+            "    float a2 = _fmaxf(R, _fmaxf(G, B));\n"
+            "    if (a2 > 0.0f) {{\n"
+            "        R = a2 - gc_inverse((a2 - R) / a2) * a2;\n"
+            "        G = a2 - gc_inverse((a2 - G) / a2) * a2;\n"
+            "        B = a2 - gc_inverse((a2 - B) / a2) * a2;\n"
+            "    }}\n").format(mx=f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("qr", "qg", "qb")) + \
+        "\n    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n"
+
+
+def maker_lut_cst_in(lut_path, camera_name, lut_name):
+    """CST IN for a camera DaVinci Resolve's Color Space Transform does not have: the maker's own LUT from the camera's
+    log to a Rec.709 display picture, then back to DaVinci Wide Gamut / Intermediate through the exact inverse of
+    NOLGIA's display rendering, so CST OUT (that rendering) shows the clip as the maker's LUT makes it. NOLGIA points
+    at the maker's file and never copies it."""
+    path = lut_path.replace("\\", "/")
+    head = HEADER.format(name="%s (maker's LUT)" % camera_name,
+                         what="CST IN for %s: the maker's own LUT %s (%s) to Rec.709, then back to DaVinci Wide Gamut / "
+                              "Intermediate through the exact inverse of NOLGIA's display rendering. NOLGIA points at "
+                              "the file and never copies it." % (camera_name, lut_name, path))
+    # The pixel is in the result, times zero: DaVinci Resolve 21.1.1 did not compile, as a node's LUT, any DCTL of
+    # ours whose result came from the pixel only through APPLY_LUT ("Error Processing DaVinci CTL" in its log, and
+    # the node passed its input through), and compiled the ones whose result also used the pixel.
+    # tests/e2e_camera.py reads Resolve's log for it.
+    return "".join([head, "DEFINE_LUT(lut, %s)\n\n" % path, DI_DECODE, DI_ENCODE, DISPLAY_FUNCS, """
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 c = APPLY_LUT(p_R, p_G, p_B, lut);
+""", _back_from_display(), """    return make_float3(o.x + 0.0f * p_R, o.y + 0.0f * p_G, o.z + 0.0f * p_B);
+}
+"""])
 
 
 def lut_at_strength(lut_path, space, strength, name):
@@ -451,16 +499,7 @@ def lut_at_strength(lut_path, space, strength, name):
                 + "    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n")
     else:
         parts += [DI_DECODE, DI_ENCODE, DISPLAY_FUNCS]
-        back = ("    float R = tone_inverse(_powf(_clampf(c.x, 0.0f, {mx}), 2.4f));\n"
-                "    float G = tone_inverse(_powf(_clampf(c.y, 0.0f, {mx}), 2.4f));\n"
-                "    float B = tone_inverse(_powf(_clampf(c.z, 0.0f, {mx}), 2.4f));\n"
-                "    float a2 = _fmaxf(R, _fmaxf(G, B));\n"
-                "    if (a2 > 0.0f) {{\n"
-                "        R = a2 - gc_inverse((a2 - R) / a2) * a2;\n"
-                "        G = a2 - gc_inverse((a2 - G) / a2) * a2;\n"
-                "        B = a2 - gc_inverse((a2 - B) / a2) * a2;\n"
-                "    }}\n").format(mx=f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("qr", "qg", "qb")) + \
-               "\n    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n"
+        back = _back_from_display()
         lin = "    float lr = di_decode(r), lg = di_decode(g), lb = di_decode(b);\n"
         if space == "rec709":
             to = (lin + _matrix_lines(C.DWG_TO_709, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n"
@@ -469,7 +508,7 @@ def lut_at_strength(lut_path, space, strength, name):
                   + "    float3 c = APPLY_LUT(_fminf(1.0f, _powf(tone(vr), 1.0f / 2.4f)), _fminf(1.0f, _powf(tone(vg), 1.0f / 2.4f)),\n"
                   + "                         _fminf(1.0f, _powf(tone(vb), 1.0f / 2.4f)), lut);\n")
         else:
-            parts.append(ENCODERS["flog2" if space == "flog2c" else space])
+            parts.append(ENCODERS[C.CAMERAS[space][1] if space in C.CAMERAS else space])
             m = C.gamut_matrix("dwg", LUT_GAMUT[space])
             compress = ""
             if space == "cineon":

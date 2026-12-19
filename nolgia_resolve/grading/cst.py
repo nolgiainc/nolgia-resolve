@@ -44,6 +44,8 @@ CAMERAS = {
     "flog2c": ("FGAMUT_C_COLORSPACE", "FLOG2_OETF_GAMMA"),
     "dlog": ("DGAMUT_COLORSPACE", "DJI_DLOG_GAMMA"),
     "nlog": ("REC2020_COLORSPACE", "NLOG_OETF_GAMMA"),
+    "slog3sg3": ("SGAMUT3_COLORSPACE", "SONY_SLOG3_GAMMA"),  # S-Gamut3, not S-Gamut3.Cine (NOL-2868)
+    "log3g10": ("RWG_COLORSPACE", "RED_LOG3G10_GAMMA"),  # REDWideGamutRGB / Log3G10 (NOL-2868)
 }
 # A Rec.709 clip comes in through the inverse of CST OUT: the same transform with input and output swapped.
 REC709_IN = (REC709, "TWOPOINTFOUR_GAMMA")

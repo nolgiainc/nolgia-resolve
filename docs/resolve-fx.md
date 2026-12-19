@@ -92,8 +92,18 @@ the DaVinci Intermediate code; 0.35 is the precision of the 16-bit stills.
 | Fujifilm F-Log2 C (`flog2c`) | `FGAMUT_C_COLORSPACE` | `FLOG2_OETF_GAMMA` | 6.94 on one saturated cyan patch, 1.6 on every other |
 | DJI D-Log (`dlog`) | `DGAMUT_COLORSPACE` | `DJI_DLOG_GAMMA` | 0.31 |
 | Nikon N-Log (`nlog`) | `REC2020_COLORSPACE` | `NLOG_OETF_GAMMA` | 0.29 |
+| Sony S-Log3 / S-Gamut3 (`slog3sg3`) | `SGAMUT3_COLORSPACE` | `SONY_SLOG3_GAMMA` | 0.30 (Rec.709, below) |
+| RED Log3G10 / REDWideGamutRGB (`log3g10`) | `RWG_COLORSPACE` | `RED_LOG3G10_GAMMA` | 0.31 (Rec.709, below) |
 | Rec.709 (`rec709`) | `REC709_COLORSPACE` | `TWOPOINTFOUR_GAMMA` | round trip below |
 | DaVinci Wide Gamut / Intermediate | `DWG_COLORSPACE` | `DAV_INTER_OETF_GAMMA` | |
+
+The last two were measured another way (NOL-2868, `tests/e2e_camera.py`): the
+same chart through CST IN and CST OUT, both with tone mapping None and no OOTF,
+to Rec.709 Gamma 2.4, against `colour.py` and the same encoding. S-Log3 /
+S-Gamut3: greys max 0.30 levels (23 patches), colors max 0.28 (6). RED
+Log3G10: greys max 0.31 (18), colors max 0.19 (2). The counts are smaller
+than the chart's 144 patches: only patches whose expected Rec.709 value is
+inside 0.02 to 0.98 are compared.
 
 Names that look right and are not: `CANONLOG_COLORSPACE` and
 `CANONLOG3_COLORSPACE` are not Cinema Gamut (up to 136 levels off),

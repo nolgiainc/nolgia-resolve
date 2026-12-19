@@ -111,6 +111,18 @@ def safe_name(text):
     return " ".join("".join(c if c.isalnum() or c in " ._-&+" else " " for c in text).split()) or "LUT"
 
 
+def install_maker_lut(lut_root, entry, camera_name):
+    """CST IN's DCTL for a camera only its maker's LUT converts (entry from userluts.index: the maker's LUT); returns
+    the path CST IN takes. Never copies the LUT itself."""
+    from .userluts import path_is_safe
+    if not path_is_safe(entry["path"]):
+        raise ValueError("a DCTL cannot point at %s (a bracket or comma in its path)" % entry["path"])
+    name = "CST IN/Maker LUTs/%s.dctl" % safe_name(entry["name"])
+    _write_if_changed(os.path.join(lut_root, SUBFOLDER, name), dctl.maker_lut_cst_in(entry["path"], camera_name,
+                                                                                    entry["name"]))
+    return rel(name)
+
+
 def install_user_lut(lut_root, entry, strength=1.0, space=None):
     """The strength DCTL for someone's own LUT (entry from userluts.index); returns the LOOK node's path.
     Writes the 10% steps too, so the dial is in the node's LUT menu; never copies the LUT itself."""
