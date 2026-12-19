@@ -2,6 +2,7 @@
 """The NOLGIA window, against a stand-in UIManager: every state draws, the
 buttons and switches do what they say, and code waits for Approve."""
 
+import os
 import re
 import shutil
 import tempfile
@@ -13,6 +14,7 @@ import support
 import fake_resolve as fake
 import fake_ui
 
+from nolgia_resolve import cando
 from nolgia_resolve import panel as panel_module
 from nolgia_resolve.runtime import Controller
 from nolgia_resolve.settings import Settings
@@ -942,6 +944,134 @@ class PanelTest(unittest.TestCase):
         self.assertFalse(grade.minimized)
         self.assertEqual(desk.windows["NOLGIA Grade"]["rect"], (1060, 280, 1920, 1040))
         self.assertEqual(desk.front, "NOLGIA Grade")
+
+    # .............................................................. what NOLGIA can do here (NOL-2867)
+
+    def can_do_ids(self):
+        return [e.id for e in cando.ENTRIES]
+
+    def test_what_nolgia_can_do_here_names_every_group_above_the_chat(self):
+        # A tester looked for the plugin's looks and corrections in a node's LUT menu: the window now names what
+        # the plugin does, one button for each group, between the switches and the chat.
+        self.assertEqual(self.item("CanTitle").Text, "What NOLGIA can do here")
+        self.assertEqual(self.item("CanToggle").Text, "Hide")
+        order = [e.props.get("ID") for e in self.win.layout.walk() if e.props.get("ID")]
+        self.assertLess(order.index("Review"), order.index("CanTitle"))
+        self.assertLess(order.index("CanNote"), order.index("ChatTitle"), "the chat stays under it, where it was")
+        self.assertEqual(sorted(order.index(i) for i in self.can_do_ids()),
+                         [order.index(i) for i in self.can_do_ids()], "in the order cando.ENTRIES gives")
+        rows = [e for e in self.win.layout.walk() if e.kind == "HGroup"
+                and any(c.props.get("ID") in self.can_do_ids() for c in e.children)]
+        self.assertEqual([[c.props["ID"] for c in row.children] for row in rows], [list(r) for r in cando.ROWS])
+        self.assertEqual(sorted(i for r in cando.ROWS for i in r), sorted(self.can_do_ids()))
+        kinds = [cando.BY_ID[i].kind for i in self.can_do_ids()]
+        self.assertEqual(kinds, [cando.GRADE, cando.LUT_MENU] + [cando.REQUEST] * 4)
+        for entry in cando.ENTRIES:
+            button = self.item(entry.id)
+            self.assertEqual(button.Text, entry.label)
+            # Two buttons to a row at the window's width: a longer label would widen the window.
+            self.assertLessEqual(len(entry.label), panel_module.CAN_CHARS, entry.label)
+            self.assertEqual(button.props["FocusPolicy"], {"NoFocus": True})
+            self.assertGreater(len(button.props["ToolTip"]), 60, entry.id)
+            self.assertEqual(bool(entry.text), entry.kind == cando.REQUEST, entry.id)
+        self.assertIn("LUT > NOLGIA Grade > Looks", self.item("CanNote").Text)
+        self.assertIn("Add looks to the LUT menu", self.item("CanNote").Text)
+        texts = [cando.TITLE, cando.NOTE, cando.TOGGLE_TIP] + [t for e in cando.ENTRIES for t in (e.label, e.tip,
+                                                                                                  e.text or "")]
+        for text in texts:
+            for dash in (" - ", chr(0x2013), chr(0x2014)):
+                self.assertNotIn(dash, text)
+            self.assertNotIn("colour", text.lower())
+            self.assertNotIn("free", text.lower())
+
+    def test_signed_out_the_grade_buttons_show_and_the_requests_wait_for_a_sign_in(self):
+        for element_id in ("CanTitle", "CanToggle", "CanGrade", "CanLutMenu", "CanNote"):
+            self.assertTrue(self.visible(element_id), element_id)
+        for element_id in ("CanBringIn", "CanSendOut", "CanProject", "CanCards"):
+            self.assertFalse(self.visible(element_id), "%s needs the chat, which needs a sign in" % element_id)
+        self.assertFalse(self.visible("Grade"), "Grade beside the chat would say the same as the list")
+        self.sign_in()
+        for element_id in self.can_do_ids():
+            self.assertTrue(self.visible(element_id), element_id)
+        self.assertFalse(self.visible("Grade"))
+
+    def test_hide_gives_the_chat_room_and_is_kept(self):
+        self.sign_in()
+        before = self.win.relayouts
+        self.win.fire("CanToggle")
+        self.assertEqual(self.item("CanToggle").Text, "Show")
+        for element_id in self.can_do_ids() + ["CanNote"]:
+            self.assertFalse(self.visible(element_id), element_id)
+        self.assertTrue(self.visible("CanTitle") and self.visible("CanToggle"))
+        self.assertTrue(self.visible("Grade"), "Grade comes back beside the chat")
+        self.assertGreater(self.win.relayouts, before)
+        self.assertIs(Settings(self.tmp)["show_can_do"], False)
+        # The next time the window opens it stays hidden.
+        fusion, bmd = fake_ui.Fusion(), fake_ui.Bmd()
+        again = panel_module.Panel(None, fusion, bmd, controller=Controller(
+            fake.sample(), has_window=True, env=self.env, log=self.lines.append, open_url=self.opened.append))
+        self.addCleanup(again.controller.shutdown, 5)
+        win = again.build()
+        self.assertTrue(win.Find("CanGrade").Hidden)
+        self.assertEqual(win.Find("CanToggle").Text, "Show")
+        self.win.fire("CanToggle")
+        self.assertEqual(self.item("CanToggle").Text, "Hide")
+        for element_id in self.can_do_ids() + ["CanNote"]:
+            self.assertTrue(self.visible(element_id), element_id)
+        self.assertFalse(self.visible("Grade"))
+        self.assertIs(Settings(self.tmp)["show_can_do"], True)
+
+    def test_the_grade_entry_opens_nolgia_grade(self):
+        desk = self.desktop(**{"NOLGIA Grade": (480, 80, 1340, 840)})
+        self.win.fire("CanGrade")
+        grade = self.fusion.UIManager.windows["com.nolgia.resolve.grade"]
+        self.assertTrue(grade.shown)
+        self.assertEqual(desk.front, "NOLGIA Grade")
+        self.assertIn("What NOLGIA can do here: Grade: looks and correction opened NOLGIA Grade.", self.lines)
+
+    def test_the_lut_menu_entry_adds_every_look_to_the_lut_list(self):
+        from nolgia_resolve.grading import library, looks
+
+        self.desktop()
+        luts = tempfile.mkdtemp(prefix="nolgia-luts-")
+        self.addCleanup(shutil.rmtree, luts, True)
+        resolve = self.controller.ops.resolve
+        with mock.patch.dict("os.environ", {"NOLGIA_LUT_DIR": luts}):
+            self.win.fire("CanLutMenu")
+        grade = self.fusion.UIManager.windows["com.nolgia.resolve.grade"]
+        self.assertTrue(grade.shown, "NOLGIA Grade opens to say how it went")
+        status = grade.Find("GradeStatus").Text
+        self.assertTrue(status.startswith("Added %d looks" % len(looks.LOOKS)), status)
+        for look in looks.LOOKS:
+            cube = os.path.join(luts, library.SUBFOLDER, looks.file_name(look, "dwg"))
+            self.assertTrue(os.path.isfile(cube), cube)
+        self.assertGreater(resolve.pm.current.lut_refreshes, 0, "Resolve's LUT list was read again")
+        self.assertIn("What NOLGIA can do here: Add looks to the LUT menu: " + status, self.lines)
+
+    def test_a_request_entry_puts_its_request_in_the_box_and_sends_nothing(self):
+        self.sign_in()
+        self.win.fire("CanSendOut")
+        self.assertEqual(self.item("Box").PlainText, cando.BY_ID["CanSendOut"].text)
+        self.assertTrue(self.item("Box").__dict__.get("focused"), "the keyboard goes to the box")
+        self.assertIn("What NOLGIA can do here: Send to NOLGIA put its request in the chat box.", self.lines)
+        self.win.fire("CanBringIn")
+        self.assertEqual(self.item("Box").PlainText, cando.BY_ID["CanBringIn"].text, "its own request is replaced")
+        self.panel._put_in_box("Then make the timeline 4K")
+        self.win.fire("CanCards")
+        self.assertEqual(self.item("Box").PlainText, "Then make the timeline 4K\n" + cando.BY_ID["CanCards"].text,
+                         "what the person typed stays")
+        self.ticks_for(0.3)
+        state = support.call(self.server, "GET", "/mock/state", token=None)[1]
+        self.assertEqual(state.get("agent_submits") or [], [], "nothing is sent without Send")
+        self.assertFalse(self.controller.chat.busy)
+
+    def test_a_late_click_on_the_list_does_nothing(self):
+        self.disp.tick(panel_module.TIMER_ID)
+        self.held_up()
+        self.win.fire("CanGrade")
+        self.assertNotIn("com.nolgia.resolve.grade", self.fusion.UIManager.windows)
+        self.assertIn("Ignored a click on Grade: looks and correction: it waited while DaVinci Resolve was busy.",
+                      self.lines)
 
     def test_nolgia_chosen_again_brings_an_open_grade_window_back_too_but_never_a_closed_one(self):
         import nolgia_resolve

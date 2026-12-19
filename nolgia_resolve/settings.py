@@ -21,6 +21,8 @@ DEFAULTS = {
     "connected": False,
     "allow_agent": True,
     "ask_before_run": False,
+    # The NOLGIA window's What NOLGIA can do here: its buttons shown (Hide and Show, NOL-2867).
+    "show_can_do": True,
 }
 
 SECRET_KEYS = ("token",)
