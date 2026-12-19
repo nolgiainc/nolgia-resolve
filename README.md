@@ -396,6 +396,14 @@ the project since it was last saved.
   older Blackmagic Film) is left out rather than guessed, and so are the
   DCI-P3 versions of Resolve's Film Looks. In a colour managed project only a
   LUT for the working space goes on LOOK; in ACES only one for ACEScct.
+- Importing your own looks (NOL-2862): only 3D `.cube` files of 2 to 129
+  points a side. A 1D LUT and a 3D LUT with a 1D shaper are refused by name. A
+  picked file in another format (`.3dl`, `.dat`) is refused by name too; in a
+  folder, files that are not `.cube` are passed over. A look you import that
+  names a log NOLGIA has no transform for is listed without a picture until
+  you set Made for. The first time the Grade window opens after an update, it
+  reads every `.cube` in the folders you added once; after that only new or
+  changed files.
 - Resolve's scripting cannot tell whether a project has unsaved changes, so
   `info` says `unsaved_changes: null`, and `open` asks you first.
 - Commands run one at a time on the NOLGIA script's own thread, the only one
