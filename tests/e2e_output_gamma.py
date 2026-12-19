@@ -135,6 +135,16 @@ def helper(host, work, action, arg=None, timeout=180):
     return json.loads(line[len("HELPER "):])
 
 
+def resolve_pids(host):
+    """The Windows ids of every Resolve.exe running (WSL only; elsewhere none are read)."""
+    if not host.wsl:
+        return []
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                          "Get-Process Resolve -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }"],
+                         capture_output=True, text=True, cwd="/mnt/c", timeout=60)
+    return [int(x) for x in out.stdout.split() if x.strip().isdigit()]
+
+
 def to_rec709(rgb, gamma):
     """DaVinci Wide Gamut / Intermediate to Rec.709, no tone mapping, no OOTF, clipped, encoded with gamma."""
     lin = C.mat_vec(C.gamut_matrix("dwg", "rec709"), [C.di_decode(v) for v in rgb])
@@ -225,6 +235,11 @@ def main():
         assert not probe["ok"] and not host.resolve_running(), \
             "DaVinci Resolve is already open: this proof starts its own and touches no other"
         state["resolve_proc"] = host.start_resolve(os.path.join(work, "resolve.log"))
+        # The Resolve this run started (none ran before): ended by its id if it does not quit.
+        end = time.time() + 60
+        while not state.get("pids") and time.time() < end:
+            time.sleep(2)
+            state["pids"] = resolve_pids(host)
         end = time.time() + 240
         while time.time() < end:
             probe = E.helper(host, work, "probe")
@@ -266,6 +281,15 @@ def main():
         end = time.time() + 60
         while host.resolve_running() and time.time() < end:
             time.sleep(2)
+        if host.resolve_running() and state.get("pids"):
+            # It did not quit (its scripting never answered): end the Resolve this run started, and only that one.
+            for pid in state["pids"]:
+                subprocess.run(["cmd.exe", "/c", "taskkill /PID %d /T /F" % pid], capture_output=True, cwd="/mnt/c",
+                               timeout=60)
+            time.sleep(5)
+            assert not host.resolve_running(), "Resolve.exe is still running"
+            raise AssertionError("Resolve did not quit; ended the Resolve this run started (%s) by its id"
+                                 % ", ".join(str(p) for p in state["pids"]))
         assert not host.resolve_running(), "Resolve.exe is still running"
 
     if not (checks.check("build and unzip the download", build_and_unzip)
