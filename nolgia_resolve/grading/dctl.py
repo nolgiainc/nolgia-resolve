@@ -434,9 +434,10 @@ LUT_GAMUT = {"cineon": "rec709", "slog3": "sgamut3cine", "logc3": "awg3", "logc4
              "nlog": "rec2020", "slog3sg3": "sgamut3", "log3g10": "rwg"}
 
 
-def _back_from_display():
+def _back_from_display(top=None):
     """DCTL lines: a Rec.709 display picture c (Gamma 2.4) back to DWG/DI as o, through the exact inverse of NOLGIA's
-    display rendering (colour.display_to_dwg)."""
+    display rendering (colour.display_to_dwg). top: the name of a UI parameter that holds the highest display value
+    taken back (default colour.DISPLAY_MAX, the same as a number)."""
     return ("    float R = tone_inverse(_powf(_clampf(c.x, 0.0f, {mx}), 2.4f));\n"
             "    float G = tone_inverse(_powf(_clampf(c.y, 0.0f, {mx}), 2.4f));\n"
             "    float B = tone_inverse(_powf(_clampf(c.z, 0.0f, {mx}), 2.4f));\n"
@@ -445,7 +446,7 @@ def _back_from_display():
             "        R = a2 - gc_inverse((a2 - R) / a2) * a2;\n"
             "        G = a2 - gc_inverse((a2 - G) / a2) * a2;\n"
             "        B = a2 - gc_inverse((a2 - B) / a2) * a2;\n"
-            "    }}\n").format(mx=f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("qr", "qg", "qb")) + \
+            "    }}\n").format(mx=top or f(C.DISPLAY_MAX)) + _matrix_lines(C.REC709_TO_DWG, ("R", "G", "B"), ("qr", "qg", "qb")) + \
         "\n    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n"
 
 
@@ -459,11 +460,17 @@ def maker_lut_cst_in(lut_path, camera_name, lut_name):
                          what="CST IN for %s: the maker's own LUT %s (%s) to Rec.709, then back to DaVinci Wide Gamut / "
                               "Intermediate through the exact inverse of NOLGIA's display rendering. NOLGIA points at "
                               "the file and never copies it." % (camera_name, lut_name, path))
-    return "".join([head, "DEFINE_LUT(lut, %s)\n\n" % path, DI_DECODE, DI_ENCODE, DISPLAY_FUNCS, """
+    # The UI parameter is needed, not only useful: as a node's LUT, DaVinci Resolve 21.1.1 did not compile any of
+    # our DCTLs with DEFINE_LUT and no UI parameter ("Error Processing DaVinci CTL", and the node passes its input
+    # through), while the same LUT in one with a parameter did (tests/e2e_camera.py reads Resolve's log for it).
+    return "".join([head, "\nDEFINE_LUT(lut, %s)\n\n" % path,
+                    "DEFINE_UI_PARAMS(top, Highlight Limit, DCTLUI_SLIDER_FLOAT, %s, 0.9, %s, 0.0001)\n\n" % (
+                        "%.4f" % C.DISPLAY_MAX, "%.4f" % C.DISPLAY_MAX),
+                    DI_DECODE, DI_ENCODE, DISPLAY_FUNCS, """
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
 {
     float3 c = APPLY_LUT(p_R, p_G, p_B, lut);
-""", _back_from_display(), """    return o;
+""", _back_from_display("top"), """    return o;
 }
 """])
 
