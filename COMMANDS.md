@@ -304,7 +304,8 @@ stops a point, slopes 0.33 to 3, spreads x0.5 to x2, chroma means 0.08, skin
 (one line is the fit as JSON) and `strength` in it. With `match`, the hero is
 fitted and every clip gets its two files. The clip is measured again with the
 two nodes on: `reference_match` has `before` and `after` (black, mid and white
-per channel, chroma per band, skin) and their `gap` from the pictures. A
+per channel and of luma, chroma per band, skin) and their `gap` from the
+pictures (tone over luma's black, mid and white; chroma over the bands). A
 picture DaVinci Resolve cannot read stops the grade before anything changes.
 `inspect` with `reference` reads the pictures' numbers only. The command
 kind `grade_ref` is `grade` with `reference`: NOLGIA's API sends it when

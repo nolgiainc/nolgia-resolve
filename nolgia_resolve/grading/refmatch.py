@@ -191,13 +191,13 @@ def stats(grids, edges=None):
 
 
 def numbers(st):
-    """A measurement as the answer gives it: black, mid and white per channel (r, g, b), the luma band edges, chroma
-    (u = b - y, v = r - y) mean per band, and skin chroma when there is skin. DI code values."""
+    """A measurement as the answer gives it: black, mid and white per channel (r, g, b) and of luma, the luma band
+    edges, chroma (u = b - y, v = r - y) mean per band, and skin chroma when there is skin. DI code values."""
     if not st.get("ok"):
         return {"read": False, "why": st.get("why")}
     r4 = lambda xs: [round(x, 4) for x in xs]
     out = {"black": r4([c[0] for c in st["channels"]]), "mid": r4([c[1] for c in st["channels"]]),
-           "white": r4([c[2] for c in st["channels"]]), "band_edges": r4(st["edges"]),
+           "white": r4([c[2] for c in st["channels"]]), "luma": r4(st["luma"]), "band_edges": r4(st["edges"]),
            "chroma": dict((name, r4(b["mean"])) for name, b in zip(BANDS, st["bands"]))}
     if "skin" in st:
         out["skin"] = r4(st["skin"])
@@ -205,11 +205,14 @@ def numbers(st):
 
 
 def gap(st, ref):
-    """How far a measurement is from the reference: the largest black, mid or white difference over the channels,
-    and the largest chroma mean difference over the bands (DI code values)."""
+    """How far a measurement is from the reference: tone, the largest difference in luma's black, mid or white; chroma,
+    the largest chroma mean difference over the bands (DI code values). Tone is luma's, not each channel's: a cast is
+    chroma, and REF COLOR moves chroma with luma kept, so the two do not count one difference twice. (Each channel's
+    black, mid and white still differ where the pictures' colors do: two pictures of different colors pooled have
+    the bluer one's whites in blue's 98th percentile and the warmer one's in red's.)"""
     if not (st.get("ok") and ref.get("ok")):
         return None
-    tone = max(abs(a - b) for ca, cb in zip(st["channels"], ref["channels"]) for a, b in zip(ca, cb))
+    tone = max(abs(a - b) for a, b in zip(st["luma"], ref["luma"]))
     color = max(math.hypot(a["mean"][0] - b["mean"][0], a["mean"][1] - b["mean"][1])
                 for a, b in zip(st["bands"], ref["bands"]))
     out = {"tone": round(tone, 4), "chroma": round(color, 4)}

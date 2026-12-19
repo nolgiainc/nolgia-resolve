@@ -356,6 +356,11 @@ class GradeTest(GradeBase):
         colors = set(node(i, "REF COLOR")["params"][drx.LUT_PATH] for i in self.items)
         self.assertEqual((len(tones), len(colors)), (1, 1))
         self.assertEqual([c["reference_match"]["fitted_on"] for c in out["clips"]], ["clip 3, the hero"] * 3)
+        for clip in out["clips"]:  # two pictures of different colors pooled: luma's tone and the chroma both come closer
+            m = clip["reference_match"]
+            self.assertLess(m["gap_after"]["tone"], m["gap_before"]["tone"])
+            self.assertLess(m["gap_after"]["chroma"], m["gap_before"]["chroma"])
+            self.assertEqual(len(m["after"]["luma"]), 3)
         self.assertEqual(out["reference"]["strength"], 0.7)
         with open(os.path.join(self.root, *tones.pop().split("\\")), encoding="utf-8") as handle:
             text = handle.read()

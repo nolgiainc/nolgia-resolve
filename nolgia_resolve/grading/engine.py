@@ -1822,9 +1822,9 @@ class Grader(object):
                         for p, st in zip(args["reference"], ref["each"])],
                "hero": args["match"], "matched": matched,
                "units": ("DaVinci Wide Gamut / Intermediate code values, read after CST IN: black, mid and white are "
-                         "each channel's 2nd, 50th and 98th percentile (r, g, b); chroma is (u, v) = (b - y, r - y) "
-                         "per luma band; gap is the largest difference from the reference (tone over black, mid and "
-                         "white; chroma over the bands)."),
+                         "each channel's 2nd, 50th and 98th percentile (r, g, b), and luma's; chroma is (u, v) = "
+                         "(b - y, r - y) per luma band; gap is the largest difference from the reference (tone over "
+                         "luma's black, mid and white; chroma over the bands)."),
                "say": ("REF TONE and REF COLOR hold the match. Switch both off to see the clip as corrected, without "
                        "it. The pictures were read on this computer and nothing was uploaded.")}
         unmatched = [n for n, _ in clips if n not in matched]
