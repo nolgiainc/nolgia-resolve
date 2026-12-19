@@ -282,7 +282,8 @@ White balance and exposure are measured on frames exported after CST IN, in
 scene light: the white is the least saturated bright pixels; skin is found
 after the white's cast is taken out; exposure follows the white, averaged with
 skin when the two agree within half a stop. A second measurement after the
-first pass corrects what is left. In a colour managed or ACES project CST IN
+first pass corrects what is left. A clip of another shape than the timeline's
+is measured without the black bars DaVinci Resolve puts around it. In a colour managed or ACES project CST IN
 and CST OUT are left to Resolve and nothing is measured; the look is the
 project's working space version.
 

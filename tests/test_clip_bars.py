@@ -176,6 +176,28 @@ class BarsTest(Folder):
         self.assertEqual(sum(v for (t, was, _), v in counts.items() if t == "log" and was != "not log"), 0)
         self.assertGreater(sum(v for (t, _, now), v in counts.items() if t == "log" and now == "log"), 10)
 
+    def test_a_crushed_black_at_both_edges_is_read_like_bars(self):
+        """A Rec.709 picture's own black crushed to one value in full rows at the top and the bottom looks like bars
+        baked into the file, and is left out. The numbers docs/camera-detect.md gives."""
+        w, h = 48, 27
+        counts = {}
+        for kind in F.SCENES:
+            light = F.scene(kind, w, h)
+            for how in F.NOT_LOG:
+                for s in F.STOPS:
+                    picture = F.record(light, how, s)
+                    for rows in (2, 5, 8):
+                        crushed = [BLACK] * (rows * w) + picture[rows * w:(h - rows) * w] + [BLACK] * (rows * w)
+                        path = self.tiff(w, h, crushed)
+                        self.assertEqual(self.box(path), (0, rows, w, h - rows))
+                        was = K.log_verdict(K.picture_stats(M.read_tiff_grid(path, w, h)))[0]
+                        now = K.log_verdict(K.picture_stats(M.read_clip(path, w, h - 2 * rows)[0]))[0]
+                        counts[(was, now)] = counts.get((was, now), 0) + 1
+                        if now == "log":
+                            self.assertEqual((kind, how, rows), ("night", "filmic", 8))
+                            self.assertIn(s, (1, 2))
+        self.assertEqual(counts, {("not log", "not log"): 97, ("not log", "unclear"): 171, ("not log", "log"): 2})
+
 
 class FinishedPictureTest(Folder):
     def test_the_check_reads_the_picture_not_its_bars(self):
