@@ -130,7 +130,7 @@ def name_box(h):
             if gp and cls(gp) == "ComboBoxEx32" and u.GetDlgCtrlID(gp) == 1148:
                 return c["hwnd"]
     for c in found:
-        if c["class"] == "Edit" and c["id"] == 1152:
+        if c["class"] == "Edit" and c["id"] in (1152, 14148):  # 14148: the old folder browser's edit box
             return c["hwnd"]
     return None
 
@@ -403,12 +403,19 @@ result = {"rows": out, "first_installed": first_installed, "last_nolgia_look": l
         seen = {"steps": []}
         found = None
         end = time.time() + 40
+        others = []
         while time.time() < end and worker.is_alive():
             new = [w for w in dialog("tops").get("windows", []) if w["hwnd"] not in before]
-            if new:
-                found = new[0]
+            # a file dialog, not a tooltip or another window that happens to come up meanwhile
+            found = next((w for w in new if w["class"] == "#32770" or any(
+                word in w["title"] for word in ("Import", "Open", "Select", "Browse", "Load", "Folder"))), None)
+            if found:
                 break
+            others = new
             time.sleep(0.5)
+        if found is None and others and worker.is_alive():
+            found = others[0]
+        seen["other_new_windows"] = [w for w in others if w is not found]
         seen["dialog"] = found
         if found:
             time.sleep(1.0)
@@ -613,6 +620,10 @@ result = {"enabled_index": int(gw.items["MadeFor"].CurrentIndex), "input": entry
             got = in_window(MADE_FOR % {"step": "read", "name": WARM, "space": None})
             if got["input"] == "cineon":
                 break
+        event = got["input"] == "cineon"
+        if not event:  # Resolve sent no CurrentIndexChanged: the handler from code, so the rest is still proven
+            got = in_window(MADE_FOR.replace("if step == \"pick\":", "if step == \"call\":\n    gw._made_for_changed()\n"
+                                             "if step == \"pick\":") % {"step": "call", "name": WARM, "space": None})
         in_window("from nolgia_resolve import panel\ndel panel.current.gradewin._selected_row\nresult = True")
         graded = in_window("from nolgia_resolve import panel\nfrom nolgia_resolve.grading import engine\n"
                            "args = engine.validate_args({'action': 'apply', 'lut': %r, 'correct': False, "
@@ -621,12 +632,13 @@ result = {"enabled_index": int(gw.items["MadeFor"].CurrentIndex), "input": entry
                            "res = engine.Grader(panel.current.controller.ops).run(args)\n"
                            "item.LoadVersionByName(v, 0)\n"
                            "result = res['lut']" % WARM)
-        numbers["made_for"] = {"picked": first, "after": got, "graded": graded}
+        numbers["made_for"] = {"picked": first, "after": got, "graded": graded, "resolve_event_arrived": event}
         print("  %s" % json.dumps(numbers["made_for"]), flush=True)
         assert first["input"] == "rec709" and first["enabled_index"] == 1, first
         assert got["input"] == "cineon" and got["found_by"] == "your choice (Made for, in the NOLGIA Grade window)", got
         assert "(your choice)" in got["words"] and list(got["kept"].values()) == ["cineon"], got
         assert graded["input"] == "cineon", graded
+        assert event, "DaVinci Resolve sent no CurrentIndexChanged within 20 s (the rest ran with the handler called)"
 
     checks.check("Made for: set for one look, Resolve's own event reaches the window, kept, and the grade uses it",
                  made_for)
