@@ -1906,7 +1906,8 @@ class Grader(object):
         return out
 
     def finished_picture(self, n, item, project, tl, facts, folder, args, st):
-        """One clip: the same frames the grade measured (frame_offsets), no more."""
+        """One clip: the same frames the grade measured (frame_offsets), no more, each as DaVinci Resolve has drawn it
+        (reference.settled_still): right after the grade, its first export can still hold the frame from before."""
         skin_at = (st or {}).get("skin_at") or {}
         box_at = (st or {}).get("box_at") or {}  # read where the grade measured, so skin_at's points are the same
         stills, skin, failed = [], [], None
@@ -1915,7 +1916,7 @@ class Grader(object):
             if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
                 failed = "DaVinci Resolve did not move the playhead to its frames"
                 continue
-            if not self.ops._export_still(project, path):
+            if R.settled_still(self.ops, project, path) is None:  # the frame as drawn, not the one before
                 failed = "DaVinci Resolve exported no frame"
                 continue
             still = None

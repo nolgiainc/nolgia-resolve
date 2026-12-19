@@ -1443,7 +1443,8 @@ class GraderTest(unittest.TestCase):
         self.assertIn("shadows", summary["table"])
         json.dumps(result)  # plain data for the NOLGIA Agent
         exports = [e for e in self.items[2].events if e[0] == "export"]
-        self.assertEqual(exports, [("export", True)] * 3)  # no measurement with correct off: only the finished frames
+        # No measurement with correct off: only the finished frames, each exported until two in a row are the same.
+        self.assertEqual(exports, [("export", True)] * 3 * 2)
 
     def test_skin_is_read_where_the_grade_found_it(self):
         result = engine.Grader(self.ops).run(engine.validate_args({"match": 3}))
@@ -1512,7 +1513,8 @@ class GraderTest(unittest.TestCase):
             engine.Grader.finished_pictures = original
         self.assertEqual(seen["before"], seen["after"])
         for during in seen["during"]:
-            self.assertEqual(during, [("export", True)] * 3)  # every node on at each export, and no node touched
+            # Every node on at each export (each frame twice: settled_still), and no node touched.
+            self.assertEqual(during, [("export", True)] * 3 * 2)
         # ... and the grade it leaves is the grade without the check.
         trees = [copy.deepcopy(item.nodes) for item in self.items]
         engine.Grader.finished_pictures = lambda grader, clips, *args: dict(
