@@ -528,6 +528,16 @@ class WindowTest(Folder):
         self.assertFalse(window.approximate)
         self.assertNotIn("approximate", window.items["PicturesFrom"].Text)
 
+    def test_not_asked_while_resolve_shows_its_project_manager(self):
+        # right after DaVinci Resolve starts there is no page, and Resolve imports nothing: NOLGIA waits
+        items = [FakeItem("A_SLOG3.mov", 0, 48, (1.0, 1.0, 1.0), 0.0)]
+        ops = VersionedOps(os.path.join(self.dir, "luts"), items)
+        ops.GetCurrentPage = lambda: None
+        window = self.window(ops)
+        self.assertEqual(self.calls, [])
+        self.assertTrue(window.approximate)
+        self.assertIn("(DaVinci Resolve shows its Project Manager: open a project)", window.items["PicturesFrom"].Text)
+
     def test_the_preview_follows_too(self):
         items = [FakeItem("A_SLOG3.mov", 0, 48, (1.0, 1.0, 1.0), 0.0)]
         window = self.window(VersionedOps(os.path.join(self.dir, "luts"), items))

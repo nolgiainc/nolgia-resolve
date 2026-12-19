@@ -218,3 +218,50 @@ a Rec.709-A CST OUT it comes back as the same light in Rec.709-A code values
 reads a Rec.709-A still as the Gamma 2.4 code values of the same light, the
 terms of its table. macOS itself was not run: the default there is
 `sys.platform` `darwin`, unit tested.
+
+### The look pictures
+
+The pictures in the Grade window and the clip preview go through the same
+CST IN and CST OUT as the grade (`lattice.py`, NOL-2886). Where the grade
+uses Resolve's own Color Space Transform, NOLGIA reads that transform from
+Resolve as a lattice: a table of what the node does to each color on a
+grid, 33 points a side for CST IN and 65 for CST OUT, filled in between by
+tetrahedral interpolation. Where the grade uses a DCTL (`transform: "dctl"`,
+or CST OUT under a look that ends on a display picture) the pictures use
+the same math in `colour.py`. The Output gamma menu changes the pictures
+too.
+
+Resolve makes the lattice itself (`TimelineItem.ExportLUT`, its Generate
+LUT). NOLGIA asks for it in the open project: a media pool folder and a
+timeline of its own, each node applied to a tiny still there and exported,
+then the timeline, the still and the folder deleted. The current timeline,
+its playhead, the current media pool folder and the page stay as they
+were. A lattice is kept on disk by the node's settings, the Resolve
+version, the plugin version and the size, so a new Resolve reads it again.
+Until a lattice is read (no project open, a color managed project, Resolve
+refused), the line under the list says the pictures are approximate and
+why, and NOLGIA's DCTL math stands in.
+
+Two other places were tried. A temporary project means switching projects:
+in the probe, a marker added and not saved was gone after switching back,
+so the person's unsaved work would be lost. A gallery still cannot be
+rendered through a node from the API (only imported, exported and
+deleted). A Solid Color generator on an empty timeline gave an item with no
+node graph to grade.
+
+Probe in Resolve Studio 21.1.1 on Windows (`-nogui`, a 1920 x 1080 16-bit
+chart in Sony S-Log3 / S-Gamut3.Cine; 8-bit levels):
+
+| Check | Mean | Largest |
+|---|---|---|
+| CST OUT Gamma 2.4, Resolve's 33 point export against a 33 point lattice image rendered through the same node | 0.14 | 0.37 |
+| CST IN S-Log3, the same | 0.12 | 0.31 |
+| CST IN S-Log3, the 33 point lattice on the chart's code values against Resolve's render | 0.14 | 0.44 |
+| CST IN 33 and CST OUT 65 lattices against Resolve's render of both nodes | 0.15 | 1.47 |
+| NOLGIA's DCTL math for both against the same render | 4.65 | 13.91 |
+
+The project read before and after reading the lattices was the same in
+every field: timelines, current timeline and playhead,
+page, media pool clips, folders and current folder, stills, each item's
+versions and node count, project and timeline settings. Reading two nodes
+at 33 and 65 points took 2.4 s.
