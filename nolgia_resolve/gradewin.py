@@ -38,7 +38,7 @@ IMPORT_FOLDER = "Import a folder"
 REMOVE_LOOK = "Remove from the list"
 ADD_PATH = "Add"
 MADE_FOR = userluts.made_for_choices()
-NOT_KNOWN = "Not known: pick what it is made for"
+NOT_KNOWN = "Pick what it is made for"
 PICK_DIALOG = "Import a look: pick one or more .cube files"
 PICK_FOLDER_DIALOG = "Import a folder of looks (.cube files)"
 PICTURE_BUDGET = 0.03  # seconds of picture work in one tick of the NOLGIA window's timer (every 50 ms)
@@ -646,8 +646,8 @@ class GradeWindow(object):
 
     def import_looks(self):
         """Import a look: one or more .cube files picked in DaVinci Resolve's own file dialog."""
-        picked = self._request(lambda fusion: fusion.RequestFile("", "", {"FReqB_Multi": True,
-                                                                         "FReqS_Title": PICK_DIALOG}))
+        picked = self._request(IMPORT_LOOK, lambda fusion: fusion.RequestFile("", "", {"FReqB_Multi": True,
+                                                                                      "FReqS_Title": PICK_DIALOG}))
         if picked is None:
             return
         if not picked:
@@ -657,7 +657,7 @@ class GradeWindow(object):
 
     def import_folder(self):
         """Import a folder: every .cube in a folder (and the folders in it), picked in DaVinci Resolve's own dialog."""
-        picked = self._request(lambda fusion: fusion.RequestDir("", {"FReqS_Title": PICK_FOLDER_DIALOG}))
+        picked = self._request(IMPORT_FOLDER, lambda fusion: fusion.RequestDir("", {"FReqS_Title": PICK_FOLDER_DIALOG}))
         if picked is None:
             return
         if not picked:
@@ -665,7 +665,7 @@ class GradeWindow(object):
             return
         self._import(picked[:1])
 
-    def _request(self, ask):
+    def _request(self, what, ask):
         """DaVinci Resolve's own file dialog, as fusion gives it; the paths picked ([] for none), or None when there is
         no dialog (said in the status, with the way round it)."""
         fusion = getattr(self.panel, "fusion", None)
@@ -673,13 +673,13 @@ class GradeWindow(object):
         try:
             got = ask(fusion)
         except Exception as err:
-            self.panel.log("Import a look: DaVinci Resolve's file dialog did not open: %r" % err)
+            self.panel.log("%s: DaVinci Resolve's file dialog did not open: %r" % (what, err))
             self._status("DaVinci Resolve did not open its file dialog (%s). Paste the path of the file or the folder in "
                          "the box below, then Add." % err)
             return None
         paths = picked_paths(got)
-        self.panel.log("Import a look: the file dialog gave %d path%s in %.1f s." % (
-            len(paths), "" if len(paths) == 1 else "s", time.monotonic() - started))
+        self.panel.log("%s: the file dialog gave %d path%s in %.1f s." % (
+            what, len(paths), "" if len(paths) == 1 else "s", time.monotonic() - started))
         return paths
 
     def _import(self, given):
@@ -845,11 +845,11 @@ def lut_words(e):
         made = "Made for: not known (%s). Pick what it is made for under Made for" % (
             e.get("note") or "it names a log NOLGIA cannot convert yet")
     elif how == userluts.CHOSEN:
-        made = "Made for %s (your choice)" % userluts.input_label(space)
+        made = "Made for %s, your choice" % userluts.input_label(space)
     elif how.startswith("assumed"):
-        made = "Made for %s (nothing in it names a log)" % userluts.input_label(space)
+        made = "Made for %s, as nothing in it names a log" % userluts.input_label(space)
     else:
-        made = "Made for %s (read from %s)" % (userluts.input_label(space), how or "it")
+        made = "Made for %s, read from %s" % (userluts.input_label(space), how or "it")
     facts = e.get("facts") or {}
     size = " %d point 3D LUT." % facts["points"] if facts.get("points") else ""
     where = e["folder"] if e["group"] == userluts.INSTALLED else ""
@@ -899,14 +899,14 @@ def import_words(report, listed):
         if e is None:
             return name(path)
         if e["input"] == "unsupported":
-            return "%s (made for: not known, pick it under Made for)" % e["name"]
-        return "%s (made for %s)" % (e["name"], userluts.input_label(e["input"]))
+            return "%s: NOLGIA cannot tell what it is made for, so pick it under Made for" % e["name"]
+        return "%s: made for %s" % (e["name"], userluts.input_label(e["input"]))
 
     parts = []
     added = report.get("added") or []
     if added:
-        parts.append("Imported %d look%s under %s: %s." % (len(added), "" if len(added) == 1 else "s", userluts.YOURS,
-                                                          ", ".join(made(p) for p in added)))
+        parts.append("Imported %d look%s under %s. %s." % (len(added), "" if len(added) == 1 else "s", userluts.YOURS,
+                                                          ". ".join(made(p) for p in added)))
     for f in report.get("folders") or []:
         if f["luts"]:
             parts.append("Added the folder %s: %d LUT%s under %s." % (f["folder"], f["luts"],

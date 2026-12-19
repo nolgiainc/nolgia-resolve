@@ -142,6 +142,7 @@ elif action == "kids":
     out["kids"] = kids(int(sys.argv[2]))
 elif action == "set":
     h, value = int(sys.argv[2]), sys.argv[3]
+    value = "" if value == "<empty>" else value
     box = name_box(h)
     out["box"] = box
     if box:
@@ -362,6 +363,20 @@ result = {"rows": out, "first_installed": first_installed, "last_nolgia_look": l
           "status": gw.items["GradeStatus"].Text, "settings": userluts.settings()}
 """
 
+    # the list scrolled so the imported rows are in the photograph (nothing picked: no event, no preview)
+    SCROLL = r"""
+from nolgia_resolve import panel
+from nolgia_resolve.grading import userluts
+gw = panel.current.gradewin
+entry = next(v for k, v in gw.rows if k == "lut" and v["name"] == %(name)r)
+row = gw.lut_rows[userluts.same_path(entry["path"])]
+try:
+    gw.items["Looks"].ScrollToItem(row)
+    result = "ScrollToItem"
+except Exception as err:
+    result = repr(err)
+"""
+
     def rows(names):
         return in_window(ROWS % {"names": list(names)})
 
@@ -456,7 +471,9 @@ result = {"rows": out, "first_installed": first_installed, "last_nolgia_look": l
         print("  imported from code instead: %s" % got, flush=True)
 
     def import_folder_by_dialog():
-        seen = drive("import_folder", [host.native(more_dir)], "import-folder")
+        # typed path and Select Folder go into the folder (measured 2026-12-18); Select Folder again, with the box
+        # empty, picks the folder the dialog is in
+        seen = drive("import_folder", [host.native(more_dir), "<empty>"], "import-folder")
         numbers["import_folder_dialog"] = seen
         print("  %s" % json.dumps(seen), flush=True)
         assert seen["dialog"], "no folder dialog came up: %s" % seen
@@ -485,6 +502,8 @@ result = {"rows": out, "first_installed": first_installed, "last_nolgia_look": l
         if listed["first_installed"] is not None:
             assert all(r["place"] < listed["first_installed"] for r in found.values()), listed
         assert got["with_picture"] == got["rows_total"], got
+        numbers["scrolled"] = in_window(SCROLL % {"name": LOG})
+        time.sleep(1.0)
         numbers["photo_imported_no_project"] = photograph("NOLGIA Grade", "grade-window-imported")
 
     checks.check("the imported looks are under Your LUTs, beside NOLGIA's, each with a picture", listed_with_pictures)
@@ -496,9 +515,14 @@ result = {"rows": out, "first_installed": first_installed, "last_nolgia_look": l
                 "tl = project.GetMediaPool().CreateTimelineFromClips('TEST import looks', items) if items else None\n"
                 "project.SetCurrentTimeline(tl)\n"
                 "item = tl.GetCurrentVideoItem()\n"
-                "result = {'items': len(items), 'timeline': tl.GetName(), 'item': item.GetName() if item else None}\n"
+                "settings = project.GetSetting() or {}\n"
+                "interp = dict((k, v) for k, v in settings.items() if 'nterp' in k or 'etrahedral' in str(v) "
+                "or 'rilinear' in str(v))\n"
+                "result = {'items': len(items), 'timeline': tl.GetName(), 'item': item.GetName() if item else None, "
+                "'lut_interpolation': interp}\n"
                 % host.native(clip))
         got = in_window(code)
+        numbers["project"] = got
         print("  %s" % got, flush=True)
         assert got["item"], got
 
@@ -636,7 +660,7 @@ result = {"enabled_index": int(gw.items["MadeFor"].CurrentIndex), "input": entry
         print("  %s" % json.dumps(numbers["made_for"]), flush=True)
         assert first["input"] == "rec709" and first["enabled_index"] == 1, first
         assert got["input"] == "cineon" and got["found_by"] == "your choice (Made for, in the NOLGIA Grade window)", got
-        assert "(your choice)" in got["words"] and list(got["kept"].values()) == ["cineon"], got
+        assert "your choice" in got["words"] and list(got["kept"].values()) == ["cineon"], got
         assert graded["input"] == "cineon", graded
         assert event, "DaVinci Resolve sent no CurrentIndexChanged within 20 s (the rest ran with the handler called)"
 
@@ -648,7 +672,7 @@ result = {"enabled_index": int(gw.items["MadeFor"].CurrentIndex), "input": entry
         mine = dict((e["name"], e) for e in out.get("your_luts", []) if e["name"].startswith("TEST NOLGIA"))
         numbers["agent_looks"] = mine
         print("  %s" % json.dumps(mine), flush=True)
-        assert mine[LOG]["input"] == "slog3" and mine[LOG]["input_found_by"] == "its file name", mine
+        assert mine[LOG]["input"] == "slog3" and mine[LOG]["input_found_by"] == "its title", mine
         assert mine[LOG]["imported"] == "file" and mine[COOL]["imported"] == "folder", mine
         assert mine[WARM]["input"] == "cineon", mine
 

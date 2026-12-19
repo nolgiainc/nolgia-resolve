@@ -258,8 +258,8 @@ class WindowImportTest(Folder):
         window.win.fire("ImportLook")
         self.assertEqual(fusion.asked[0], ("file", "", "", {"FReqB_Multi": True, "FReqS_Title": PICK_DIALOG}))
         status = window.items["GradeStatus"].Text
-        self.assertIn("Imported 2 looks under Your LUTs: TEST warm look (made for Rec.709 (a look for a normal "
-                      "picture)), TEST SLog3 to 709 (made for Sony S-Log3 / S-Gamut3.Cine).", status)
+        self.assertIn("Imported 2 looks under Your LUTs. TEST warm look: made for Rec.709 (a look for a normal "
+                      "picture). TEST SLog3 to 709: made for Sony S-Log3 / S-Gamut3.Cine.", status)
         self.assertIn("Not imported: TEST cut short.cube: it has 100 rows of numbers where a 5 point 3D LUT has 125",
                       status)
         rows = self.rows(window)
@@ -276,7 +276,7 @@ class WindowImportTest(Folder):
         for i in mine:
             self.assertTrue(os.path.isfile(tree.rows[i].Icon[1]["File"]))
         text = tree.rows[mine[0]].Text[2]
-        self.assertEqual(text, "Made for Sony S-Log3 / S-Gamut3.Cine (read from its file name). 5 point 3D LUT. "
+        self.assertEqual(text, "Made for Sony S-Log3 / S-Gamut3.Cine, read from its file name. 5 point 3D LUT. "
                                "Your file: %s" % self.log)
         # the picture is the LUT on the frame, as the grade lays it (the built-in frame, in DWG/DI)
         tag = next(t for t, (row, _s) in enumerate(window.picture_rows) if row is tree.rows[mine[0]])
@@ -335,7 +335,7 @@ class WindowImportTest(Folder):
         window.win.fire("MadeFor", "CurrentIndexChanged")
         self.assertIn("TEST warm look is made for Cineon log (film print LUTs) now", window.items["GradeStatus"].Text)
         row = next(r for r in window.items["Looks"].rows if r.Text[1] == "TEST warm look")
-        self.assertTrue(row.Text[2].startswith("Made for Cineon log (film print LUTs) (your choice)."), row.Text[2])
+        self.assertTrue(row.Text[2].startswith("Made for Cineon log (film print LUTs), your choice."), row.Text[2])
         run_ticks(window)
         self.assertEqual(window.last_fill["made"], 1)
         tag = next(t for t, (r, _s) in enumerate(window.picture_rows) if r is row)
@@ -362,6 +362,11 @@ class WindowImportTest(Folder):
         # Made for is off for a row that is not a LUT
         pick(window, "No look (correction only)")
         self.assertFalse(combo.Enabled)
+        # importing a LUT NOLGIA cannot tell says so, by name
+        other = write_cube(os.path.join(self.mine, "TEST DLogM second.cube"), 3)
+        window._import([other])
+        self.assertIn("Imported 1 look under Your LUTs. TEST DLogM second: NOLGIA cannot tell what it is made for, so "
+                      "pick it under Made for.", window.items["GradeStatus"].Text)
 
     def test_remove_from_the_list(self):
         userluts.import_paths([self.warm])
