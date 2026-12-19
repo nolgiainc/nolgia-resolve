@@ -475,6 +475,8 @@ class GradeWindow(object):
             return
         activity.add(record, "grade", "you")
         activity.update(record, "running", "Correct and grade" if action == "apply" else "Change look")
+        if hasattr(self.panel, "refresh"):
+            self.panel.refresh()  # the NOLGIA window's request line says Working before the grade holds Resolve
         self._status("Grading... DaVinci Resolve is busy for a few seconds per clip.")
         try:
             self.win.RecalcLayout()
