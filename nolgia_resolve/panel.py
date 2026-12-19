@@ -408,7 +408,10 @@ class Panel:
                 ui.Button({"ID": "DetailsButton", "Text": SHOW_DETAILS, "Weight": 0, "FocusPolicy": NO_FOCUS,
                            "ToolTip": "Each request with the steps NOLGIA took in DaVinci Resolve for it."}),
                 ui.HGap(0, 1),
-                ui.TextEdit(dict(KEY_CATCHER, ID="KeyCatcher")),
+                # MinimumSize too: without it this row's buttons (Show details and
+                # Pause) were drawn about three times their height (Resolve 21.1.1
+                # on Windows, NOL-2875's in-app test).
+                ui.TextEdit(dict(KEY_CATCHER, ID="KeyCatcher", MinimumSize=[1, 1])),
                 ui.Button({"ID": "Pause", "Text": "Pause", "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
             ui.Tree({"ID": "Details", "Weight": 1, "RootIsDecorated": True, "AlternatingRowColors": True,
@@ -424,7 +427,7 @@ class Panel:
         tree = self.items["Details"]
         tree.ColumnCount = 4
         tree.SetHeaderLabels(["Time", "What", "Status", "Detail"])
-        for column, width in enumerate((90, 120, 100, 160)):
+        for column, width in enumerate((110, 120, 90, 160)):  # Time fits a step's, indented under its request
             tree.ColumnWidth[column] = width
         _show(tree, False)  # Details shows when the person asks for it
         on = self.win.On

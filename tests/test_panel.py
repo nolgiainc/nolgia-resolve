@@ -117,10 +117,11 @@ class PanelTest(unittest.TestCase):
         # over the chat. A UIManager element with a MinimumSize keeps it when
         # its window is too short and spills over the next one, so only labels
         # (their two lines of text) keep one; the thread, the box and Details
-        # give up height and scroll.
+        # give up height and scroll. (The key catcher's one pixel is no hard
+        # minimum: it keeps the row of Show details and Pause at button height.)
         for element in self.win.layout.walk():
             minimum = element.props.get("MinimumSize")
-            if minimum and minimum[1] > 0:
+            if minimum and minimum[1] > 1:
                 self.assertEqual(element.kind, "Label", "%s has a hard minimum height" % element.props.get("ID"))
         for element_id in ("Thread", "Box", "Details"):
             self.assertNotIn("MinimumSize", self.item(element_id).props)
