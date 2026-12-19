@@ -529,22 +529,9 @@ def grade_on(item, tl):
     """In words, the grade the clip (or its timeline) already has, or None when it has none. The still DaVinci Resolve
     exports shows that grade, and the scripting API cannot read whether a node is on, so NOLGIA does not switch nodes
     off to look under it (it could not put them back as they were): the window says so instead."""
+    from .grading import camera
     from .ops import call
-
-    def nodes(graph):
-        n = int(call(graph, "GetNumNodes", default=0) or 0) if graph is not None else 0
-        return [(call(graph, "GetNodeLabel", i, default="") or "", call(graph, "GetLUT", i, default="") or "",
-                 call(graph, "GetToolsInNode", i, default=None) or []) for i in range(1, n + 1)]
-
-    mine = nodes(call(item, "GetNodeGraph"))
-    said = []
-    if any(label in engine.LABELS for label, _, _ in mine):
-        said.append("NOLGIA's grade")
-    elif len(mine) > 1 or any(lut or tools for _, lut, tools in mine):
-        said.append("a grade (%d node%s)" % (len(mine), "" if len(mine) == 1 else "s"))
-    if any(lut or tools for _, lut, tools in nodes(call(tl, "GetNodeGraph"))):
-        said.append("a timeline grade")
-    return " and ".join(said) or None
+    return camera.grade_on(item, tl, call, engine.LABELS)
 
 
 def clip_frame(ops, camera="auto", log=lambda message: None, box=thumbs.SIZE):
