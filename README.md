@@ -60,9 +60,11 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what
-   to do in the window's chat (or ask your own agent). Each command shows up
-   in the Activity list. Click Pause, turn Connected off or close the window
-   to stop at any time.
+   to do in the window's chat (or ask your own agent). One line under the
+   chat says where your request stands: working (on which step, for how
+   long), waiting for you, finished with a short summary, or failed with
+   what failed. Show details lists each request with the commands it ran.
+   Click Pause, turn Connected off or close the window to stop at any time.
 
 NOLGIA works in Resolve only while its window is open: closing it switches
 NOLGIA off. When you open it again it reconnects by itself if you left
@@ -72,8 +74,8 @@ Connected on. To remove the plugin, delete the two files.
 
 The NOLGIA window has a chat with your NOLGIA Agent: type what you want done in
 this Resolve and press Enter (or Send). The Agent works in your open project
-through the plugin, so every command it sends shows in the Activity list, and
-its reply comes back in the chat. Before the first message the window
+through the plugin, so every command it sends shows under your message in
+Details, and its reply comes back in the chat. Before the first message the window
 suggests a few things to ask; a click puts one in the box.
 
 - **One chat per install.** The chat is a NOLGIA Agent chat like the ones on

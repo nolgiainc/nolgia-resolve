@@ -116,13 +116,14 @@ class PanelTest(unittest.TestCase):
         # The owner's Mac test 2 (2026-10-29): at 646 pt the text box was drawn
         # over the chat. A UIManager element with a MinimumSize keeps it when
         # its window is too short and spills over the next one, so only labels
-        # (their two lines of text) keep one; the thread, the box and Activity
-        # give up height and scroll.
+        # (their two lines of text) keep one; the thread, the box and Details
+        # give up height and scroll. (The key catcher's one pixel is no hard
+        # minimum: it keeps the row of Show details and Pause at button height.)
         for element in self.win.layout.walk():
             minimum = element.props.get("MinimumSize")
-            if minimum and minimum[1] > 0:
+            if minimum and minimum[1] > 1:
                 self.assertEqual(element.kind, "Label", "%s has a hard minimum height" % element.props.get("ID"))
-        for element_id in ("Thread", "Box", "Activity"):
+        for element_id in ("Thread", "Box", "Details"):
             self.assertNotIn("MinimumSize", self.item(element_id).props)
         self.assertEqual(self.item("Box").props["MaximumSize"][1], panel_module.BOX_PX)
 
@@ -493,7 +494,7 @@ class PanelTest(unittest.TestCase):
 
     def test_layout_and_signed_out_state(self):
         self.assertEqual(self.win.props["WindowTitle"], "NOLGIA")
-        for element_id in ("Status", "SignIn", "SignOut", "Connected", "AllowAgent", "AskBeforeRun", "Activity",
+        for element_id in ("Status", "SignIn", "SignOut", "Connected", "AllowAgent", "AskBeforeRun", "Details",
                            "Pause", "Footer", "Review"):
             self.assertIsNotNone(self.item(element_id), element_id)
         self.assertTrue(self.fusion.UIManager.timers[0].started)
@@ -501,8 +502,11 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(self.visible("SignIn"))
         for element_id in ("SignOut", "Connected", "AllowAgent", "AskBeforeRun", "Review", "Pause"):
             self.assertFalse(self.visible(element_id), element_id)
-        self.assertEqual(self.item("Activity").header, ["Time", "Command", "Status", "Detail"])
-        self.assertEqual(self.item("Activity").rows[0].Text[1], "Nothing yet.")
+        self.assertEqual(self.item("Details").header, ["Time", "What", "Status", "Detail"])
+        self.assertFalse(self.visible("Details"), "Details is hidden until the person shows it")
+        self.assertFalse(self.visible("Request"), "no request yet")
+        self.win.fire("DetailsButton")
+        self.assertEqual(self.item("Details").rows[0].Text[1], "Nothing yet.")
         self.assertIn("this window is open", self.item("Footer").Text)
         # The Status label's minimum width sets the window width (UIManager sizes
         # the window to its widest child), and the wrapping labels have two
@@ -569,6 +573,9 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(self.visible("Review"))
         self.assertEqual(self.item("Waiting").Text, "1 request waiting for you.")
         self.assertEqual(self.item("Status").Text, "Waiting for you to approve a request.")
+        self.assertEqual(self.controller.progress.line()["text"],
+                         "Waiting for you: running code needs your OK in the NOLGIA request window.")
+        self.assertIn("Waiting for you</b>", self.item("Request").Text)
         self.assertTrue(request.shown)
         self.assertTrue(self.looks_off(request))
         self.click(request, "Approve")  # a click as the window opens is no answer
@@ -598,8 +605,13 @@ class PanelTest(unittest.TestCase):
         self.click(request, "Deny")
         self.tick_until(lambda: self.status_of(second)["status"] == "failed")
         self.assertEqual(self.status_of(second)["error"], "The person at DaVinci Resolve clicked Deny, so this did not run.")
-        self.tick_until(lambda: [r.Text[2] for r in self.item("Activity").rows][:2] == ["Failed", "Done"])
-        self.assertEqual([r.Text[1] for r in self.item("Activity").rows][:2], ["run", "run"])
+        # Both came from the person's own agent, one after the other: one request, both steps under it.
+        self.win.fire("DetailsButton")
+        self.tick_until(lambda: [c.Text[2] for c in self.item("Details").rows[0].children] == ["Done", "Failed"])
+        self.assertEqual(self.item("Details").rows[0].Text[1], "Outside agent")
+        self.assertEqual([c.Text[1] for c in self.item("Details").rows[0].children], ["run", "run"])
+        self.assertIn("Running code failed (The person at DaVinci Resolve clicked Deny, so this did not run).",
+                      self.controller.progress.line()["text"])
 
     def test_allow_agent_switch(self):
         self.sign_in()

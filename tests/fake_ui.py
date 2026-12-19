@@ -5,7 +5,8 @@
 Integrations README describes them."""
 
 KNOWN_PROPS = {
-    "Label": {"ID", "Text", "WordWrap", "Weight", "Font", "Alignment", "Hidden", "MinimumSize"},
+    # ToolTip on a Label (a QWidget property, as on a Button): set, never read back, by the request line (NOL-2875).
+    "Label": {"ID", "Text", "WordWrap", "Weight", "Font", "Alignment", "Hidden", "MinimumSize", "ToolTip"},
     # AutoDefault, Default and FocusPolicy ({"NoFocus": True}): seen taking
     # effect in Resolve 21.1.1's UIManager (2026-10-29); so were StyleSheet,
     # and Events ({"Clicked", "Pressed", "Released"}), with which a button
@@ -149,10 +150,18 @@ class Element:
 
 
 class TreeItem:
+    """A Tree's row. AddChild(item) puts a row under it, and Expanded opens
+    it once it is in the tree (Qt), as Details does (NOL-2875)."""
+
     def __init__(self):
         self.Text = {}
         self.ToolTip = {}
         self.Icon = {}
+        self.children = []
+        self.Expanded = False
+
+    def AddChild(self, item):
+        self.children.append(item)
 
 
 class Icon(dict):
