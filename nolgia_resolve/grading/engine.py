@@ -1102,7 +1102,7 @@ class Grader(object):
                   "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE, "cameras_note": CAMERAS_NOTE}
         if args.get("reference"):
             if science != "yrgb":
-                result["reference"] = {"read": False, "why": "the project is colour managed (%s); the reference match "
+                result["reference"] = {"read": False, "why": "the project is color managed (%s); the reference match "
                                        "works in a project that is not (DaVinci YRGB)" % mode}
             else:
                 ref = self.read_references(args, science, {})
@@ -1537,7 +1537,7 @@ class Grader(object):
         science, mode = self.project_science(project)
         clips = self.clips(tl, args["clips"])
         if args.get("reference") and science != "yrgb":
-            raise CommandError("The reference match works in a project that is not colour managed (DaVinci YRGB), as "
+            raise CommandError("The reference match works in a project that is not color managed (DaVinci YRGB), as "
                                "the correction does; this project is %s. Use a DaVinci YRGB project, or grade without "
                                "`reference`." % mode)
         if args["match"] and args["match"] not in [n for n, _ in clips]:

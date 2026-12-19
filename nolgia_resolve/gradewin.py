@@ -943,7 +943,7 @@ class GradeWindow(object):
                 project = ops.project()
                 science, mode = grader.project_science(project)
                 if science != "yrgb":
-                    self.ref_why = "the project is colour managed (%s)" % mode
+                    self.ref_why = "the project is color managed (%s)" % mode
                     return
                 self._status("Reading the reference picture%s in DaVinci Resolve..." % ("" if len(missing) == 1 else "s"))
                 node_in = grader.transforms("rec709", science, {"transform": TRANSFORM, "output_gamma": gamma}, {})[0]

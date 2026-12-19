@@ -6,7 +6,7 @@ Everything is read and fitted in DaVinci Wide Gamut / DaVinci Intermediate (DI) 
 (measure.GRID), after CST IN:
 
   * tone: per channel, the 2nd, 50th and 98th percentile (black, mid, white);
-  * colour: chroma u = b - y and v = r - y (y: DWG luma of the code values, as measure.skin_points reads it), its
+  * color: chroma u = b - y and v = r - y (y: DWG luma of the code values, as measure.skin_points reads it), its
     mean and spread (2 x 2 covariance) in three soft bands of luma (shadows, mids, highlights), the band edges at the
     reference's own 33rd and 67th luma percentiles;
   * skin: the median chroma of the pixels measure.measure takes as skin.
@@ -21,7 +21,7 @@ The match is two nodes, after BALANCE and EXPOSURE:
              Monge-Kantorovich map), blended between bands by luma; luma is left as it is. With skin in both, the
              clip's skin chroma is pulled to the reference's around it.
 
-The colour map is fitted on the clip as REF TONE leaves it, so the two together take the clip to the reference.
+The color map is fitted on the clip as REF TONE leaves it, so the two together take the clip to the reference.
 Moves are capped (MAX_MOVE_STOPS, SLOPES, GAINS, MAX_SHIFT, SKIN_MAX). Each node's DCTL holds its numbers and the
 strength (the Strength dial, as the LOOK node's DCTL does): out = in + (match(in) - in) * strength. The Python twins
 (tone_python, color_python) are the same math, for the pictures and the tests.

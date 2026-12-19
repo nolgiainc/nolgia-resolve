@@ -227,7 +227,7 @@ costs no NOLGIA credits.
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
 | `match` | the hero clip's number: the others' colour and level are matched to it; the hero keeps its own white unless `neutral_hero` |
 | `exposure` | `auto` (default: `match` with a hero, else `even`), `match`, `even` (halfway to the clips' median, at most a stop) or `keep` |
-| `reference` | with `apply` or `inspect`: the path of a picture on this computer, or a list of up to 12, for the grade to match on REF TONE and REF COLOR (see "Reference match" below). With `match`, the hero is matched and every clip gets the hero's match. Only in a project that is not colour managed |
+| `reference` | with `apply` or `inspect`: the path of a picture on this computer, or a list of up to 12, for the grade to match on REF TONE and REF COLOR (see "Reference match" below). With `match`, the hero is matched and every clip gets the hero's match. Only in a project that is not color managed |
 | `look` | a look's slug or name from the library, or `none` |
 | `lut` | instead of `look` (0.3.1): a LUT on this computer, by the id, name or full path `looks` lists (`installed_with_resolve`, `your_luts`) |
 | `lut_input` | what that LUT takes in: `auto` (default: what the person set under Made for in the Grade window, else read from its header, title or file name; Resolve's Film Looks take Cineon), or `cineon`, `rec709`, `dwg`, `acescct`, or a camera log above |

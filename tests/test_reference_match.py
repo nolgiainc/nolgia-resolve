@@ -371,7 +371,7 @@ class GradeTest(GradeBase):
         self.ops.science = "davinciYRGBColorManagedv2"
         with self.assertRaises(CommandError) as caught:
             self.grade(reference=[self.warm])
-        self.assertIn("not colour managed", str(caught.exception))
+        self.assertIn("not color managed", str(caught.exception))
         self.assertEqual([i.events for i in self.items], [[], [], []])
         self.assertEqual(self.read, [])
 
