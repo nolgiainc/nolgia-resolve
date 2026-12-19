@@ -17,6 +17,10 @@ for path in (PLUGIN_DIR, HERE, os.path.join(REPO, "tools")):
         sys.path.insert(0, path)
 
 from mock_bridge_server import MockBridgeServer  # noqa: E402
+from nolgia_resolve.grading import reference as _reference  # noqa: E402
+
+# The stand-in Resolve draws each frame at once, so a still's exports need no pause between them (settled_still).
+_reference.SETTLE_PAUSE = 0.0
 
 TOKEN = "unit-token"
 

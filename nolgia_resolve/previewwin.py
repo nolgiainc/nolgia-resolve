@@ -136,7 +136,9 @@ class PreviewWindow(object):
                 self.shown.pop(tag, None)
                 self._set(tag, None)
                 continue
-            frame, out, pair = self.grade.picture_input(self.frame, source)
+            # the reference match (NOL-2878) is on the right only, at the dial's strength as the grade lays it
+            frame, out, pair = self.grade.picture_input(self.frame, source,
+                                                        match=strength if tag == "after" else None)
             self.approximate = self.approximate or pair.approximate
             path = self.painter.add(tag, frame, source, strength, out)
             if path:
@@ -159,6 +161,9 @@ class PreviewWindow(object):
         if path:
             self.shown[tag] = path
             caption = "Without a look" if tag == "before" else "%s at %d%%" % (self.name, round(self.strength * 100))
+            if getattr(self.grade, "ref_stats", None) is not None:
+                caption = ("Without a look or the reference match" if tag == "before" else
+                           "%s, matched to the reference, at %d%%" % (self.name, round(self.strength * 100)))
             label.Text = picture_html(path, caption)
         elif tag == "after" and self.source is None:
             label.Text = "Pick a look or a LUT in the Grade window to see it here."

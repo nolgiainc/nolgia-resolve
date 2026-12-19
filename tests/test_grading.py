@@ -1559,8 +1559,9 @@ class GraderTest(unittest.TestCase):
     # .............................................................. the node tree and the optional steps
 
     def test_the_tree_in_order_with_every_step_a_labelled_node(self):
-        self.assertEqual(engine.LABELS, ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN",
-                                         "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK", "CST OUT"))
+        self.assertEqual(engine.LABELS, ("CST IN", "BALANCE", "EXPOSURE", "REF TONE", "REF COLOR", "CONTRAST", "SAT",
+                                         "LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK",
+                                         "CST OUT"))
         args = engine.validate_args({"match": 3, "look": "kodak-2383-print-warm", "exposure_trim": 0.3, "vignette": -0.25,
                                      "luma_sat": {"shadows": 0.75, "shadow_end": 0.2}, "halation": 0.15,
                                      "hue_bands": [{"centre": 116, "sat": 1.25}], "sky": {"stops": -0.6}})
@@ -1606,7 +1607,7 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(off, after * 2)  # the first measurement and the check after it
         self.assertEqual([e[1] for e in item.events if e[0] == "SetNodeEnabled" and e[2] is True], after)
         measured = [e for e in item.events if e[0] == "export" and not e[1]]
-        self.assertEqual(len(measured), 6)
+        self.assertEqual(len(measured), 12)  # 3 frames, twice; each still exported until two in a row are the same
 
         class Unlabelled(object):  # a graph whose labels do not read back: LABELS' own order is used
             def GetNumNodes(self):

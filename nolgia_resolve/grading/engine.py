@@ -12,17 +12,21 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
                  ends on a display (they get the version with the top held, dctl.cst_in_rec709_held)
     02 BALANCE   white balance: the Offset wheel, per channel (CDL offset, in log)
     03 EXPOSURE  exposure: the Offset wheel, all channels (one stop = 0.0733 in DI), plus `exposure_trim`
-    04 CONTRAST  Primaries Contrast around DI mid grey (pivot 0.336)
-    05 SAT       Primaries Saturation
-    06 LUMA SAT  saturation against luma (steps.py; empty unless asked)
-    07 HUE       hue bands (steps.py; empty unless asked)
-    08 SKIN      the skin line DCTL
-    09 VIGNETTE  (steps.py; empty unless asked)
-    10 SKY       a gradient from the top that only the sky takes (steps.py; empty unless asked)
-    11 HALATION  (steps.py; empty unless asked)
-    12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
-    13 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
-    14 CST OUT   DWG/DI to Rec.709: Resolve FX Color Space Transform, tone mapping DaVinci, no gamut mapping;
+    04 REF TONE  the match to reference pictures, black, mid and white per channel (refmatch.py; empty unless
+                 `reference`)
+    05 REF COLOR the match to reference pictures, chroma in shadows, mids and highlights (refmatch.py; empty
+                 unless `reference`)
+    06 CONTRAST  Primaries Contrast around DI mid grey (pivot 0.336)
+    07 SAT       Primaries Saturation
+    08 LUMA SAT  saturation against luma (steps.py; empty unless asked)
+    09 HUE       hue bands (steps.py; empty unless asked)
+    10 SKIN      the skin line DCTL
+    11 VIGNETTE  (steps.py; empty unless asked)
+    12 SKY       a gradient from the top that only the sky takes (steps.py; empty unless asked)
+    13 HALATION  (steps.py; empty unless asked)
+    14 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
+    15 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
+    16 CST OUT   DWG/DI to Rec.709: Resolve FX Color Space Transform, tone mapping DaVinci, no gamut mapping;
                  NOLGIA's display rendering (a DCTL) with `transform: "dctl"` and under a look that ends on a
                  display (a print, a reversal, a LUT that ends on Rec.709), which comes back to DWG/DI through that
                  rendering's exact inverse and shows as made only through it. Output gamma Rec.709-A when
@@ -55,6 +59,8 @@ from . import fx as FX
 from . import library
 from . import looks as L
 from . import measure as M
+from . import reference as R
+from . import refmatch as RM
 from . import scopes as S
 from . import steps as T
 from . import userluts
@@ -76,9 +82,15 @@ EXPOSURE_MODES = ("auto", "match", "even", "keep")
 # CST IN and CST OUT: Resolve's own Color Space Transform (native) or NOLGIA's DCTLs (dctl), the path before 0.3.7.
 TRANSFORMS = {"native": "native", "resolve": "native", "cst": "native", "colorspacetransform": "native",
               "dctl": "dctl", "nolgia": "dctl"}
-LABELS = ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY",
-          "HALATION", "GRAIN", "LOOK", "CST OUT")
+LABELS = ("CST IN", "BALANCE", "EXPOSURE", "REF TONE", "REF COLOR", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN",
+          "VIGNETTE", "SKY", "HALATION", "GRAIN", "LOOK", "CST OUT")
 MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip is measured; the rest are switched off
+REF_LABELS = ("REF TONE", "REF COLOR")
+# The frames with REF TONE and REF COLOR on are read again (TWIN_TRIES times, TWIN_WAIT s apart) while their mean
+# difference from the nodes' Python twins is over TWIN_GAP (DI code values; the DCTLs and twins agree to ~0.0005).
+TWIN_GAP = 0.003
+TWIN_TRIES = 4
+TWIN_WAIT = 0.5  # the match to reference pictures (NOL-2878): empty when none is given
 # A recipe fills the general settings of a grade that was made and approved, each still overridable; a shot's own
 # settings (its exposure trim, hue bands, sky) are always given. "film print": golden hour daylight under a film print
 # look (a LUT that takes Cineon log, such as DaVinci Resolve's own Rec709 Kodak 2383 D65). Its grain (0.003) is not
@@ -329,6 +341,10 @@ def validate_args(args):
     out["halation"] = _number(args, "halation", 0.0, 1.0, 0.0)
     if args.get("grain") not in (None, "", False, 0, 0.0):
         raise CommandError(T.GRAIN_REFUSED)
+    out["reference"] = R.validate(args.get("reference"))
+    if out["reference"] and action not in ("apply", "inspect"):
+        raise CommandError("`reference` goes with action \"apply\" (grade the clips to match the pictures) or "
+                           "\"inspect\" (read the pictures' numbers).")
     out["recipe"] = recipe
     out["recipe_filled"] = filled
     if action == "look" and out["look"] is None and not out["lut"]:
@@ -516,6 +532,20 @@ def describe(args, caller="NOLGIA Agent"):
                 lines.append("Clip%s %s: balanced on its own white however far off it is, as asked."
                              % ("" if len(args["trust_white"]) == 1 else "s",
                                 ", ".join(str(c) for c in args["trust_white"])))
+        if args.get("reference"):
+            pics = R.names(args["reference"])
+            lines.append("Reference picture%s: %s. DaVinci Resolve reads %s on this computer (a timeline of its own, "
+                         "deleted after); nothing is uploaded." % ("" if len(pics) == 1 else "s", ", ".join(pics),
+                                                                   "it" if len(pics) == 1 else "them"))
+            if args["match"]:
+                lines.append("Reference match: clip %d is matched to the picture%s on the REF TONE and REF COLOR nodes "
+                             "(black, mid and white per channel; color in shadows, mids and highlights), and every "
+                             "clip gets the same match, at %d%%." % (args["match"], "" if len(pics) == 1 else "s",
+                                                                     round(args["strength"] * 100)))
+            else:
+                lines.append("Reference match: each clip is matched to the picture%s on the REF TONE and REF COLOR "
+                             "nodes (black, mid and white per channel; color in shadows, mids and highlights), at "
+                             "%d%%." % ("" if len(pics) == 1 else "s", round(args["strength"] * 100)))
         if args.get("recipe"):
             lines.append("Recipe: %s (%s)." % (args["recipe"], "the settings it fills: %s" % ", ".join(
                 args["recipe_filled"]) if args.get("recipe_filled") else "every setting it fills was given"))
@@ -548,6 +578,9 @@ def describe(args, caller="NOLGIA Agent"):
                      % (args["lut"], round(args["strength"] * 100)))
     elif args["look"] == "none":
         lines.append("Look: none (the LOOK node is switched off).")
+    if args["action"] == "inspect" and args.get("reference"):
+        lines.append("Reference pictures read for their numbers (DaVinci Resolve reads them on this computer, in a "
+                     "timeline of its own, deleted after): %s." % ", ".join(R.names(args["reference"])))
     lines.append("Every step lands as labelled nodes you can adjust. Each clip gets a new color version, "
                  "\"NOLGIA grade\"; your own grade stays in the clip's Versions menu.")
     if args["action"] == "apply":
@@ -683,7 +716,7 @@ class Grader(object):
             target = self.ops.offset_timecode(facts, offset)
             if not self.ops.set_playhead(tl, target):
                 continue
-            if not self.ops._export_still(project, path):
+            if R.settled_still(self.ops, project, path) is None:  # the frame as drawn, not the one before
                 continue
             try:
                 st = M.measure(M.read_tiff_grid(path))
@@ -801,14 +834,14 @@ class Grader(object):
             out[label] = library.install_step(root, name, text)
         return out
 
-    def nodes_after_exposure(self, g):
-        """The numbers of the nodes a measurement switches off: every node but CST IN, BALANCE and EXPOSURE, found by
-        label (by LABELS' order if the labels cannot be read)."""
+    def nodes_after_exposure(self, g, keep=MEASURED):
+        """The numbers of the nodes a measurement switches off: every node but CST IN, BALANCE and EXPOSURE (or the
+        labels in keep), found by label (by LABELS' order if the labels cannot be read)."""
         count = int(call(g, "GetNumNodes", default=0) or 0)
         labels = [call(g, "GetNodeLabel", i, default="") for i in range(1, count + 1)]
         if not any(label in LABELS for label in labels):
             labels = list(LABELS[:count])
-        return [i for i, label in enumerate(labels, start=1) if label not in MEASURED]
+        return [i for i, label in enumerate(labels, start=1) if label not in keep]
 
     # .......................................................... the camera
 
@@ -1065,8 +1098,22 @@ class Grader(object):
                 shutil.rmtree(folder, ignore_errors=True)
                 if page and page != "color":
                     call(self.resolve, "OpenPage", page)
-        return {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
-                "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE, "cameras_note": CAMERAS_NOTE}
+        result = {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
+                  "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE, "cameras_note": CAMERAS_NOTE}
+        if args.get("reference"):
+            if science != "yrgb":
+                result["reference"] = {"read": False, "why": "the project is color managed (%s); the reference match "
+                                       "works in a project that is not (DaVinci YRGB)" % mode}
+            else:
+                ref = self.read_references(args, science, {})
+                result["reference"] = {"read": True, "pictures": list(args["reference"]),
+                                       "numbers": RM.numbers(ref["pooled"]),
+                                       "each": [dict(RM.numbers(st), picture=os.path.basename(p))
+                                                for p, st in zip(args["reference"], ref["each"])],
+                                       "units": "DaVinci Wide Gamut / Intermediate code values after CST IN for "
+                                                "Rec.709: black, mid and white per channel (r, g, b), chroma (u, v) = "
+                                                "(b - y, r - y) per luma band."}
+        return result
 
     def run(self, args):
         if args["action"] == "looks":
@@ -1489,19 +1536,25 @@ class Grader(object):
         facts = self.ops.timeline_facts(tl)
         science, mode = self.project_science(project)
         clips = self.clips(tl, args["clips"])
+        if args.get("reference") and science != "yrgb":
+            raise CommandError("The reference match works in a project that is not color managed (DaVinci YRGB), as "
+                               "the correction does; this project is %s. Use a DaVinci YRGB project, or grade without "
+                               "`reference`." % mode)
         if args["match"] and args["match"] not in [n for n, _ in clips]:
             clips_all = self.clips(tl, "all")
             hero = [(n, i) for n, i in clips_all if n == args["match"]]
             if not hero:
                 raise CommandError("There is no clip %d on the timeline to match to." % args["match"])
             clips = sorted(clips + hero, key=lambda t: t[0])
-        answers, made = self.apply_cameras(project, tl, facts, clips, args, science)
-        cameras = dict((n, (a.get("camera"), a["found_by"])) for n, a in answers.items())
         root = self.lut_root()
         library.install_base(root)
         look_path = self.look_path(root, args, science)
         steps = self.film_steps(root, args, science)
         call(project, "RefreshLUTList")
+        # The reference pictures first: when DaVinci Resolve cannot read one, nothing in the project has changed.
+        ref = self.read_references(args, science, steps) if args.get("reference") else None
+        answers, made = self.apply_cameras(project, tl, facts, clips, args, science)
+        cameras = dict((n, (a.get("camera"), a["found_by"])) for n, a in answers.items())
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
         before_tc = call(tl, "GetCurrentTimecode")
         results = {}
@@ -1570,6 +1623,11 @@ class Grader(object):
                     bal, exp = final[n]
                     self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path, steps),
                                      facts, folder, "trim%d" % n)
+            if ref is not None:
+                matched = self.reference_match(clips, project, tl, facts, folder, args, science, cameras, final,
+                                               look_path, steps, ref, root)
+                for n, _ in clips:
+                    results[n]["reference_match"] = matched[n]
             order = [n for n, _ in clips]
             try:
                 finished = self.finished_pictures(clips, project, tl, facts, folder, args, science, stats)
@@ -1604,6 +1662,8 @@ class Grader(object):
         if on or steps.get("held") or args.get("exposure_trim"):
             out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
                             "exposure_trim_stops": args.get("exposure_trim") or 0.0}
+        if ref is not None:
+            out["reference"] = self.reference_words(args, ref, results, clips)
         if args.get("recipe"):
             out["recipe"] = {"name": args["recipe"], "filled": args.get("recipe_filled", []),
                              "grain": "not made: " + T.GRAIN_REFUSED.split(": ", 1)[1]}
@@ -1636,6 +1696,144 @@ class Grader(object):
                 out["note"] += (" output_gamma was not used: the project's own color management sets the output "
                                 "gamma (Project Settings > Color Management).")
         return fit_result(out)
+
+    # .......................................................... the reference match (NOL-2878)
+
+    def read_references(self, args, science, steps):
+        """{"pooled": the pictures' stats as one sample, "each": [stats of each picture]}: DaVinci Resolve reads the
+        pictures through the CST IN a Rec.709 clip gets in this grade (the exact inverse of its CST OUT), so a clip
+        that measures like them in DWG/DI shows like them after CST OUT."""
+        node_in = self.transforms("rec709", science, args, {"display_look": (steps or {}).get("display_look")})[0]
+        read = R.read(self.ops, args["reference"], node_in, self.log)
+        grids = [g for _, g in read]
+        pooled = RM.stats(grids)
+        if not pooled.get("ok"):
+            raise CommandError("NOLGIA could not read the reference picture%s: %s" % (
+                "" if len(grids) == 1 else "s", pooled.get("why")))
+        return {"pooled": pooled, "each": [RM.stats([g]) for g in grids]}
+
+    def still_grids(self, project, tl, facts, offsets, folder):
+        """The frames at offsets as DI grids (measure.GRID), as the nodes switched on show them."""
+        grids = []
+        for k, offset in enumerate(offsets):
+            path = os.path.join(folder, "r%d.tif" % k)
+            if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offset)):
+                continue
+            if R.settled_still(self.ops, project, path) is None:
+                continue
+            try:
+                grids.append(M.read_tiff_grid(path))
+            finally:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return grids
+
+    def measured_grids(self, item, project, tl, facts, folder, args, keep=MEASURED):
+        """The clip's frames with only the nodes labelled in keep on; every node is switched on again after. The
+        playhead goes to the clip before its nodes are switched, so the switch is made on the clip Resolve shows."""
+        offsets = self.frame_offsets(item, facts, args["frames"])
+        self.ops.set_playhead(tl, self.ops.offset_timecode(facts, offsets[0]))
+        g = call(item, "GetNodeGraph")
+        off = self.nodes_after_exposure(g, keep)
+        for i in off:
+            call(g, "SetNodeEnabled", i, False)
+        try:
+            return self.still_grids(project, tl, facts, offsets, folder)
+        finally:
+            for i in off:
+                call(g, "SetNodeEnabled", i, True)
+
+    def reference_match(self, clips, project, tl, facts, folder, args, science, cameras, final, look_path, steps, ref,
+                        root):
+        """Fit REF TONE and REF COLOR on each clip as corrected (CST IN, BALANCE and EXPOSURE on), or on the hero
+        for every clip when there is one, lay them, and measure again. {clip: what the answer says of it}."""
+        pooled = ref["pooled"]
+        about = R.names(args["reference"])
+        before = dict((n, self.measured_grids(item, project, tl, facts, folder, args)) for n, item in clips)
+        hero = args["match"]
+        fits = {}
+        if hero:
+            fit = RM.fit(before[hero], pooled) if before.get(hero) else {"ok": False, "why": "no frame of the hero"}
+            for n, _ in clips:
+                fits[n] = fit
+        else:
+            for n, _ in clips:
+                fits[n] = (RM.fit(before[n], pooled) if before[n] else
+                           {"ok": False, "why": "DaVinci Resolve exported no frame of it"})
+        paths = {}
+        for n, _ in clips:
+            fit = fits[n]
+            if fit.get("ok"):
+                tone = RM.tone_dctl(fit["tone"], args["strength"], about)
+                color = RM.color_dctl(fit["color"], args["strength"], about)
+                paths[n] = {"REF TONE": library.install_step(root, *tone),
+                            "REF COLOR": library.install_step(root, *color)}
+        if paths:
+            call(project, "RefreshLUTList")
+        out = {}
+        for n, item in clips:
+            fit = fits[n]
+            if n not in paths:
+                out[n] = {"matched": False, "why": "the clip could not be read: %s" % (fit.get("why") or "no frame")}
+                continue
+            bal, exp = final[n]
+            self.apply_nodes(item, self.tree(cameras[n][0] or "rec709", science, bal, exp, args, look_path,
+                                             dict(steps or {}, **paths[n])), facts, folder, "ref%d" % n)
+            after, twin_gap = self.matched_grids(item, project, tl, facts, folder, args, before[n], fits[n])
+            was = RM.stats(before[n], edges=pooled["edges"])
+            now = RM.stats(after, edges=pooled["edges"]) if after else {"ok": False, "why": "no frame exported"}
+            out[n] = {"matched": True, "fitted_on": ("clip %d, the hero" % hero) if hero else "this clip",
+                      "tone_dctl": paths[n]["REF TONE"], "color_dctl": paths[n]["REF COLOR"],
+                      "before": RM.numbers(was), "after": RM.numbers(now),
+                      "gap_before": RM.gap(was, pooled), "gap_after": RM.gap(now, pooled)}
+            if twin_gap is not None and twin_gap > TWIN_GAP:
+                out[n]["after_note"] = ("DaVinci Resolve's frame still differed from the two nodes' own math after "
+                                        "%.0f s (mean %.4f), so the numbers after may not be the match's"
+                                        % (TWIN_WAIT * TWIN_TRIES, twin_gap))
+            capped = {"tone": fit["tone"]["capped"], "color": fit["color"]["capped"]}
+            if capped["tone"] or capped["color"]:
+                out[n]["capped"] = capped
+        return out
+
+    def matched_grids(self, item, project, tl, facts, folder, args, before, fit):
+        """(grids, gap): the clip's frames with REF TONE and REF COLOR on, as DaVinci Resolve draws them, and their
+        mean difference from the two nodes' Python twins on the same frames before. A new DCTL is compiled the first
+        time it is drawn, and until then Resolve can show the frame without it, so the frames are read again, TWIN_WAIT
+        seconds apart, while they are further than TWIN_GAP from the twins."""
+        predicted = [[RM.match_python(p, fit, args["strength"]) for p in grid] for grid in before]
+        after, gap = [], None
+        for k in range(TWIN_TRIES + 1):
+            if k:
+                time.sleep(TWIN_WAIT)
+            after = self.measured_grids(item, project, tl, facts, folder, args, MEASURED + REF_LABELS)
+            if len(after) != len(predicted):
+                return after, None
+            diffs = [abs(a - b) for g, h in zip(after, predicted) for p, q in zip(g, h) for a, b in zip(p, q)]
+            gap = sum(diffs) / max(1, len(diffs))
+            if gap <= TWIN_GAP:
+                break
+        return after, gap
+
+    def reference_words(self, args, ref, results, clips):
+        """The answer's reference part: the pictures, their numbers (pooled and each), and what to read."""
+        matched = [n for n, _ in clips if results[n].get("reference_match", {}).get("matched")]
+        out = {"pictures": list(args["reference"]), "strength": args["strength"],
+               "numbers": RM.numbers(ref["pooled"]),
+               "each": [dict(RM.numbers(st), picture=os.path.basename(p))
+                        for p, st in zip(args["reference"], ref["each"])],
+               "hero": args["match"], "matched": matched,
+               "units": ("DaVinci Wide Gamut / Intermediate code values, read after CST IN: black, mid and white are "
+                         "each channel's 2nd, 50th and 98th percentile (r, g, b), and luma's; chroma is (u, v) = "
+                         "(b - y, r - y) per luma band; gap is the largest difference from the reference (tone over "
+                         "luma's black, mid and white; chroma over the bands)."),
+               "say": ("REF TONE and REF COLOR hold the match. Switch both off to see the clip as corrected, without "
+                       "it. The pictures were read on this computer and nothing was uploaded.")}
+        unmatched = [n for n, _ in clips if n not in matched]
+        if unmatched:
+            out["not_matched"] = unmatched
+        return out
 
     # .......................................................... the finished picture
 
