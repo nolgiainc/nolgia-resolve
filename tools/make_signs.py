@@ -42,6 +42,7 @@ GREEN = "#7BD88F"
 RED = "#FF7B72"
 GRAY = "#B4B4B4"
 NEUTRAL = "#ABABAB"
+DIM = "#7A7A80"        # Connecting: the arrows, dim
 CHEVRON = "#C8C8C8"
 DARK = "#14161C"   # the check and the cross on their filled circles
 
@@ -127,9 +128,12 @@ def signs():
     out["failed"] = [(disc(c, c, 112), RED),
                      (union(stroke([(86, 86), (170, 170)], 26), stroke([(170, 86), (86, 170)], 26)), DARK)]
     out["stopped"] = [(rounded_rect(44, 44, GRID - 44, GRID - 44, 18), GRAY)]
-    out["connected"] = [(union(stroke([(40, 96), (200, 96)], 20), polygon([(216, 96), (170, 56), (170, 136)]),
-                               stroke([(56, 164), (216, 164)], 20), polygon([(40, 164), (86, 124), (86, 204)])),
-                         NEUTRAL)]
+    # A question the person answered: settled by them, so gray, a check with no circle.
+    out["answered"] = [(stroke([(56, 136), (106, 186), (200, 82)], 30), GRAY)]
+    arrows = union(stroke([(40, 96), (200, 96)], 20), polygon([(216, 96), (170, 56), (170, 136)]),
+                   stroke([(56, 164), (216, 164)], 20), polygon([(40, 164), (86, 124), (86, 204)]))
+    out["connected"] = [(arrows, NEUTRAL)]
+    out["connecting"] = [(arrows, DIM)]  # the arrows, dim: not connected yet
     out["paused"] = [(union(rounded_rect(70, 48, 112, 208, 8), rounded_rect(144, 48, 186, 208, 8)), NEUTRAL)]
     out["settings-closed"] = [(stroke([(64, 100), (128, 164), (192, 100)], 28), CHEVRON)]
     out["settings-open"] = [(stroke([(64, 156), (128, 92), (192, 156)], 28), CHEVRON)]

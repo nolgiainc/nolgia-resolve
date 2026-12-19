@@ -182,7 +182,9 @@ class ProgressTest(unittest.TestCase):
         self.activity.add("c1", "run", "user")
         self.activity.update("c1", "approval")
         self.p.chat_sent("Something else")
-        self.assertEqual(self.line(), "Waiting for you: running code needs your OK in the NOLGIA request window.")
+        # The same words as the Premiere plugin (NOL-2876): who asks, for what, and where to answer.
+        self.assertEqual(self.line(), "Waiting for you: Your agent asks to run code in DaVinci Resolve. "
+                                      "Answer it in the NOLGIA request window.")
         self.activity.update("c1", "running")
         self.assertEqual(self.p.line()["title"], "Something else")
 
@@ -192,7 +194,7 @@ class ProgressTest(unittest.TestCase):
         self.p.step_done("c1", "grade", {"changed": [1, 2]})
         self.activity.update("c1", "succeeded")
         self.settle(rows, status="interrupted")
-        self.assertEqual(self.line(), "Stopped. What ran before that stays: set a look on 2 clips.")
+        self.assertEqual(self.line(), "Stopped: what ran before that stays: set a look on 2 clips.")
 
     def test_outside_agent_commands_group_by_burst(self):
         for n in range(3):
@@ -346,14 +348,14 @@ class RequestLineWindowTest(unittest.TestCase):
         self.assertTrue(self.visible("Details"))
         self.assertEqual(self.item("DetailsButton").Text, "Hide details")
         tree = self.item("Details")
-        self.assertEqual(tree.header, ["Time", "What", "Status", "Detail"])
+        self.assertEqual(tree.header, ["State", "What", "Detail", "Time"])
         self.assertEqual(len(tree.rows), 1)
         parent = tree.rows[0]
-        self.assertEqual((parent.Text[1], parent.Text[2]), ("Read the project, run a check and save it.", "Finished"))
+        self.assertEqual((parent.Text[0], parent.Text[1]), ("Finished", "Read the project, run a check and save it."))
         self.assertTrue(parent.Expanded)
         self.assertEqual([c.Text[1] for c in parent.children], ["info", "run", "save"])
-        self.assertEqual([c.Text[2] for c in parent.children], ["Done"] * 3)
-        self.assertEqual([c.Text[3] for c in parent.children], ["read the project", "ran code", "saved the project"])
+        self.assertEqual([c.Text[0] for c in parent.children], ["Done"] * 3)
+        self.assertEqual([c.Text[2] for c in parent.children], ["read the project", "ran code", "saved the project"])
 
         failing = self.agent_command("run", {"code": "raise RuntimeError('no clip under the playhead')"})
         self.tick_until(lambda: self.finished(failing))
@@ -362,8 +364,8 @@ class RequestLineWindowTest(unittest.TestCase):
         self.assertIn(panel_module.REQUEST_SIGNS[P.FAILED][1], self.line())
         self.tick_until(lambda: len(self.item("Details").rows) == 2)
         newest = self.item("Details").rows[0]
-        self.assertEqual((newest.Text[1], newest.Text[2]), ("NOLGIA Agent", "Failed"))
-        self.assertEqual([c.Text[2] for c in newest.children], ["Failed"])
+        self.assertEqual((newest.Text[1], newest.Text[0]), ("NOLGIA Agent", "Failed"))
+        self.assertEqual([c.Text[0] for c in newest.children], ["Failed"])
         self.assertTrue(newest.Expanded)
         self.assertFalse(self.item("Details").rows[1].Expanded, "older requests start closed")
 

@@ -566,8 +566,9 @@ class PanelTest(unittest.TestCase):
             self.assertTrue(self.visible(element_id), "%s shows under Settings" % element_id)
         self.win.fire("SignOut")
         self.tick_until(lambda: self.controller.worker is None)
-        self.assertEqual(self.item("Status").Text, "Signed out.")
-        self.assertEqual(self.item("Connection").Text, "<b>Not signed in</b>")
+        self.assertEqual(self.item("Status").Text, "")
+        self.assertFalse(self.visible("Status"), "the word says it")
+        self.assertEqual(self.item("Connection").Text, "<b>Signed out</b>")
         self.assertFalse(self.visible("Settings") or self.visible("SignOut"))
         self.assertTrue(self.visible("SignIn"))
         self.assertEqual(Settings(self.tmp)["token"], "")
@@ -583,7 +584,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(request.props["WindowTitle"], "NOLGIA request")
         title = request.Find("RequestTitle").Text
         self.assertIn("waiting.png", title)
-        self.assertIn("<b>Waiting for you</b></span>: your agent wants to run Python in DaVinci Resolve.", title)
+        self.assertIn("<b>Waiting for you</b></span>: Your agent asks to run Python in DaVinci Resolve.", title)
         self.assertEqual(request.Find("RequestCode").PlainText, "result = 6 * 7")
         self.assertFalse(request.Find("RequestCode").Hidden)
         self.assertEqual(request.Find("RequestCode").Lexer, "python")
@@ -595,7 +596,8 @@ class PanelTest(unittest.TestCase):
                          "1 request waiting for you. Shows the first in the NOLGIA request window.")
         self.assertIn("<b>Connected</b>", self.item("Connection").Text, "the request line says what waits")
         self.assertEqual(self.controller.progress.line()["text"],
-                         "Waiting for you: running code needs your OK in the NOLGIA request window.")
+                         "Waiting for you: Your agent asks to run code in DaVinci Resolve. "
+                         "Answer it in the NOLGIA request window.")
         self.assertIn("Waiting for you</b>", self.item("Request").Text)
         self.assertTrue(request.shown)
         self.assertTrue(self.looks_off(request))
@@ -628,13 +630,19 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.status_of(second)["error"], "The person at DaVinci Resolve clicked Deny, so this did not run.")
         # Both came from the person's own agent, one after the other: one request, both steps under it.
         self.win.fire("DetailsButton")
-        self.tick_until(lambda: [c.Text[0] for c in self.item("Details").rows[0].children] == ["Done", "Failed"])
+        # A Deny is no failure (NOL-2876): the gray square and its word, the request too.
+        self.tick_until(lambda: [c.Text[0] for c in self.item("Details").rows[0].children] == ["Done", "Denied"])
         self.assertEqual([c.Icon[0]["File"].rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-                          for c in self.item("Details").rows[0].children], ["finished.png", "failed.png"])
+                          for c in self.item("Details").rows[0].children], ["finished.png", "stopped.png"])
         self.assertEqual(self.item("Details").rows[0].Text[1], "Outside agent")
+        self.assertEqual(self.item("Details").rows[0].Text[0], "Denied")
         self.assertEqual([c.Text[1] for c in self.item("Details").rows[0].children], ["run", "run"])
-        self.assertIn("Running code failed (The person at DaVinci Resolve clicked Deny, so this did not run).",
-                      self.controller.progress.line()["text"])
+        line = self.controller.progress.line()
+        self.assertEqual((line["state"], line["word"]), ("stopped", "Denied"))
+        self.assertTrue(line["text"].startswith("Denied: you clicked Deny, so running code did not happen."),
+                        line["text"])
+        self.assertNotIn("failed", line["text"])
+        self.assertIn("stopped.png", self.item("Request").Text)
 
     def test_allow_agent_switch(self):
         self.sign_in()

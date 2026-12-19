@@ -72,6 +72,8 @@ class SignsTest(unittest.TestCase):
         self.assertEqual(colors("finished")[0], "#7BD88F")
         self.assertEqual(colors("failed")[0], "#FF7B72")
         self.assertEqual(colors("stopped"), ["#B4B4B4"])
+        self.assertEqual(colors("answered"), ["#B4B4B4"], "the gray check")
+        self.assertEqual(colors("connecting"), ["#7A7A80"], "the arrows, dim")
         for k in range(signs.TURNS):
             self.assertEqual(colors("working-%d" % k), ["#E6E6E6"], "Working is white, never Backlight Blue")
         self.assertNotIn(style.ACCENT, [c for layers in drawn.values() for _s, c in layers])
@@ -131,7 +133,7 @@ class RequestLineTest(unittest.TestCase):
                 P.FINISHED: ("finished.png", "#7BD88F", "Finished"),
                 P.FAILED: ("failed.png", "#FF7B72", "Failed"),
                 P.STOPPED: ("stopped.png", "#B4B4B4", "Stopped"),
-                P.ANSWERED: ("stopped.png", "#B4B4B4", "Answered")}
+                P.ANSWERED: ("answered.png", "#B4B4B4", "Answered")}
         for state, (picture, color, word) in want.items():
             text = panel_module.request_html(self.line(state))
             self.assertIn(picture + '" width="13"', text, state)
@@ -143,6 +145,127 @@ class RequestLineTest(unittest.TestCase):
                                               k * signs.TURN_SECONDS + 0.01) for k in range(signs.TURNS)]
         self.assertEqual([("working-%d.png" % k) in p for k, p in enumerate(pictures)], [True] * signs.TURNS)
         self.assertEqual(len(set(pictures)), signs.TURNS)
+
+
+class SettledByThePersonTest(unittest.TestCase):
+    """A Deny, and an approval nobody gave in time, are no failures (NOL-2876, the same words as the Premiere plugin):
+    the gray square with Denied or Not answered in time. A real failure stays red Failed."""
+
+    def setUp(self):
+        import test_progress
+        self.p = P.Progress(clock=test_progress.Clock())
+        self.activity = P.TrackedActivity(self.p)
+
+    def ask(self, command_id, kind="run", caller="user"):
+        self.activity.add(command_id, kind, caller)
+        self.activity.update(command_id, "approval")
+
+    def test_denied_is_gray(self):
+        self.ask("c1")
+        line = self.p.line()
+        self.assertEqual(line["text"], "Waiting for you: Your agent asks to run code in DaVinci Resolve. "
+                                       "Answer it in the NOLGIA request window.")
+        self.assertIn("waiting.png", panel_module.request_html(line))
+        self.activity.update("c1", "failed", P.DENIED_DETAIL)  # how core/mainthread.py ends a Deny
+        line = self.p.line()
+        self.assertEqual((line["state"], line["word"]), (P.STOPPED, "Denied"))
+        self.assertEqual(line["text"], "Denied: you clicked Deny, so running code did not happen.")
+        text = panel_module.request_html(line)
+        self.assertIn("stopped.png", text)
+        self.assertIn('<span style="color:#B4B4B4"><b>Denied</b></span>: you clicked Deny', text)
+        details = self.p.details()
+        self.assertEqual((details[0]["word"], details[0]["steps"][0]["status"]), ("Denied", "Denied"))
+        self.assertEqual(panel_module.STEP_SIGNS[details[0]["steps"][0]["code"]], signs.STOPPED)
+
+    def test_not_answered_in_time_is_gray(self):
+        self.ask("c1", "dit", "agent")
+        self.assertEqual(self.p.line()["text"], "Waiting for you: NOLGIA Agent asks to copy your cards. "
+                                                "Answer it in the NOLGIA request window.")
+        self.activity.update("c1", "failed", P.NOT_ANSWERED_DETAIL)
+        line = self.p.line()
+        self.assertEqual((line["state"], line["word"]), (P.STOPPED, "Not answered in time"))
+        self.assertEqual(line["text"], "Not answered in time: copying camera media waited for your OK too long, "
+                                       "so it did not happen.")
+        self.assertIn("stopped.png", panel_module.request_html(line))
+        self.assertEqual(self.p.details()[0]["steps"][0]["status"], "Not answered in time")
+
+    def test_an_approval_that_expired_on_nolgia_is_not_answered_in_time(self):
+        self.ask("c1", "open", "agent")
+        self.assertIn("NOLGIA Agent asks to open another project.", self.p.line()["text"])
+        self.activity.update("c1", "expired", "NOLGIA no longer has this command")
+        self.assertEqual(self.p.line()["word"], "Not answered in time")
+
+    def test_a_real_failure_stays_red(self):
+        self.ask("c1")
+        self.activity.update("c1", "running")  # approved
+        self.activity.update("c1", "failed", "RuntimeError: no clip under the playhead")
+        line = self.p.line()
+        self.assertEqual((line["state"], line["word"]), (P.FAILED, "Failed"))
+        self.assertIn("failed.png", panel_module.request_html(line))
+        self.assertIn('<span style="color:#FF7B72"><b>Failed</b></span>', panel_module.request_html(line))
+        # A command that failed without asking: red too.
+        self.activity.add("c2", "info", "user")
+        self.activity.update("c2", "failed", "DaVinci Resolve raised")
+        self.assertEqual(self.p.details()[0]["steps"][-1]["status"], "Failed")
+
+    def test_a_deny_inside_a_chat_turn_is_said_gray(self):
+        self.p.chat_sent("Check the project")
+        self.ask("c1", "run", "agent")
+        self.activity.update("c1", "failed", P.DENIED_DETAIL)
+        text = self.p.line()["text"]
+        self.assertTrue(text.startswith("Working for "), text)
+        self.assertIn("You clicked Deny, so running code did not happen.", text)
+        self.assertNotIn("failed", text)
+
+    def test_answered_is_the_gray_check(self):
+        line = {"state": P.ANSWERED, "word": "Answered", "rest": ": you answered NOLGIA Agent's question.",
+                "text": "", "title": ""}
+        text = panel_module.request_html(line)
+        self.assertIn("answered.png", text)
+        self.assertIn('<span style="color:#B4B4B4"><b>Answered</b></span>', text)
+
+
+class ConnectionTest(unittest.TestCase):
+    """The top line's words, the same as the Premiere plugin's."""
+
+    def controller(self, signed_in=True, worker=None, message="", login=None):
+        class Ctl(object):
+            pass
+
+        ctl = Ctl()
+        ctl.signed_in, ctl.worker, ctl.message, ctl.login = signed_in, worker, message, login
+        ctl.status_line = lambda: "Enter code ABCD-EFGH in your browser to sign in."
+        return ctl
+
+    def worker(self, state, text="", stopping=False):
+        class W(object):
+            pass
+
+        w = W()
+        w.state, w.status_text, w.stopping = state, text, stopping
+        return w
+
+    def test_words_and_signs(self):
+        from nolgia_resolve.core.worker import Status
+        C = panel_module.connection
+        refused = "NOLGIA did not accept your sign in. Sign in again."
+        self.assertEqual(C(self.controller(login=object()))[:3],
+                         (None, "Signing in", "Enter code ABCD-EFGH in your browser to sign in."))
+        self.assertEqual(C(self.controller(False))[:2], (None, "Not signed in"))
+        self.assertEqual(C(self.controller(False, message="Signed out."))[:3], (None, "Signed out", ""))
+        self.assertEqual(C(self.controller(False, message=refused))[:3], (signs.FAILED, "Failed", refused))
+        self.assertEqual(C(self.controller(True, self.worker(Status.SIGNED_OUT, refused)))[:3],
+                         (signs.FAILED, "Failed", refused))
+        self.assertEqual(C(self.controller(True, None)), (signs.PAUSED, "Paused", "", panel_module.PAUSED_TIP))
+        self.assertEqual(C(self.controller(True, self.worker(Status.CONNECTED, stopping=True)))[:2],
+                         (signs.PAUSED, "Pausing"))
+        self.assertEqual(C(self.controller(True, self.worker(Status.CONNECTED))),
+                         (signs.CONNECTED, "Connected", "", panel_module.CONNECTED_TIP))
+        self.assertEqual(C(self.controller(True, self.worker(Status.CONNECTING)))[:3],
+                         (signs.CONNECTING, "Connecting", ""))
+        retry = "Could not reach NOLGIA. Trying again in 4 s."
+        self.assertEqual(C(self.controller(True, self.worker(Status.RETRYING, retry)))[:3],
+                         (signs.CONNECTING, "Connecting", retry))
 
 
 class LayoutTest(unittest.TestCase):

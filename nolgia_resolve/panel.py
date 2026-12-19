@@ -212,19 +212,19 @@ DETAILS_MAX_PX = 220
 REQUEST_LINES_PX = 54
 REQUEST_CHARS = 130
 # Each state's sign (signs.py) and the color of its word. A question the
-# person answered is settled by them, so it takes the gray square, as Stopped.
+# person answered is settled by them, so it is gray: the gray check.
 REQUEST_SIGNS = {
     progress_module.WORKING: (signs.WORKING, signs.COLORS[signs.WORKING]),
     progress_module.WAITING: (signs.WAITING, signs.COLORS[signs.WAITING]),
     progress_module.FINISHED: (signs.FINISHED, signs.COLORS[signs.FINISHED]),
     progress_module.FAILED: (signs.FAILED, signs.COLORS[signs.FAILED]),
     progress_module.STOPPED: (signs.STOPPED, signs.COLORS[signs.STOPPED]),
-    progress_module.ANSWERED: (signs.STOPPED, signs.COLORS[signs.STOPPED]),
+    progress_module.ANSWERED: (signs.ANSWERED, signs.COLORS[signs.ANSWERED]),
 }
 # A step in Details: its sign by its status (core/commands.py's ActivityLog).
 STEP_SIGNS = {"received": signs.WORKING, "running": signs.WORKING, "approval": signs.WAITING,
               "succeeded": signs.FINISHED, "failed": signs.FAILED, "expired": signs.FAILED,
-              "cancelled": signs.STOPPED}
+              "cancelled": signs.STOPPED, progress_module.STOPPED: signs.STOPPED}  # the last: Denied, Not answered
 # The top line (NOL-2876): the connection's sign and word, the account, Pause
 # and Settings. Settings folds Allow NOLGIA Agent, Ask before running code and
 # Sign out under it. The account is cut to ACCOUNT_CHARS so the line never
@@ -236,6 +236,8 @@ CAN_LOCAL = "IN THIS RESOLVE, NO CREDITS"
 CAN_ASK = "ASK NOLGIA AGENT: A CLICK PUTS THE REQUEST IN THE BOX"
 # The thread before the first message: what to do.
 THREAD_HINT = "Tell NOLGIA Agent what to do in this DaVinci Resolve, or click a request above."
+CONNECTED_TIP = "NOLGIA can work in this DaVinci Resolve. Pause stops it until you resume."
+PAUSED_TIP = "NOLGIA does nothing in this DaVinci Resolve until you click Resume."
 SHOW_DETAILS = "Show details"
 HIDE_DETAILS = "Hide details"
 # Details: each request's state with its sign first, then what, the detail, and the time last (NOL-2876).
@@ -1031,8 +1033,8 @@ class Panel:
         code = bool(getattr(request, "is_code", False))
         text = "\n".join(request.lines)[:MAX_CODE_CHARS]
         # The request's state first, in the same words as the request line (NOL-2876): the diamond, Waiting for you.
-        items["RequestTitle"].Text = signs.line_html(signs.WAITING, signs.WORDS[signs.WAITING],
-                                                     ": %s." % progress_module._lower_first(request.title.rstrip(".")))
+        items["RequestTitle"].Text = signs.line_html(signs.WAITING, signs.WORDS[signs.WAITING], ": %s." % (
+            request.title.rstrip(".").replace(" wants to ", " asks to ")))
         items["RequestTitle"].ToolTip = request.title
         # Code is shown as Python; a plain-English plan (a DIT copy, opening a
         # project) as plain text, never coloured like code.
@@ -1217,8 +1219,9 @@ class Panel:
         it = self.items
         signing_in = ctl.login is not None
         signed_in = ctl.signed_in
-        sign, word, detail = connection(ctl)
+        sign, word, detail, tip = connection(ctl)
         it["Connection"].Text = signs.line_html(sign, word) if sign else "<b>%s</b>" % html.escape(word)
+        it["Connection"].ToolTip = tip
         it["Status"].Text = detail
         email = ctl.account_email()
         if signed_in and not signing_in:
@@ -1621,30 +1624,45 @@ def describe(controller):
 
 
 def connection(controller):
-    """The top line (NOL-2876): (sign, word, detail). Connection is not a request state: Connected and Paused take a
-    neutral sign (two arrows, two bars); a reason the person must fix takes the Failed sign, and the detail (the
-    Status label under the line, hidden when empty) says the fix. A request's own state is the request line's."""
+    """The top line (NOL-2876, the same words as the Premiere plugin): (sign, word, detail, tip). Connection is not
+    a request state: Connected and Paused take a neutral sign (two arrows, two bars), Connecting the arrows dim (with
+    the retry's words when it retries), Pausing the bars. A sign in NOLGIA no longer accepts takes the Failed sign and
+    the fix ("NOLGIA did not accept your sign in. Sign in again."). Not signed in, Signed out and Signing in take no
+    sign. The detail (the Status label under the line, hidden when empty) says what the word does not."""
     ctl = controller
     if ctl.login is not None:
-        return None, "Signing in", ctl.status_line()
+        return None, "Signing in", ctl.status_line(), ""
+    worker = ctl.worker
+    if worker is not None and worker.state == Status.SIGNED_OUT and _refused(worker.status_text):
+        return signs.FAILED, signs.WORDS[signs.FAILED], worker.status_text, ""
     if not ctl.signed_in:
         message = ctl.message or ""
-        return (signs.FAILED if message and message != "Signed out." else None), "Not signed in", message
-    worker = ctl.worker
+        if _refused(message):
+            return signs.FAILED, signs.WORDS[signs.FAILED], message, ""
+        if message == "Signed out.":
+            return None, "Signed out", "", ""
+        return None, "Not signed in", message, ""
     if worker is None:
-        if ctl.message:
-            return signs.FAILED, "Not connected", ctl.message
-        return signs.PAUSED, "Paused", ""
+        if _refused(ctl.message):
+            return signs.FAILED, signs.WORDS[signs.FAILED], ctl.message, ""
+        return signs.PAUSED, "Paused", ctl.message or "", PAUSED_TIP
     if worker.stopping:
-        return signs.PAUSED, "Pausing", ""
+        return signs.PAUSED, "Pausing", "", ""
     state = worker.state
     if state == Status.CONNECTED:
-        return signs.CONNECTED, "Connected", ""
+        return signs.CONNECTED, "Connected", "", CONNECTED_TIP
     if state == Status.CONNECTING:
-        return signs.CONNECTED, "Connecting", ""
-    if state == Status.OFF:
-        return signs.PAUSED, "Paused", ""
-    return signs.FAILED, "Not connected", worker.status_text
+        return signs.CONNECTING, "Connecting", "", ""
+    if state == Status.RETRYING:
+        return signs.CONNECTING, "Connecting", worker.status_text or "", ""
+    if state == Status.SIGNED_OUT:
+        return None, "Not signed in", worker.status_text or "", ""
+    return signs.PAUSED, "Paused", "", PAUSED_TIP
+
+
+def _refused(text):
+    """A sign in NOLGIA no longer accepts: its one fix is to sign in again."""
+    return "sign in again" in (text or "").lower()
 
 
 def request_html(line, now=None):

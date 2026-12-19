@@ -259,7 +259,7 @@ class Controller:
             return self.message
         if not self.signed_in:
             return "Not signed in."
-        return "Switched off. Turn on Connected to let NOLGIA work in this DaVinci Resolve."
+        return "Paused. Click Resume to let NOLGIA work in this DaVinci Resolve."  # Resume: what Connected was
 
     # ------------------------------------------------------ connect/disconnect
 

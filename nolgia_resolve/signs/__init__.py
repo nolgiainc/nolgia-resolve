@@ -7,11 +7,12 @@ Resolve, Premiere and Final Cut plugins.
     Waiting for you  a diamond, amber
     Finished         a check in a filled circle, green
     Failed           a cross in a filled circle, red
-    Stopped          a square, gray: Stopped, Denied, Not answered in time, and a question the person answered
+    Stopped          a square, gray: Stopped, Denied (the person clicked Deny), Not answered in time
+    Answered         a check, gray: a question the person answered (settled by them)
 
 Only these states carry a hue. Backlight Blue (style.ACCENT) fills the one main button of a window and nothing
 else, so blue never means a state. Connection is not a state: Connected and Paused take a neutral sign (two arrows,
-two bars); a reason the person must fix takes the Failed sign.
+two bars), Connecting the arrows dim; a reason the person must fix takes the Failed sign.
 
 The signs are small pictures, made by tools/make_signs.py (64 x 64) and shown at SIZE px: typed as text, DaVinci
 Resolve 21.1.1 drew the half circles at half size and the diamond as a color emoji that ignores its color (NOL-2876
@@ -29,19 +30,22 @@ WAITING = "waiting"
 FINISHED = "finished"
 FAILED = "failed"
 STOPPED = "stopped"
+ANSWERED = "answered"
 CONNECTED = "connected"
+CONNECTING = "connecting"
 PAUSED = "paused"
 SETTINGS_CLOSED = "settings-closed"
 SETTINGS_OPEN = "settings-open"
 
 COLORS = {WORKING: "#E6E6E6", WAITING: "#F2C14E", FINISHED: "#7BD88F", FAILED: "#FF7B72", STOPPED: "#B4B4B4",
-          CONNECTED: "#E6E6E6", PAUSED: "#E6E6E6"}
-WORDS = {WORKING: "Working", WAITING: "Waiting for you", FINISHED: "Finished", FAILED: "Failed", STOPPED: "Stopped"}
+          ANSWERED: "#B4B4B4", CONNECTED: "#E6E6E6", CONNECTING: "#E6E6E6", PAUSED: "#E6E6E6"}
+WORDS = {WORKING: "Working", WAITING: "Waiting for you", FINISHED: "Finished", FAILED: "Failed", STOPPED: "Stopped",
+         ANSWERED: "Answered"}
 TURNS = 4                 # Working's pictures, a quarter turn apart (working-0 .. working-3)
 TURN_SECONDS = 0.25       # each one shows this long: a whole turn a second
 SIZE = 13                 # px, beside text of DaVinci Resolve's UI font
-NAMES = tuple("working-%d" % k for k in range(TURNS)) + (WAITING, FINISHED, FAILED, STOPPED, CONNECTED, PAUSED,
-                                                          SETTINGS_CLOSED, SETTINGS_OPEN)
+NAMES = tuple("working-%d" % k for k in range(TURNS)) + (WAITING, FINISHED, FAILED, STOPPED, ANSWERED, CONNECTED,
+                                                          CONNECTING, PAUSED, SETTINGS_CLOSED, SETTINGS_OPEN)
 
 _folder = None
 
