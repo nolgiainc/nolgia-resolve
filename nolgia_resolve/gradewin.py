@@ -23,6 +23,8 @@ GRADE_ID = "com.nolgia.resolve.grade"
 GRADE_TITLE = "NOLGIA Grade"
 NO_FOCUS = {"NoFocus": True}
 CAMERAS = [("auto", "Auto (from each clip)")] + [(k, v[0]) for k, v in C.CAMERAS.items()] + [("rec709", "Rec.709 (not log)")]
+# CST OUT's output gamma (NOL-2865). Automatic: Rec.709-A when DaVinci Resolve runs on macOS, else Gamma 2.4.
+GAMMAS = [("auto", "Automatic"), ("gamma 2.4", "Gamma 2.4"), ("rec709-a", "Rec.709-A")]
 SCOPES = [("all", "All clips on the timeline"), ("selected", "Selected clips"), ("current", "The clip under the playhead")]
 NO_LOOK = "No look (correction only)"
 PICTURE = thumbs.SIZE  # each row's picture (NOL-2859): Tree.IconSize and TreeItem.Icon, in DaVinci Resolve 21.1.1
@@ -103,6 +105,10 @@ class GradeWindow(object):
                 ui.ComboBox({"ID": "Clips", "FocusPolicy": NO_FOCUS}),
             ]),
             ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Output gamma", "Weight": 0, "MinimumSize": [90, 0]}),
+                ui.ComboBox({"ID": "Gamma", "FocusPolicy": NO_FOCUS}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
                 ui.Label({"Text": "Match to clip", "Weight": 0, "MinimumSize": [90, 0]}),
                 ui.SpinBox({"ID": "Hero", "Minimum": 0, "Maximum": 999, "Value": 0, "FocusPolicy": NO_FOCUS,
                             "SpecialValueText": "none (balance each clip)"}),
@@ -139,6 +145,10 @@ class GradeWindow(object):
             items["Camera"].AddItem(label)
         for _key, label in SCOPES:
             items["Clips"].AddItem(label)
+        auto = engine.cst.output_gamma()[0]
+        for key, label in GAMMAS:
+            items["Gamma"].AddItem("%s (%s on %s)" % (label, engine.cst.OUTPUT_GAMMAS[auto][1],
+                                                      engine.cst.system_name()) if key == "auto" else label)
         on = self.win.On
         click = self.panel._click
         on.Strength.ValueChanged = self.panel._guard(self._on_strength)
@@ -422,6 +432,8 @@ class GradeWindow(object):
         hero = int(it["Hero"].Value)
         if hero:
             out["match"] = hero
+        if action == "apply":
+            out["output_gamma"] = GAMMAS[max(0, int(it["Gamma"].CurrentIndex))][0]
         look = self.selected_look()
         if isinstance(look, dict) and "official" in look:
             raise CommandError("%s is a maker's free download: Open download page, save it, add its folder, then "
@@ -610,6 +622,8 @@ def summary(result, action, seconds):
     elif result.get("lut"):
         parts.append("%s at %d%%" % (result["lut"]["name"], round((result.get("strength") or 1) * 100)))
     text = ", ".join(parts) + "."
+    if result.get("output_gamma"):
+        text += " CST OUT: Rec.709, %s (%s)." % (result["output_gamma"]["used"], result["output_gamma"]["chosen_by"])
     moved = ["clip %d: exposure %+.2f stop" % (c["clip"], c.get("exposure_stops") or 0) for c in clips
              if abs(c.get("exposure_stops") or 0) >= 0.05]
     if moved:

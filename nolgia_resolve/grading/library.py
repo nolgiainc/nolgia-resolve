@@ -4,7 +4,7 @@
 
     <LUT folder>/NOLGIA Grade/
         CST IN/<camera>.dctl              camera log to DWG/DI (and Rec.709, plain and top held)
-        CST OUT/DWG to Rec.709 (NOLGIA display).dctl
+        CST OUT/DWG to Rec.709 (NOLGIA display).dctl, and DWG to Rec.709-A (the same light, for a Mac)
         Corrections/Skin.dctl
         Steps/<step> <hash>.dctl          the optional steps, one file per setting (steps.py)
         Looks/<family>/<look>.cube        the look at full strength (33 point, DWG/DI in and out)
@@ -29,6 +29,8 @@ CAMERA_FILES = {cam: "CST IN/%s.dctl" % C.CAMERAS[cam][0].replace("/", "-") for 
 CAMERA_FILES["rec709"] = "CST IN/Rec.709 (NOLGIA display).dctl"
 HELD_FILE = "CST IN/Rec.709 top held (NOLGIA display).dctl"  # Rec.709 clips under a film print look
 CST_OUT_FILE = "CST OUT/DWG to Rec.709 (NOLGIA display).dctl"
+# CST OUT's DCTL by output gamma (cst.OUTPUT_GAMMAS).
+CST_OUT_FILES = {"gamma 2.4": CST_OUT_FILE, "rec709-a": "CST OUT/DWG to Rec.709-A (NOLGIA display).dctl"}
 SKIN_FILE = "Corrections/Skin.dctl"
 
 

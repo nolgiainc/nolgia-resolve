@@ -25,7 +25,9 @@ costs no NOLGIA credits.
 
 01 CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve
 FX): the camera's color space and gamma to DaVinci Wide Gamut / DaVinci
-Intermediate, and back to Rec.709 Gamma 2.4, tone mapping DaVinci. Every
+Intermediate, and back to Rec.709, tone mapping DaVinci: output gamma Rec.709-A
+when DaVinci Resolve runs on macOS, Gamma 2.4 on Windows and Linux, or the one
+the person asks for with `output_gamma`. Every
 correction and look node between them works in DaVinci Wide Gamut /
 Intermediate. Under a look that ends on a display picture (a print, a
 reversal, a LUT that ends on Rec.709) CST OUT is NOLGIA's display DCTL,

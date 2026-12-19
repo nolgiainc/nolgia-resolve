@@ -160,8 +160,14 @@ __DEVICE__ float gc_inverse(float d)
 """.format(g=f(C.TONE_G), m=f(C.TONE_M), k=f(C.TONE_K), t=f(C.GC_THRESH), sc=f(C._GC_SCALE), p=f(C.GC_POWER), lim=f(C.GC_LIMIT))
 
 
-def cst_out():
-    return (HEADER.format(name="CST OUT DWG to Rec.709", what="DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4: soft gamut compression, a filmic tone curve (mid grey to 0.399), exactly invertible.")
+def cst_out(gamma=2.4):
+    """NOLGIA's display rendering: gamma 2.4, or C.REC709A_GAMMA for Rec.709-A (the same light, encoded as DaVinci
+    Resolve's own Rec.709-A output gamma encodes it)."""
+    if gamma == 2.4:
+        head = HEADER.format(name="CST OUT DWG to Rec.709", what="DaVinci Wide Gamut / Intermediate to Rec.709 gamma 2.4: soft gamut compression, a filmic tone curve (mid grey to 0.399), exactly invertible.")
+    else:
+        head = HEADER.format(name="CST OUT DWG to Rec.709-A", what="DaVinci Wide Gamut / Intermediate to Rec.709-A: the picture of CST OUT DWG to Rec.709, encoded with gamma %s as DaVinci Resolve's own Rec.709-A output gamma is (the output gamma for a Mac)." % ("%.10g" % gamma))
+    return (head
             + "\n" + DI_DECODE + "\n" + DISPLAY_FUNCS + """
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
 {
@@ -174,10 +180,10 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
     R = a - gc((a - R) / a) * a;
     G = a - gc((a - G) / a) * a;
     B = a - gc((a - B) / a) * a;
-    return make_float3(_fminf(1.0f, _powf(tone(R), 1.0f / 2.4f)), _fminf(1.0f, _powf(tone(G), 1.0f / 2.4f)),
-                       _fminf(1.0f, _powf(tone(B), 1.0f / 2.4f)));
+    return make_float3(_fminf(1.0f, _powf(tone(R), 1.0f / {g})), _fminf(1.0f, _powf(tone(G), 1.0f / {g})),
+                       _fminf(1.0f, _powf(tone(B), 1.0f / {g})));
 }
-""")
+""".replace("{g}", "2.4f" if gamma == 2.4 else f(gamma)))
 
 
 def cst_in_rec709():
@@ -318,6 +324,7 @@ def all_files():
     out["CST IN/Rec.709 (NOLGIA display).dctl"] = cst_in_rec709()
     out["CST IN/Rec.709 top held (NOLGIA display).dctl"] = cst_in_rec709_held()
     out["CST OUT/DWG to Rec.709 (NOLGIA display).dctl"] = cst_out()
+    out["CST OUT/DWG to Rec.709-A (NOLGIA display).dctl"] = cst_out(C.REC709A_GAMMA)
     out["Corrections/Skin.dctl"] = skin()
     return out
 
