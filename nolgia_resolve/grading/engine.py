@@ -7,8 +7,9 @@ Every graded clip gets a new local color version (NOLGIA grade, NOLGIA grade 2,
 ...), so the person's own grade stays in the clip's Versions menu, and in it
 this node tree, applied with Graph.ApplyGradeFromDRX:
 
-    01 CST IN    camera log to DaVinci Wide Gamut / Intermediate (a DCTL); Rec.709 clips under a film print
-                 look get the version with the top held (dctl.cst_in_rec709_held)
+    01 CST IN    camera log to DaVinci Wide Gamut / Intermediate: Resolve FX Color Space Transform (cst.py),
+                 tone mapping DaVinci; a DCTL with `transform: "dctl"`, and for Rec.709 clips under a look that
+                 ends on a display (they get the version with the top held, dctl.cst_in_rec709_held)
     02 BALANCE   white balance: the Offset wheel, per channel (CDL offset, in log)
     03 EXPOSURE  exposure: the Offset wheel, all channels (one stop = 0.0733 in DI), plus `exposure_trim`
     04 CONTRAST  Primaries Contrast around DI mid grey (pivot 0.336)
@@ -21,7 +22,10 @@ this node tree, applied with Graph.ApplyGradeFromDRX:
     11 HALATION  (steps.py; empty unless asked)
     12 GRAIN     always empty: the place for grain added by hand (steps.GRAIN_REFUSED says why)
     13 LOOK      a look from the NOLGIA library at a strength (a DCTL around its LUT)
-    14 CST OUT   DWG/DI to Rec.709 gamma 2.4 (a DCTL)
+    14 CST OUT   DWG/DI to Rec.709 gamma 2.4: Resolve FX Color Space Transform, tone mapping DaVinci, gamut
+                 mapping Saturation Compression; NOLGIA's display rendering (a DCTL) with `transform: "dctl"` and
+                 under a look that ends on a display (a print, a reversal, a LUT that ends on Rec.709), which
+                 comes back to DWG/DI through that rendering's exact inverse and shows as made only through it
 
 Balance and exposure are measured from the clip's own frames, in scene light,
 after CST IN: the white of the least saturated bright pixels, and the key
@@ -42,7 +46,9 @@ import time
 
 from ..core.commands import CommandError
 from . import colour as C
+from . import cst
 from . import drx
+from . import fx as FX
 from . import library
 from . import looks as L
 from . import measure as M
@@ -50,10 +56,13 @@ from . import scopes as S
 from . import steps as T
 from . import userluts
 
-ACTIONS = ("looks", "inspect", "apply", "look")
+ACTIONS = ("looks", "inspect", "apply", "look", "fx")
 CLIP_SCOPES = ("all", "selected", "current")
 CAMERA_CHOICES = tuple(C.CAMERAS) + ("rec709",)
 EXPOSURE_MODES = ("auto", "match", "even", "keep")
+# CST IN and CST OUT: Resolve's own Color Space Transform (native) or NOLGIA's DCTLs (dctl), the path before 0.3.7.
+TRANSFORMS = {"native": "native", "resolve": "native", "cst": "native", "colorspacetransform": "native",
+              "dctl": "dctl", "nolgia": "dctl"}
 LABELS = ("CST IN", "BALANCE", "EXPOSURE", "CONTRAST", "SAT", "LUMA SAT", "HUE", "SKIN", "VIGNETTE", "SKY",
           "HALATION", "GRAIN", "LOOK", "CST OUT")
 MEASURED = ("CST IN", "BALANCE", "EXPOSURE")  # the nodes left on while a clip is measured; the rest are switched off
@@ -81,6 +90,11 @@ BALANCE_TRUST_STOPS = 0.6
 # A command's result reaches NOLGIA only under 1 MB (core.commands.MAX_RESULT_BYTES). When a long timeline's answer
 # would pass this, each clip's finished picture keeps only the rows outside the table, so the check never fails a grade.
 RESULT_ROOM = 900 * 1000
+# inspect reads the settings of the Resolve FX on this many clips a call (each a gallery still, exported and decoded).
+INSPECT_STILLS = 10
+FX_NOTE = ("DaVinci Resolve's scripting names the Resolve FX on a node (GetToolsInNode) but cannot read its settings "
+           "or add one. NOLGIA reads the settings from a gallery still of the clip's grade, exported as .drx and "
+           "decoded (the still is deleted after), and adds a Resolve FX by applying a .drx (action fx).")
 
 
 def call(obj, method, *args, **kw):
@@ -224,6 +238,11 @@ def validate_args(args):
     if camera not in aliases:
         raise CommandError("`camera` is auto or one of: %s." % ", ".join(CAMERA_CHOICES))
     out["camera"] = aliases[camera]
+    transform = str(args.get("transform") or "native").strip().lower().replace(" ", "")
+    if transform not in TRANSFORMS:
+        raise CommandError("`transform` is \"native\" (CST IN and CST OUT are DaVinci Resolve's own Color Space "
+                           "Transform) or \"dctl\" (NOLGIA's own DCTLs).")
+    out["transform"] = TRANSFORMS[transform]
     out["correct"] = bool(args.get("correct", action == "apply"))
     match = args.get("match")
     if match not in (None, "", False):
@@ -292,23 +311,112 @@ def validate_args(args):
     out["recipe_filled"] = filled
     if action == "look" and out["look"] is None and not out["lut"]:
         raise CommandError("action \"look\" needs `look` (a look from the library, or \"none\") or `lut`.")
+    if action == "fx":
+        out["fx"] = _fx_args(args)
+    elif any(args.get(k) not in (None, "", {}) for k in FX_ARGS):
+        raise CommandError("`fx`, `place`, `after`, `label` and `settings` go with action \"fx\".")
     return out
+
+
+FX_ARGS = ("fx", "place", "after", "label", "settings")
+
+
+def _fx_args(args):
+    """action fx: the Resolve FX, where it goes and its settings, checked (fx.py)."""
+    given = [k for k in ("look", "lut", "recipe", "match", "trust_white") if args.get(k) not in (None, "", [], False)]
+    if given:
+        raise CommandError("action \"fx\" puts one Resolve FX on a node and changes nothing else: %s goes with "
+                           "action \"apply\" or \"look\"." % ", ".join("`%s`" % k for k in given))
+    try:
+        effect = FX.find(args.get("fx"))
+        place = FX.place_key(args.get("place"))
+        if place not in FX.PLACES:
+            raise FX.FxError("`place` is where the %s goes: cst_in (it becomes CST IN, in place of what is there), "
+                             "cst_out (the same for CST OUT), cst_in_and_out (both, with NOLGIA's own settings) or "
+                             "after (a new node after the node labelled `after`)." % effect.name)
+        after = args.get("after")
+        label = args.get("label")
+        if place == "after":
+            if not isinstance(after, str) or not after.strip():
+                raise FX.FxError("`place` after needs `after`: the label of the node the new node goes after, as "
+                                 "action \"inspect\" lists them (for example SAT).")
+            label = effect.label if label in (None, "") else label
+            if (not isinstance(label, str) or not label.strip() or len(label.strip()) > FX.MAX_LABEL
+                    or any(ord(c) < 32 for c in label)):
+                raise FX.FxError("`label` is the new node's label: up to %d characters." % FX.MAX_LABEL)
+            label, after = label.strip(), after.strip()
+        elif after not in (None, "") or label not in (None, ""):
+            raise FX.FxError("`after` and `label` go with `place` after: cst_in and cst_out keep their own nodes "
+                             "and labels.")
+        settings = effect.check(args.get("settings"), place)
+    except FX.FxError as err:
+        raise CommandError(str(err))
+    return {"name": effect.name, "place": place, "after": after if place == "after" else None,
+            "label": label if place == "after" else None, "settings": settings}
+
+
+def _clips_words(scope):
+    if isinstance(scope, list):
+        return "clip%s %s" % ("" if len(scope) == 1 else "s", ", ".join(str(c) for c in scope))
+    return {"all": "every clip on the current timeline", "selected": "the selected clips",
+            "current": "the clip under the playhead"}[scope]
+
+
+def _cost_line(caller):
+    if "NOLGIA Agent" in (caller or ""):
+        return ("It runs in DaVinci Resolve on this computer and costs no NOLGIA credits; the NOLGIA Agent turn that "
+                "asked for it is billed as usual.")
+    return "It runs in DaVinci Resolve on this computer and costs no NOLGIA credits."
+
+
+def describe_fx(args, caller="NOLGIA Agent"):
+    """The lines a person reads before approving action fx."""
+    spec = args["fx"]
+    effect = FX.find(spec["name"])
+    lines = ["Clips: %s." % _clips_words(args["clips"])]
+    settings = effect.words(spec["settings"])
+    camera = ("found from each clip" if args.get("camera", "auto") == "auto" else
+              (C.CAMERAS[args["camera"]][0] if args["camera"] in C.CAMERAS else "Rec.709"))
+    if spec["place"] == "after":
+        lines.append("A new node labelled %s after the node labelled %s, with DaVinci Resolve's own %s: %s." % (
+            spec["label"], spec["after"], effect.name, settings))
+    else:
+        which = {"cst_in": "CST IN", "cst_out": "CST OUT", "cst_in_and_out": "CST IN and CST OUT"}[spec["place"]]
+        lines.append("%s become%s DaVinci Resolve's own %s%s. Whatever DCTL or LUT is on %s now goes, so the picture "
+                     "is converted once." % (which, "" if spec["place"] == "cst_in_and_out" else "s", effect.name,
+                                             (": " + settings) if settings else ", set as a new NOLGIA grade sets it",
+                                             "them" if spec["place"] == "cst_in_and_out" else "it"))
+        if spec["place"] in ("cst_in", "cst_in_and_out") and not any(
+                k in spec["settings"] for k in ("input_color_space", "input_gamma")):
+            lines.append("CST IN converts from the camera's log (%s)." % camera)
+    lines.append("Each clip gets a new color version, \"NOLGIA grade\", holding its NOLGIA nodes as they are now "
+                 "with this change; a clip with no NOLGIA grade gets NOLGIA's labelled nodes, empty but for CST IN and "
+                 "CST OUT. Your own grade and the earlier versions stay in each clip's Versions menu.")
+    lines.append(_cost_line(caller))
+    return "%s wants to put DaVinci Resolve's %s on clips" % (caller, effect.name), lines
 
 
 def describe(args, caller="NOLGIA Agent"):
     """The lines a person reads before approving a grade."""
-    scope = args["clips"]
-    if isinstance(scope, list):
-        what = "clip%s %s" % ("" if len(scope) == 1 else "s", ", ".join(str(c) for c in scope))
-    else:
-        what = {"all": "every clip on the current timeline", "selected": "the selected clips",
-                "current": "the clip under the playhead"}[scope]
-    lines = ["Clips: %s." % what]
+    if args["action"] == "fx":
+        return describe_fx(args, caller)
+    lines = ["Clips: %s." % _clips_words(args["clips"])]
     if args["action"] == "apply":
         cam = "found from each clip" if args["camera"] == "auto" else (
             C.CAMERAS[args["camera"]][0] if args["camera"] in C.CAMERAS else "Rec.709")
         lines.append("Colour management: CST IN from the camera (%s) to DaVinci Wide Gamut / Intermediate, CST OUT "
                      "to Rec.709." % cam)
+        if args.get("transform", "native") == "dctl":
+            lines.append("CST IN and CST OUT are NOLGIA's own DCTLs, as asked.")
+        else:
+            lines.append("CST IN and CST OUT are DaVinci Resolve's own Color Space Transform, tone mapping DaVinci.")
+            look = L.BY_SLUG.get(args.get("look") or "")
+            if look is not None and look.ends_on_display:
+                lines.append("%s ends on a display picture, so CST OUT is NOLGIA's display DCTL, the transform the "
+                             "look was made through." % look.name)
+            elif args.get("lut"):
+                lines.append("If the LUT ends on a display picture (a print, or a camera LUT to Rec.709), CST OUT is "
+                             "NOLGIA's display DCTL, the transform it is taken back through.")
         if args["correct"]:
             if args["match"]:
                 lines.append("Correction: white balance and exposure measured from each clip, and matched to clip %d."
@@ -553,22 +661,55 @@ class Grader(object):
             out["skin_at"] = skin_at  # {frame's place in offsets: grid points taken as skin}, for finished_picture
         return out
 
-    def tree(self, camera, science, balance=(0, 0, 0), exposure=0.0, args=None, look_path=None, steps=None):
-        """The node tree, in LABELS order. steps (film_steps): the optional steps' DCTLs by label, and "held"."""
+    def transforms(self, camera, science, args=None, steps=None):
+        """(CST IN, CST OUT, what each is) for one clip. A colour managed project leaves both to Resolve (empty
+        nodes, what None says). Otherwise each is Resolve's own Color Space Transform unless args say
+        transform "dctl", with one exception, CST OUT under a look that ends on a display picture (a print, a
+        reversal, a LUT that ends on Rec.709): such a look comes back to DWG/DI through the exact inverse of NOLGIA's
+        display rendering (colour.display_to_dwg), so only that rendering's DCTL as CST OUT shows it as it was made;
+        Resolve's CST with DaVinci tone mapping is another curve and would tone map the print a second time. A
+        Rec.709 clip's CST IN is the inverse of its CST OUT, so its picture comes back unchanged."""
         args = args or {}
         steps = steps or {}
-        managed = science != "yrgb"
-        unit = C.DI_STOP / drx.OFFSET_CODE
-        if managed:
-            cst_in = None
-        elif camera == "rec709" and steps.get("held"):
-            cst_in = library.rel(library.HELD_FILE)
+        if science != "yrgb":
+            return drx.Node("CST IN"), drx.Node("CST OUT"), None
+        native = args.get("transform", "native") == "native"
+        out_native = native and not steps.get("display_look")
+        if camera == "rec709":
+            in_native = out_native
         else:
-            cst_in = library.rel(library.CAMERA_FILES[camera])
-        cst_out = None if managed else library.rel(library.CST_OUT_FILE)
+            in_native = native and camera in cst.CAMERAS
+        if in_native:
+            node_in = cst.cst_in(camera)
+            what_in = "Color Space Transform: %s to DaVinci Wide Gamut / Intermediate" % cst.camera_label(camera)
+        else:
+            path = library.rel(library.HELD_FILE if camera == "rec709" and steps.get("held")
+                               else library.CAMERA_FILES[camera])
+            node_in = drx.Node("CST IN", lut=path)
+            what_in = "DCTL: %s" % path
+        if out_native:
+            node_out = cst.cst_out()
+            what_out = "Color Space Transform: DaVinci Wide Gamut / Intermediate to Rec.709, Gamma 2.4"
+        else:
+            node_out = drx.Node("CST OUT", lut=library.rel(library.CST_OUT_FILE))
+            what_out = "DCTL: NOLGIA display rendering to Rec.709, Gamma 2.4"
+        info = {"cst_in": what_in, "cst_out": what_out}
+        if native and not out_native:
+            info["cst_out_why"] = ("The look ends on a display picture and comes back to DaVinci Wide Gamut through the "
+                                   "exact inverse of NOLGIA's display rendering, so CST OUT is that rendering, the one "
+                                   "the look shows as made through.")
+        return node_in, node_out, info
+
+    def tree(self, camera, science, balance=(0, 0, 0), exposure=0.0, args=None, look_path=None, steps=None):
+        """The node tree, in LABELS order. steps (film_steps): the optional steps' DCTLs by label, "held" and
+        "display_look"."""
+        args = args or {}
+        steps = steps or {}
+        unit = C.DI_STOP / drx.OFFSET_CODE
+        node_in, node_out, _ = self.transforms(camera, science, args, steps)
         exposure = exposure + (args.get("exposure_trim") or 0.0)
         nodes = {
-            "CST IN": drx.Node("CST IN", lut=cst_in),
+            "CST IN": node_in,
             "BALANCE": drx.Node("BALANCE", offset=[b * unit for b in balance]),
             "EXPOSURE": drx.Node("EXPOSURE", offset=[exposure * unit] * 3),
             "CONTRAST": drx.Node("CONTRAST", contrast=args.get("contrast", 1.0), pivot=PIVOT_DI),
@@ -576,7 +717,7 @@ class Grader(object):
             # The skin DCTL works in DWG/DI: an ACES project's nodes are in ACEScct, so SKIN stays empty there.
             "SKIN": drx.Node("SKIN", lut=library.rel(library.SKIN_FILE) if args.get("skin", True) and science != "aces" else None),
             "LOOK": drx.Node("LOOK", lut=look_path),
-            "CST OUT": drx.Node("CST OUT", lut=cst_out),
+            "CST OUT": node_out,
         }
         # The optional steps the same way: a node with its DCTL when asked for, else empty (and empty in ACES).
         return [nodes.get(label) or drx.Node(label, lut=steps.get(label)) for label in LABELS]
@@ -584,13 +725,16 @@ class Grader(object):
     def film_steps(self, root, args, science):
         """{label: the path of its DCTL} for the optional steps args ask for (written into NOLGIA Grade/Steps), and
         "held": whether Rec.709 clips get CST IN with the top held, which is for a film print look (a LUT that takes
-        Cineon log) in a project that is not colour managed, unless hold_top is off. Call after look_path."""
+        Cineon log) in a project that is not colour managed, unless hold_top is off; and "display_look": whether the
+        look ends on a display picture (look_path says), which keeps NOLGIA's display DCTL as CST OUT (transforms).
+        Call after look_path."""
         lut = getattr(self, "lut_used", None) or {}
         print_look = lut.get("input") == "cineon"
         if args.get("recipe") and not print_look:
             raise CommandError("%s; %s takes %s." % (RECIPE_NEEDS, lut.get("name") or args.get("lut"),
                                                      lut.get("input") or "something else"))
-        out = {"held": print_look and science == "yrgb" and args.get("hold_top", True)}
+        out = {"held": print_look and science == "yrgb" and args.get("hold_top", True),
+               "display_look": bool(getattr(self, "look_display", False))}
         if science == "aces":
             return out  # the steps work in DWG/DI, as SKIN does: in ACEScct they stay empty
         for label, (name, text) in T.files(args).items():
@@ -641,17 +785,66 @@ class Grader(object):
         return paths.lut_dirs()
 
     def inspect(self, args):
+        """Per clip: the camera, the version and its nodes, each with its label, its LUT or DCTL and the Resolve FX on
+        it (scripting names it: GetToolsInNode). Scripting cannot read a Resolve FX's settings, so for the first
+        INSPECT_STILLS clips that have one they are read from a gallery still of the clip's grade, exported as .drx
+        and decoded; the still is deleted after. With those, each clip says which nodes convert into and out of the
+        working space."""
         project = self.ops.project()
         tl = self.ops.timeline(project)
         science, mode = self.project_science(project)
         out = []
-        for n, item in self.clips(tl, args["clips"]):
-            camera, why = detect_camera(item)
-            version = call(item, "GetCurrentVersion", default={}) or {}
-            out.append({"clip": n, "name": call(item, "GetName"), "camera": camera, "camera_found_by": why,
-                        "version": version.get("versionName"), "nodes": self.read_graph(item)})
+        stills = 0
+        page = call(self.resolve, "GetCurrentPage")
+        before_tc = call(tl, "GetCurrentTimecode")
+        folder = None
+        try:
+            for n, item in self.clips(tl, args["clips"]):
+                camera, why = detect_camera(item)
+                version = call(item, "GetCurrentVersion", default={}) or {}
+                nodes = self.read_graph(item)
+                for d in nodes:
+                    d["fx"] = FX.tool_name(d["tools"])
+                clip = {"clip": n, "name": call(item, "GetName"), "camera": camera, "camera_found_by": why,
+                        "version": version.get("versionName"), "nodes": nodes}
+                if any(d["fx"] for d in nodes):
+                    if stills >= INSPECT_STILLS:
+                        clip["fx_settings"] = ("not read: the settings of Resolve FX are read for %d clips a call; "
+                                               "ask again with `clips` naming this one" % INSPECT_STILLS)
+                    else:
+                        stills += 1
+                        if folder is None:
+                            folder = tempfile.mkdtemp(prefix="nolgia-inspect-")
+                            if page != "color":
+                                call(self.resolve, "OpenPage", "color")
+                        try:
+                            facts = self.ops.timeline_facts(tl)
+                            read = self.grade_nodes(project, tl, facts, item, folder, [d["label"] for d in nodes])
+                        except CommandError as err:
+                            clip["fx_settings"] = "not read: %s" % err
+                        else:
+                            for d, node in zip(nodes, read):
+                                params = node.ofx()
+                                effect = FX.BY_PLUGIN.get(params.get("plugin"))
+                                if params:
+                                    d["fx_settings"] = (effect.plain(params) if effect else
+                                                        dict((k, v) for k, v in params.items() if k != "plugin"))
+                            clip["fx_settings"] = "read from a gallery still of the clip's grade, exported as .drx"
+                            clip["conversions"] = conversions(read)
+                            clip["double_conversion"] = _double(clip["conversions"])
+                else:
+                    clip["conversions"] = conversions(nodes)
+                    clip["double_conversion"] = _double(clip["conversions"])
+                out.append(clip)
+        finally:
+            if folder is not None:
+                if before_tc:
+                    self.ops.set_playhead(tl, before_tc)
+                shutil.rmtree(folder, ignore_errors=True)
+                if page and page != "color":
+                    call(self.resolve, "OpenPage", page)
         return {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
-                "managed": science != "yrgb", "clips": out}
+                "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE}
 
     def run(self, args):
         if args["action"] == "looks":
@@ -664,6 +857,8 @@ class Grader(object):
         try:
             if args["action"] == "look":
                 return self.change_look(args)
+            if args["action"] == "fx":
+                return self.fx(args)
             return self.apply(args)
         finally:
             if page and page != "color":
@@ -698,10 +893,14 @@ class Grader(object):
                 raise CommandError("In a colour managed project NOLGIA puts only working space LUTs on LOOK; %s "
                                    "takes %s. Use a project that is not colour managed (DaVinci YRGB)." % (entry["name"], space))
             self.lut_used = dict(entry, input=space)
+            # Anything but a working space LUT ends on a display picture (dctl.lut_at_strength takes it back).
+            self.look_display = space not in ("dwg", "acescct")
             return library.install_user_lut(root, entry, args["strength"], space)
+        self.look_display = False
         if not args["look"] or args["look"] == "none":
             return None
         space = "acescct" if science == "aces" else "dwg"
+        self.look_display = L.BY_SLUG[args["look"]].ends_on_display
         return library.install_look(root, L.BY_SLUG[args["look"]], args["strength"], space)
 
     def change_look(self, args):
@@ -726,9 +925,238 @@ class Grader(object):
                 ok = call(g, "SetLUT", node, path, default=False)
             (done if ok else skipped).append({"clip": n, "name": call(item, "GetName"), "node": node} if ok else
                                              {"clip": n, "name": call(item, "GetName"), "why": "SetLUT returned false"})
+            if ok and path is not None and science == "yrgb" and getattr(self, "look_display", False):
+                # A look that ends on a display picture shows as made only through NOLGIA's display DCTL as CST OUT
+                # (transforms); a clip graded with Resolve's own Color Space Transform there has another curve.
+                out_node = next((i for i in range(1, count + 1)
+                                 if call(g, "GetNodeLabel", i, default="") == "CST OUT"), None)
+                if out_node is not None and not call(g, "GetLUT", out_node, default=""):
+                    done[-1]["cst_out"] = "Color Space Transform"
+        out = {"look": args["look"], "user_lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
+               "strength": args["strength"], "lut": path, "changed": done, "skipped": skipped}
+        native_out = [d["clip"] for d in done if d.get("cst_out")]
+        if native_out:
+            out["say"] = ("The look ends on a display picture and is made to show through NOLGIA's display DCTL as CST "
+                          "OUT. Clip%s %s end%s on DaVinci Resolve's own Color Space Transform, so the look is on but "
+                          "not as it was made there: grade %s again with this look (action \"apply\") to get it as "
+                          "made." % ("" if len(native_out) == 1 else "s", ", ".join(str(c) for c in native_out),
+                                     "s" if len(native_out) == 1 else "", "it" if len(native_out) == 1 else "them"))
         self.ops.changed = True
-        return {"look": args["look"], "user_lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
-                "strength": args["strength"], "lut": path, "changed": done, "skipped": skipped}
+        return out
+
+    # .......................................................... action fx
+
+    def grade_nodes(self, project, tl, facts, item, folder, labels):
+        """The clip's current grade as drx.Carried nodes, in order. DaVinci Resolve's scripting cannot read a node's
+        values or the settings of a Resolve FX, so this grabs a gallery still of the clip (its grade), exports it as
+        .drx, deletes the still and decodes the file; the labels must be the ones scripting reads on the clip."""
+        name = call(item, "GetName")
+        if not self.ops.set_playhead(tl, self.ops.offset_timecode(facts, self.frame_offsets(item, facts, 1)[0])):
+            raise CommandError("DaVinci Resolve did not move the playhead onto %s" % name)
+        album = call(call(project, "GetGallery"), "GetCurrentStillAlbum")
+        if album is None:
+            raise CommandError("DaVinci Resolve has no gallery album to grab a still of %s's grade into" % name)
+        still = call(tl, "GrabStill")
+        if still is None:
+            raise CommandError("DaVinci Resolve did not grab a still of %s's grade" % name)
+        sub = tempfile.mkdtemp(prefix="still-", dir=folder)
+        try:
+            ok = call(album, "ExportStills", [still], sub, "nolgia", "drx", default=False)
+            files = sorted(f for f in os.listdir(sub) if f.lower().endswith(".drx"))
+            if not ok or not files:
+                raise CommandError("DaVinci Resolve did not export the still of %s's grade as .drx" % name)
+            with open(os.path.join(sub, files[0]), "r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        finally:
+            call(album, "DeleteStills", [still])
+        try:
+            nodes = drx.read_tree(drx.read_still(text))
+        except drx.DrxError as err:
+            raise CommandError("%s's grade: %s" % (name, err))
+        if [n.label for n in nodes] != list(labels):
+            raise CommandError("the still DaVinci Resolve grabbed is not %s's grade (its nodes are %s, the clip's are "
+                               "%s): another clip may be above it at that frame" % (
+                                   name, ", ".join(n.label or "?" for n in nodes), ", ".join(l or "?" for l in labels)))
+        return nodes
+
+    def fx_camera(self, item, args, node):
+        """The camera CST IN converts from: the one given, else the one NOLGIA's DCTL on CST IN is for, else the
+        clip's own (detect_camera). (camera or None, how it was found)."""
+        if args.get("camera", "auto") != "auto":
+            return args["camera"], "given"
+        path = _norm(_lut(node))
+        for camera, rel_path in sorted(library.CAMERA_FILES.items()) + [("rec709", library.HELD_FILE)]:
+            if path and path.lower().endswith(library.rel(rel_path).lower()):
+                return camera, "its CST IN DCTL, %s" % path
+        return detect_camera(item)
+
+    def fx_cst_in(self, item, args, settings, node):
+        """CST IN's parameters: NOLGIA's for the camera, or the node's own when it is the Color Space Transform
+        already, with the settings given over them."""
+        effect = FX.find("Color Space Transform")
+        given_in = (settings.get("input_color_space"), settings.get("input_gamma"))
+        if all(given_in):
+            pair = (FX.COLOR_SPACES.resolve[given_in[0]], FX.GAMMAS.resolve[given_in[1]])
+            camera = next((c for c, p in cst.CAMERAS.items() if p == pair), "rec709" if pair == cst.REC709_IN else None)
+            base = (cst.cst_in(camera).ofx.params if camera else
+                    cst.node("CST IN", pair[0], pair[1], cst.DWG, cst.DI, isDstLumMaxCustomEnabled=True,
+                             dstLumMax=cst.WORKING_NITS).ofx.params)
+            return effect.params(settings, base), camera or "given"
+        own = _ofx(node)
+        if own.get("plugin") == cst.PLUGIN and args.get("camera", "auto") == "auto":
+            return effect.params(settings, dict((k, v) for k, v in own.items() if k != "plugin")), "its own"
+        camera, why = self.fx_camera(item, args, node)
+        if camera is None or (camera != "rec709" and camera not in cst.CAMERAS):
+            raise CommandError("NOLGIA could not tell which camera log it recorded in (%s). Say which with `camera` "
+                               "(%s), or give settings.input_color_space and settings.input_gamma" % (
+                                   why, ", ".join(CAMERA_CHOICES[:-1] + ("rec709",))))
+        return effect.params(settings, cst.cst_in(camera).ofx.params), camera
+
+    def fx(self, args):
+        """Put a Resolve FX on a node of each clip's grade, in a new color version (fx.py has what is mapped)."""
+        spec = args["fx"]
+        effect = FX.find(spec["name"])
+        place, settings = spec["place"], spec["settings"]
+        project = self.ops.project()
+        tl = self.ops.timeline(project)
+        facts = self.ops.timeline_facts(tl)
+        science, mode = self.project_science(project)
+        if science != "yrgb" and place != "after":
+            raise CommandError("The project is colour managed (%s): DaVinci Resolve's own colour management converts "
+                               "each clip in and out, so a Color Space Transform as CST IN or CST OUT would convert "
+                               "it twice. Use a project that is not colour managed (DaVinci YRGB), or put it after a "
+                               "node with `place` after." % mode)
+        clips = self.clips(tl, args["clips"])
+        folder = tempfile.mkdtemp(prefix="nolgia-fx-")
+        before_tc = call(tl, "GetCurrentTimecode")
+        changed, skipped, say = [], [], []
+        try:
+            for n, item in clips:
+                try:
+                    changed.append(self.fx_clip(n, item, args, effect, project, tl, facts, science, folder, say))
+                except CommandError as err:
+                    skipped.append({"clip": n, "name": call(item, "GetName"), "why": str(err)})
+        finally:
+            if before_tc:
+                self.ops.set_playhead(tl, before_tc)
+            shutil.rmtree(folder, ignore_errors=True)
+        if changed:
+            self.ops.changed = True
+        out = {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
+               "fx": effect.name, "place": place, "settings": settings, "changed": changed, "skipped": skipped,
+               "cost": "free: it ran in DaVinci Resolve"}
+        if place == "after":
+            out["after"], out["label"] = spec["after"], spec["label"]
+            out["left_to_resolve"] = dict((k, v) for k, v in FX.RESOLVE_DEFAULTS.items() if k not in settings)
+        if say:
+            out["say"] = " ".join(dict.fromkeys(say))
+        if not changed:
+            raise CommandError("No clip was changed. %s" % "; ".join(
+                "Clip %d (%s): %s" % (s["clip"], s["name"], s["why"]) for s in skipped[:6]), result=out)
+        return out
+
+    def fx_clip(self, n, item, args, effect, project, tl, facts, science, folder, say):
+        spec = args["fx"]
+        place, settings = spec["place"], spec["settings"]
+        name = call(item, "GetName")
+        version_now = (call(item, "GetCurrentVersion", default={}) or {}).get("versionName") or ""
+        now = self.read_graph(item)
+        labels = [d["label"] for d in now]
+        if labels.count("CST IN") == 1 and labels.count("CST OUT") == 1:
+            nodes = self.grade_nodes(project, tl, facts, item, folder, labels)
+            source = "the nodes of %s" % (version_now or "its current version")
+        else:
+            camera, why = (args["camera"], "given") if args.get("camera", "auto") != "auto" else detect_camera(item)
+            if camera is None and place == "cst_in" and all(
+                    settings.get(k) for k in ("input_color_space", "input_gamma")):
+                camera = "rec709"  # CST IN is replaced by the settings given; the rest of the tree is the same
+            if camera is None:
+                raise CommandError("it has no NOLGIA grade, and NOLGIA could not tell which camera log it recorded "
+                                   "in for a new one (%s). Say which with `camera`" % why)
+            nodes = self.tree(camera, science, args={"transform": "native", "skin": False})
+            source = ("a new NOLGIA grade tree: the clip had no NOLGIA grade (its version was %s)"
+                      % (version_now or "unnamed"))
+        changes = []
+        if place == "after":
+            at = [i for i, node in enumerate(nodes) if node.label.lower() == spec["after"].lower()]
+            if len(at) != 1:
+                raise CommandError("%s node labelled %s (its nodes: %s)" % (
+                    "it has no" if not at else "it has more than one", spec["after"],
+                    ", ".join(node.label or "?" for node in nodes)))
+            params = effect.params(settings)
+            nodes.insert(at[0] + 1, drx.Node(spec["label"], ofx=drx.Ofx(effect.plugin, params)))
+            changes.append((at[0] + 1, "a new node", params))
+        else:
+            targets = {"cst_in": ["CST IN"], "cst_out": ["CST OUT"], "cst_in_and_out": ["CST IN", "CST OUT"]}[place]
+            for label in targets:
+                i = [k for k, node in enumerate(nodes) if node.label == label][0]
+                node = nodes[i]
+                was = _was(node)
+                if label == "CST IN":
+                    params, camera = self.fx_cst_in(item, args, settings, node)
+                else:
+                    own = _ofx(node)
+                    base = (dict((k, v) for k, v in own.items() if k != "plugin")
+                            if own.get("plugin") == cst.PLUGIN and place == "cst_out" else cst.cst_out().ofx.params)
+                    params = effect.params(settings, base)
+                    look = next((m for m in nodes if m.label == "LOOK"), None)
+                    shown = _look_on_display(_lut(look)) if look is not None else None
+                    if shown:
+                        say.append("Clip %d's LOOK node holds %s, which ends on a display picture and is made to show "
+                                   "through NOLGIA's display DCTL as CST OUT: with DaVinci Resolve's own Color Space "
+                                   "Transform there it is on, but not as it was made." % (n, shown))
+                if isinstance(node, drx.Carried):
+                    node.drop_lut()
+                    node.set_ofx(drx.Ofx(effect.plugin, params))
+                else:
+                    nodes[i] = drx.Node(label, ofx=drx.Ofx(effect.plugin, params))
+                changes.append((i, was, params))
+            if place != "cst_in_and_out":
+                other = "CST OUT" if place == "cst_in" else "CST IN"
+                kept = next(m for m in nodes if m.label == other)
+                rec709 = (place == "cst_in" and changes[0][2].get("inputColorSpace") == cst.REC709) or (
+                    place == "cst_out" and _norm(_lut(kept)).lower().endswith(
+                        library.rel(library.CAMERA_FILES["rec709"]).lower()))
+                if rec709 and _lut(kept):
+                    say.append("Clip %d is Rec.709: its CST IN is the exact inverse of its CST OUT, so with one of them "
+                               "DaVinci Resolve's own Color Space Transform and the other NOLGIA's DCTL it does not "
+                               "come back unchanged. Use place cst_in_and_out." % n)
+        version, previous = self.new_version(item)
+        try:
+            self.apply_nodes(item, nodes, facts, folder, "fx%d" % n)
+            back = self.read_graph(item)
+            for d in back:
+                d["fx"] = FX.tool_name(d["tools"])
+            problem = None
+            if [d["label"] for d in back] != [node.label for node in nodes]:
+                problem = "its nodes read back as %s, not %s" % (
+                    ", ".join(d["label"] or "?" for d in back), ", ".join(node.label or "?" for node in nodes))
+            else:
+                for i, _was_, _params in changes:
+                    if _norm(back[i]["lut"]):
+                        problem = "node %d (%s) still has %s on it" % (i + 1, back[i]["label"], back[i]["lut"])
+                    elif back[i]["fx"] != effect.name:
+                        problem = "node %d (%s) reads back with %s, not the %s" % (
+                            i + 1, back[i]["label"], back[i]["fx"] or "no Resolve FX", effect.name)
+        except CommandError as err:
+            problem = str(err)
+        if problem:
+            call(item, "LoadVersionByName", previous, 0)
+            call(item, "DeleteVersionByName", version, 0)
+            raise CommandError("%s; it is back on %s" % (problem, previous or "its earlier version"))
+        listed = conversions(nodes)
+        for c in listed:  # the read back confirms each node's LUT and Resolve FX; the way it converts is what was written
+            c["read_back"] = {"lut": back[c["node"] - 1]["lut"], "fx": back[c["node"] - 1]["fx"]}
+        double = _double(listed)
+        if double:
+            say.append("Clip %d now converts into or out of the working space more than once (its conversions list "
+                       "the nodes): take one of them away." % n)
+        return {"clip": n, "name": name, "version": version, "your_version": previous, "from": source,
+                "changed": [{"node": i + 1, "label": nodes[i].label, "was": was,
+                             "now": "%s: %s" % (effect.name, effect.words(effect.plain(params)))}
+                            for i, was, params in changes],
+                "nodes": [{"node": d["node"], "label": d["label"], "lut": d["lut"], "fx": d["fx"]} for d in back],
+                "conversions": listed, "double_conversion": double}
 
     def apply(self, args):
         started = time.time()
@@ -766,6 +1194,7 @@ class Grader(object):
         folder = tempfile.mkdtemp(prefix="nolgia-grade-")
         before_tc = call(tl, "GetCurrentTimecode")
         results = {}
+        cst_out = None
         try:
             stats = {}
             for n, item in clips:
@@ -792,6 +1221,12 @@ class Grader(object):
                 final[n] = (bal, exp)
                 self.apply_nodes(item, self.tree(camera, science, bal, exp, untrimmed, look_path, steps), facts, folder,
                                  "grade%d" % n)
+                info = self.transforms(camera, science, args, steps)[2]
+                if info:
+                    results[n]["cst_in"] = info["cst_in"]
+                    cst_out = {"node": info["cst_out"]}
+                    if info.get("cst_out_why"):
+                        cst_out["why"] = info["cst_out_why"]
                 results[n]["balance_stops"] = [round(b, 3) for b in bal]
                 results[n]["exposure_stops"] = round(exp, 3)
                 if matched_on:
@@ -835,10 +1270,13 @@ class Grader(object):
         self.ops.changed = True
         out = {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
                "clips": [results[n] for n, _ in clips], "hero": args["match"], "seconds": round(time.time() - started, 1),
+               "transform": args.get("transform", "native") if science == "yrgb" else None,
                "look": args["look"], "strength": args["strength"] if (args["look"] not in (None, "none") or args.get("lut")) else None,
                "lut": _lut_brief(self.lut_used) if getattr(self, "lut_used", None) else None,
                "lut_folder": os.path.join(root, library.SUBFOLDER), "cost": "free: it ran in DaVinci Resolve",
                "finished_picture": finished_summary}
+        if science == "yrgb":
+            out["cst_out"] = cst_out
         on = [label for label in LABELS if steps.get(label)]
         if on or steps.get("held") or args.get("exposure_trim"):
             out["steps"] = {"on": on, "held_top": bool(steps.get("held")),
@@ -1104,6 +1542,85 @@ class Grader(object):
                 results[n]["second_pass"] = True
                 moved[n] = (bal, exp)
         return moved
+
+
+# ------------------------------------------------------------------ nodes, whichever way they were read
+
+def _norm(path):
+    return (path or "").replace("\\", "/")
+
+
+def _lut(node):
+    """A node's LUT or DCTL path: a read_graph dict, a drx.Carried or a drx.Node."""
+    if node is None:
+        return ""
+    if isinstance(node, dict):
+        return node.get("lut") or ""
+    if isinstance(node, drx.Carried):
+        return node.lut()
+    return node.lut or ""
+
+
+def _ofx(node):
+    """{"plugin": id, parameter: value} of the Resolve FX on a node as written, or {}."""
+    if isinstance(node, drx.Carried):
+        if hasattr(node, "new_ofx"):
+            ofx = node.new_ofx[0]
+            return dict(ofx.params, plugin=ofx.plugin) if ofx is not None else {}
+        return node.ofx()
+    if isinstance(node, drx.Node) and node.ofx is not None:
+        return dict(node.ofx.params, plugin=node.ofx.plugin)
+    return {}
+
+
+def _was(node):
+    path = _lut(node)
+    effect = FX.BY_PLUGIN.get(_ofx(node).get("plugin"))
+    if effect is not None:
+        return effect.name + (" and %s" % path if path else "")
+    if _ofx(node):
+        return "the Resolve FX %s" % _ofx(node).get("plugin")
+    return ("DCTL: %s" % path if path.lower().endswith(".dctl") else "LUT: %s" % path) if path else "an empty node"
+
+
+def conversions(nodes):
+    """The nodes that convert into the working space (DaVinci Wide Gamut / Intermediate: "in"), out of it ("out") or
+    between two other spaces ("other"): NOLGIA's CST IN and CST OUT DCTLs, and the Color Space Transform by its
+    settings ("not read" when only scripting saw it)."""
+    out = []
+    for i, node in enumerate(nodes, start=1):
+        label = node["label"] if isinstance(node, dict) else node.label
+        path = _norm(_lut(node)).lower()
+        params = _ofx(node)
+        effect = FX.BY_PLUGIN.get(params.get("plugin"))
+        if "nolgia grade/cst in/" in path:
+            out.append({"node": i, "label": label, "by": "NOLGIA's DCTL", "converts": "in"})
+        elif "nolgia grade/cst out/" in path:
+            out.append({"node": i, "label": label, "by": "NOLGIA's DCTL", "converts": "out"})
+        if effect is not None:
+            out.append({"node": i, "label": label, "by": effect.name, "converts": effect.converts(params)})
+        elif isinstance(node, dict) and node.get("fx") in FX.names():
+            out.append({"node": i, "label": label, "by": node["fx"], "converts": "not read"})
+    return out
+
+
+def _double(listed):
+    return any(sum(1 for c in listed if c["converts"] == way) > 1 for way in ("in", "out"))
+
+
+def _look_on_display(path):
+    """The look on a LOOK node, by its path, when it ends on a display picture: its name, or None."""
+    path = _norm(path)
+    if not path:
+        return None
+    if "/Looks" in path:
+        stem = os.path.splitext(os.path.basename(path))[0].lower()
+        for look in L.LOOKS:
+            if stem == L.file_stem(look).lower() or stem.startswith(L.file_stem(look).lower() + " "):
+                return look.name if look.ends_on_display else None
+    if "/LUTs at strength/" in path:
+        return "a LUT of yours (if it ends on a display picture, such as a print or a camera LUT to Rec.709)"
+    return None
 
 
 def fit_result(out):

@@ -54,7 +54,9 @@ Apple's Python 3.9 also on that Mac, so a Mac needs no Python installed.
    - macOS: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility`
    - Linux: `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility`
 3. Start Resolve, open the Workspace > Scripts menu and choose NOLGIA. The
-   NOLGIA window opens.
+   NOLGIA window opens. Lost it? Choose NOLGIA again: the open window comes
+   back in front. On Windows that includes a minimized window and one that
+   is off your screens.
 4. Click Sign in. Your browser opens a NOLGIA page; check that the code
    matches the one in the NOLGIA window and approve it.
 5. Keep the NOLGIA window open with Connected on, and tell NOLGIA Agent what
@@ -134,10 +136,15 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 - **CST IN** takes the camera's log to DaVinci Wide Gamut / DaVinci
   Intermediate: Sony S-Log3, ARRI LogC3 and LogC4, Panasonic V-Log, Canon Log
   2 and 3, Blackmagic Film Gen 5, Apple Log, and since 0.3.1 Fujifilm F-Log,
-  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log (or Rec.709). Each is a DCTL from
-  the maker's published curve and primaries; on a 144 patch chart they give
-  the same picture as Resolve's own colour management (every camera within
-  0.0014 in DaVinci Intermediate, the precision of a 16-bit still).
+  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log (or Rec.709). It is DaVinci
+  Resolve's own Color Space Transform (Resolve FX): the camera's color space
+  and gamma in, DaVinci Wide Gamut / DaVinci Intermediate out, tone mapping
+  DaVinci into the 1000 nit working luminance Resolve's own color management
+  uses. With `transform: "dctl"` it is
+  NOLGIA's DCTL instead, from the maker's published curve and primaries; on a
+  144 patch chart those give the same picture as Resolve's own colour
+  management (every camera within 0.0014 in DaVinci Intermediate, the
+  precision of a 16-bit still).
 - **BALANCE** and **EXPOSURE** are the Offset wheel (a CDL offset in log, the
   colourist's printer lights), measured from each clip's own frames; with a
   hero, each clip's white and level are matched to the hero's. **CONTRAST**
@@ -156,8 +163,16 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   look's LUT (`DEFINE_LUT`, mixed); the same folder holds every 10% step to
   pick from the node's LUT menu, and the DCTL has a Strength slider in the
   DCTL plugin.
-- **CST OUT** renders to Rec.709 gamma 2.4 with a filmic tone curve and a soft
-  gamut compression, exactly invertible.
+- **CST OUT** is the same Color Space Transform the other way: DaVinci Wide
+  Gamut / DaVinci Intermediate to Rec.709 Gamma 2.4, set so it gives exactly
+  the picture of Resolve's own DaVinci output transform (tone mapping DaVinci
+  from 1000 nits, the forward OOTF). A Rec.709 clip comes in through its
+  exact inverse, so an untouched grade gives it back. Under a look that ends
+  on a display picture (a print, a reversal, a LUT that ends on Rec.709) it
+  stays NOLGIA's own display rendering, a DCTL with a filmic tone curve and a
+  soft gamut compression, exactly invertible: such a look comes back to
+  DaVinci Wide Gamut through that rendering's inverse, so only that rendering
+  shows it as it was made. `transform: "dctl"` gives the DCTLs for both.
 
 **The film look library** is NOLGIA's own: 26 looks written as code, baked to
 LUTs on your computer. A look named after a film stock is NOLGIA's emulation of
@@ -261,6 +276,7 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `save` | none | saves the open project: `{project, saved}` |
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
+| `grade_fx` | `action: "fx"`, `fx` (`Color Space Transform`), `place` (`cst_in`, `cst_out`, `cst_in_and_out`, `after`), `after?`, `label?`, `settings?`, `camera?`, `clips` | DaVinci Resolve's own Color Space Transform on a node of each clip's grade, in a new color version; a NOLGIA DCTL on that node is taken off, and the nodes are read back to show the clip converts once. Waits for the Grade clips click. Free. |
 | `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
 
 **LUTs.** NOLGIA's film-look color presets come from the API it uses
@@ -789,12 +805,15 @@ installed. The in-app test installs the download with its installer and runs
 the NOLGIA window inside the open Resolve (through Fusion's `RunScript`, as
 the Scripts menu does) against the mock API. Both need External scripting
 set to Local. From WSL they use the Windows Resolve (paths through
-`wslpath`, variables through `WSLENV`):
+`wslpath`, variables through `WSLENV`). On Windows, the bring back test runs
+the window the same way, minimizes it, hides it and moves it off screen with
+Win32, chooses NOLGIA again and reads the window back:
 
 ```sh
 python3 tests/e2e_resolve.py
 python3 tests/inapp_resolve.py
 python3 tests/inapp_resolve.py --download ~/Downloads/nolgia-resolve-0.1.0   # a release, unzipped
+python3 tests/bringback_resolve.py
 ```
 
 Build the download (Python 3, standard library). Releases are tagged

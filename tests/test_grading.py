@@ -17,7 +17,7 @@ import support  # noqa: F401  (puts the plugin on sys.path)
 
 from nolgia_resolve.core.commands import CommandError, validate
 from nolgia_resolve.grading import colour as C
-from nolgia_resolve.grading import dctl, drx, engine, library, looks, measure
+from nolgia_resolve.grading import cst, dctl, drx, engine, library, looks, measure
 from nolgia_resolve.grading import steps as T
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -261,6 +261,9 @@ def decode_drx(text):
                 params[p[1]] = inner[2]
             else:
                 params[p[1]] = inner[2].decode("utf-8")
+        ofx = drx.read_ofx(node.get(10, b""))
+        if ofx:
+            params["ofx"] = ofx
         nodes.append((label, params))
     return nodes
 
@@ -283,6 +286,63 @@ class DrxTest(unittest.TestCase):
         self.assertNotIn(drx.OFFSET[1], out[1][1])  # zero is not written
         self.assertAlmostEqual(out[2][1][drx.CONTRAST], 1.2, places=6)
         self.assertAlmostEqual(out[3][1][drx.SATURATION], 0.9, places=6)
+
+    def test_a_color_space_transform_node(self):
+        """CST IN and CST OUT as Resolve writes the Color Space Transform: its id, a new instance per node, and every
+        setting by the name Resolve keeps it under. CST OUT is Resolve's own DaVinci output transform: DaVinci tone
+        mapping from the 1000 nit working luminance and the forward OOTF (docs/resolve-fx.md)."""
+        out = decode_drx(drx.drx_text([cst.cst_in("slog3"), drx.Node("BALANCE"), cst.cst_out()]))
+        self.assertEqual([label for label, _ in out], ["CST IN", "BALANCE", "CST OUT"])
+        self.assertEqual(out[0][1]["ofx"], {
+            "plugin": "com.blackmagicdesign.resolvefx.colorspacetransformv2", "gmType": "GM_NONE",
+            "inputColorSpace": "SGAMUT3CINE_COLORSPACE", "inputGamma": "SONY_SLOG3_GAMMA",
+            "outputColorSpace": "DWG_COLORSPACE", "outputGamma": "DAV_INTER_OETF_GAMMA",
+            "resolvefxVersion": cst.RESOLVEFX_VERSION, "tmType": "TM_DRT_V2",
+            "isDstLumMaxCustomEnabled": True, "dstLumMax": 1000.0})
+        self.assertNotIn(drx.LUT_PATH, out[0][1])
+        self.assertNotIn("ofx", out[1][1])
+        self.assertEqual(out[2][1]["ofx"], {
+            "plugin": "com.blackmagicdesign.resolvefx.colorspacetransformv2", "gmType": "GM_NONE",
+            "inputColorSpace": "DWG_COLORSPACE", "inputGamma": "DAV_INTER_OETF_GAMMA",
+            "outputColorSpace": "REC709_COLORSPACE", "outputGamma": "TWOPOINTFOUR_GAMMA",
+            "resolvefxVersion": cst.RESOLVEFX_VERSION, "tmType": "TM_DRT_V2", "doFwdOOTF": True,
+            "isSrcLumMaxCustomEnabled": True, "srcLumMax": 1000.0})
+        # A Rec.709 clip comes in through CST OUT's inverse.
+        back = cst.cst_in("rec709").ofx.params
+        self.assertEqual((back["inputColorSpace"], back["inputGamma"], back["doInvOOTF"], back["dstLumMax"]),
+                         ("REC709_COLORSPACE", "TWOPOINTFOUR_GAMMA", True, 1000.0))
+        text = drx.drx_text([cst.cst_in("slog3"), cst.cst_out()])
+        instances = re.findall(r"OfxImageEffectContextFilter_[0-9a-f-]{36}_\d", bytes.fromhex(
+            re.search(r"<Body>([0-9a-f]+)</Body>", text).group(1))[1:].decode("latin-1"))
+        self.assertEqual(len(set(instances)), 2)
+        self.assertTrue(instances[0].endswith("_1") and instances[1].endswith("_2"))
+
+    def test_the_ofx_bytes_are_resolves_own(self):
+        """A node written here is byte for byte the node DaVinci Resolve 21.1.1 exported after applying it, all but
+        the instance UUID, which Resolve makes its own (fixtures/resolve_cst_21_1_1.json)."""
+        with open(os.path.join(FIXTURES, "resolve_cst_21_1_1.json"), encoding="utf-8") as handle:
+            nodes = json.load(handle)["nodes"]
+        uuid_re = rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        for name, node in nodes.items():
+            theirs = bytes.fromhex(node["settings_hex"])
+            settings = [(drx.NODE_KIND, [(2, 0, 2)])] + drx.Ofx(cst.PLUGIN, node["params"]).settings(node["node_id"])
+            ours = drx.encode([(1, 2, [(1, 0, sid), (2, 2, value)]) for sid, value in settings])
+            self.assertEqual(re.sub(uuid_re, b"-", ours), re.sub(uuid_re, b"-", theirs), name)
+            self.assertEqual(drx.read_ofx(theirs), dict(node["params"], plugin=cst.PLUGIN), name)
+
+    def test_ofx_values(self):
+        """Each kind of value in its own field of Resolve's OFXParamValueType; anything else is refused by name."""
+        params = {"on": True, "off": False, "count": 7, "below": -3, "gain": 0.25, "mode": "MODE_A"}
+        out = decode_drx(drx.drx_text([drx.Node("FX", ofx=drx.Ofx("com.example.fx", params))]))
+        self.assertEqual(out[0][1]["ofx"], dict(params, plugin="com.example.fx"))
+        self.assertEqual([type(out[0][1]["ofx"][k]) for k in ("on", "count", "gain")], [bool, int, float])
+        self.assertEqual(drx.ofx_value(True), [(3, 0, 1)])
+        self.assertEqual(drx.ofx_value(-3), [(1, 0, 5)])  # sint32: zigzag
+        self.assertEqual(drx.ofx_value(0.25), [(2, 1, struct.pack("<d", 0.25))])
+        self.assertEqual(drx.ofx_value("A"), [(5, 2, b"A")])
+        with self.assertRaises(ValueError) as caught:
+            drx.Ofx(cst.PLUGIN, {"satKnee": [1]}).settings(1)
+        self.assertIn("satKnee", str(caught.exception))
 
     def test_xml_shape(self):
         text = drx.drx_text([drx.Node("A")], 3840, 2160, "a & b")
@@ -677,9 +737,29 @@ class ArgsTest(unittest.TestCase):
     def test_refusals(self):
         for bad in ({"action": "paint"}, {"look": "Kodak 2383"}, {"strength": 300}, {"clips": [0]}, {"match": "3"},
                     {"camera": "red"}, {"action": "look"}, {"contrast": 5}, {"trust_white": "all"},
-                    {"trust_white": [0]}):
+                    {"trust_white": [0]}, {"transform": "lut"}):
             with self.assertRaises(CommandError, msg=bad):
                 engine.validate_args(bad)
+
+    def test_transform(self):
+        self.assertEqual(engine.validate_args({})["transform"], "native")
+        for word, want in (("Resolve", "native"), ("CST", "native"), ("Color Space Transform", "native"),
+                           ("DCTL", "dctl"), ("nolgia", "dctl")):
+            self.assertEqual(engine.validate_args({"transform": word})["transform"], want, word)
+        said = " ".join(engine.describe(engine.validate_args({}))[1])
+        self.assertIn("DaVinci Resolve's own Color Space Transform, tone mapping DaVinci", said)
+        said = " ".join(engine.describe(engine.validate_args({"look": "kodak-2383-print"}))[1])
+        self.assertIn("Kodak 2383 print (NOLGIA) ends on a display picture, so CST OUT is NOLGIA's display DCTL", said)
+        said = " ".join(engine.describe(engine.validate_args({"look": "kodak-vision3-250d-5207"}))[1])
+        self.assertNotIn("display DCTL", said)
+        said = " ".join(engine.describe(engine.validate_args({"transform": "dctl"}))[1])
+        self.assertIn("NOLGIA's own DCTLs, as asked", said)
+
+    def test_which_looks_end_on_a_display(self):
+        """Prints, reversals, processes, black and white and the creative looks (all on a print) end on a display
+        picture; the negatives are scanned to scene light and work under Resolve's own CST OUT."""
+        for look in looks.LOOKS:
+            self.assertEqual(look.ends_on_display, look.family != "Negative", look.slug)
 
     def test_describe_says_what_and_what_it_costs(self):
         title, lines = engine.describe(engine.validate_args({"match": 3, "look": "warm-print", "strength": 0.6}))
@@ -1092,6 +1172,66 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(node(self.items[0], "LOOK")["params"][drx.LUT_PATH],
                          "NOLGIA Grade\\Looks\\Black and white\\Ilford HP5 Plus NOLGIA 30%.dctl")
 
+    def test_change_look_on_a_native_cst_out(self):
+        """A look that ends on a display picture, laid on a clip whose CST OUT is Resolve's own Color Space Transform,
+        goes on, and the answer says the clip needs a new grade for the look as made; CST IN and CST OUT stay."""
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1, 2], "look": "kodak-vision3-250d-5207"}))
+        before = [dict(n["params"]) for n in self.items[0].nodes]
+        self.assertIn("ofx", node(self.items[0], "CST OUT")["params"])
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1, 2],
+                                                                "look": "kodak-2383-print"}))
+        self.assertEqual([c["cst_out"] for c in out["changed"]], ["Color Space Transform"] * 2)
+        self.assertIn("Clips 1, 2 end on DaVinci Resolve's own Color Space Transform", out["say"])
+        after = [dict(n["params"]) for n in self.items[0].nodes]
+        for label, a, b in zip(engine.LABELS, before, after):
+            if label != "LOOK":
+                self.assertEqual(a, b, label)
+        # A negative needs no note.
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1],
+                                                                "look": "kodak-vision3-50d-5203"}))
+        self.assertNotIn("say", out)
+
+    def test_a_clip_graded_before_keeps_its_dctl_nodes(self):
+        """A clip graded with the DCTLs (0.3.6, or transform dctl) keeps them through a look change: only a new grade
+        puts the Color Space Transform on it."""
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "transform": "dctl"}))
+        item = self.items[0]
+        old_in = node(item, "CST IN")["params"][drx.LUT_PATH]
+        old_out = node(item, "CST OUT")["params"][drx.LUT_PATH]
+        self.assertTrue(old_in.endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+        out = engine.Grader(self.ops).run(engine.validate_args({"action": "look", "clips": [1], "look": "kodak-2383-print"}))
+        self.assertNotIn("say", out)  # its CST OUT is NOLGIA's display DCTL already
+        self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], old_in)
+        self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH], old_out)
+        self.assertNotIn("ofx", node(item, "CST IN")["params"])
+        # A new grade does put it on.
+        engine.Grader(self.ops).run(engine.validate_args({"clips": [1]}))
+        self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputGamma"], "SONY_SLOG3_GAMMA")
+        self.assertEqual(node(item, "CST OUT")["params"]["ofx"]["outputColorSpace"], "REC709_COLORSPACE")
+
+    def test_the_transforms_for_each_case(self):
+        g = engine.Grader(self.ops)
+        for camera in list(C.CAMERAS) + ["rec709"]:
+            node_in, node_out, info = g.transforms(camera, "yrgb", {"transform": "native"}, {})
+            self.assertEqual(node_in.ofx.params["outputColorSpace"], "DWG_COLORSPACE", camera)
+            self.assertEqual(node_in.ofx.params["outputGamma"], "DAV_INTER_OETF_GAMMA", camera)
+            self.assertEqual(node_in.ofx.params["tmType"], "TM_DRT_V2", camera)
+            self.assertEqual(node_out.ofx.params["inputColorSpace"], "DWG_COLORSPACE", camera)
+            self.assertNotIn("cst_out_why", info)
+            node_in, node_out, info = g.transforms(camera, "yrgb", {"transform": "dctl"}, {})
+            self.assertIsNone(node_in.ofx)
+            self.assertTrue(node_in.lut.startswith("NOLGIA Grade/CST IN/"), camera)
+            self.assertEqual(node_out.lut, "NOLGIA Grade/CST OUT/DWG to Rec.709 (NOLGIA display).dctl")
+            # Under a look that ends on a display, CST OUT is NOLGIA's; a camera log keeps Resolve's CST IN, a Rec.709
+            # clip comes in through the inverse of that CST OUT.
+            node_in, node_out, info = g.transforms(camera, "yrgb", {}, {"display_look": True})
+            self.assertEqual(node_out.lut, "NOLGIA Grade/CST OUT/DWG to Rec.709 (NOLGIA display).dctl")
+            self.assertIn("display picture", info["cst_out_why"])
+            self.assertEqual(node_in.ofx is None, camera == "rec709", camera)
+        for science in ("rcm", "aces"):
+            node_in, node_out, info = g.transforms("slog3", science, {}, {})
+            self.assertEqual((node_in.lut, node_in.ofx, node_out.lut, node_out.ofx, info), (None, None, None, None, None))
+
     def test_unknown_camera_asks(self):
         self.items[0].name = "interview.mov"
         with self.assertRaises(CommandError) as caught:
@@ -1257,8 +1397,16 @@ class GraderTest(unittest.TestCase):
             self.assertEqual(node(item, "GRAIN")["params"], {})  # always empty: the place for grain added by hand
             # SKIN keeps its place, between the hue bands and the vignette.
             self.assertEqual(node(item, "SKIN")["params"][drx.LUT_PATH], "NOLGIA Grade\\Corrections\\Skin.dctl")
-            self.assertTrue(node(item, "CST IN")["params"][drx.LUT_PATH].endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+            # CST IN is Resolve's own Color Space Transform; a print look keeps NOLGIA's display DCTL as CST OUT.
+            self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputGamma"], "SONY_SLOG3_GAMMA")
+            self.assertNotIn(drx.LUT_PATH, node(item, "CST IN")["params"])
+            self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH],
+                             "NOLGIA Grade\\CST OUT\\DWG to Rec.709 (NOLGIA display).dctl")
+            self.assertTrue(clip["cst_in"].startswith("Color Space Transform: Sony S-Log3"))
             self.assertTrue(node(item, "LOOK")["params"][drx.LUT_PATH].endswith("Kodak 2383 print warm timing NOLGIA.cube"))
+        self.assertEqual(result["transform"], "native")
+        self.assertTrue(result["cst_out"]["node"].startswith("DCTL: NOLGIA display"))
+        self.assertIn("display picture", result["cst_out"]["why"])
         # The trim sits on EXPOSURE on top of what the correction set, for the hero too.
         for item, clip in zip(self.items, result["clips"]):
             stops = node(item, "EXPOSURE")["params"].get(drx.OFFSET[1], 0.0) * drx.OFFSET_CODE / C.DI_STOP
@@ -1294,6 +1442,16 @@ class GraderTest(unittest.TestCase):
         result = engine.Grader(self.ops).run(engine.validate_args({"clips": [3], "correct": False, "camera": "rec709",
                                                                    "skin": False}))
         item = self.items[2]
+        # Resolve's own Color Space Transform both ways: Rec.709 Gamma 2.4 in, the same out.
+        self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputColorSpace"], "REC709_COLORSPACE")
+        self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputGamma"], "TWOPOINTFOUR_GAMMA")
+        self.assertEqual(node(item, "CST OUT")["params"]["ofx"]["outputGamma"], "TWOPOINTFOUR_GAMMA")
+        self.assertEqual(result["clips"][0]["cst_in"],
+                         "Color Space Transform: Rec.709, Gamma 2.4 to DaVinci Wide Gamut / Intermediate")
+        # NOLGIA's own DCTLs when asked: CST IN the exact inverse of CST OUT.
+        result = engine.Grader(self.ops).run(engine.validate_args({"clips": [3], "correct": False, "camera": "rec709",
+                                                                   "skin": False, "transform": "dctl"}))
+        self.assertEqual(result["transform"], "dctl")
         self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
         self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH],
                          "NOLGIA Grade\\CST OUT\\DWG to Rec.709 (NOLGIA display).dctl")
@@ -1513,9 +1671,12 @@ class UserLutsTest(unittest.TestCase):
         out, item = self.grade(dict(self.M1, hold_top=False))
         self.assertEqual(node(item, "CST IN")["params"][drx.LUT_PATH], "NOLGIA Grade\\CST IN\\Rec.709 (NOLGIA display).dctl")
         self.assertFalse(out["steps"]["held_top"])
-        # A camera log clip is not a display picture: its own CST IN.
+        # A camera log clip is not a display picture: its own CST IN (Resolve's Color Space Transform), and the print
+        # LUT ends on a display, so CST OUT stays NOLGIA's display DCTL.
         out, item = self.grade(dict(self.M1, camera="slog3"))
-        self.assertTrue(node(item, "CST IN")["params"][drx.LUT_PATH].endswith("Sony S-Log3 - S-Gamut3.Cine.dctl"))
+        self.assertEqual(node(item, "CST IN")["params"]["ofx"]["inputColorSpace"], "SGAMUT3CINE_COLORSPACE")
+        self.assertEqual(node(item, "CST OUT")["params"][drx.LUT_PATH],
+                         "NOLGIA Grade\\CST OUT\\DWG to Rec.709 (NOLGIA display).dctl")
 
     def test_only_a_film_print_look_holds_the_top(self):
         out, item = self.grade({"lut": "Film Emulation 5219", "camera": "rec709", "correct": False})  # a Rec.709 look

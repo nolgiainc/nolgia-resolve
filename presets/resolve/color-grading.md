@@ -23,6 +23,16 @@ working on it by hand and their own grade stays in the clip's Versions menu.
 The look can be swapped, turned down or switched off at any time. The grading
 costs no NOLGIA credits.
 
+01 CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve
+FX): the camera's color space and gamma to DaVinci Wide Gamut / DaVinci
+Intermediate, and back to Rec.709 Gamma 2.4, tone mapping DaVinci. Every
+correction and look node between them works in DaVinci Wide Gamut /
+Intermediate. Under a look that ends on a display picture (a print, a
+reversal, a LUT that ends on Rec.709) CST OUT is NOLGIA's display DCTL,
+because the look is made to show through it; the result's `cst_out` says
+which and why. Clips graded before keep their DCTL nodes until they are
+graded again.
+
 Do not do this job by hand with `nolgia_app_run` (a film stock LUT set on an
 empty node with `SetLUT`). One LUT that converts the log and adds the look in
 the same node leaves no place to correct or match a shot before the look, and

@@ -166,6 +166,9 @@ class Window:
         self.layout = layout
         self.On = Handlers()
         self.shown = False
+        self.minimized = False
+        self.activated = 0
+        self.raised = 0
         self.relayouts = 0
         self.resized = []
         self.Geometry = list(props.get("Geometry") or [0, 0, 440, 860])
@@ -187,13 +190,28 @@ class Window:
         return self.items.get(element_id)
 
     def Show(self):
+        """As in Resolve 21.1.1: a minimized window stays minimized."""
         self.shown = True
 
     def Hide(self):
         self.shown = False
 
     def Raise(self):
-        pass
+        self.raised += 1
+
+    # Window state, as Resolve 21.1.1's UIManager does it (2026-12-18):
+    # IsMinimized() reads it and ShowNormal() takes a window out of the
+    # taskbar and shows it. (Hidden and Visible do not say whether a window
+    # is hidden, so they are left out.)
+    def IsMinimized(self):
+        return self.minimized
+
+    def ShowNormal(self):
+        self.minimized = False
+        self.shown = True
+
+    def ActivateWindow(self):
+        self.activated += 1
 
     def fire(self, element_id, event="Clicked", **fields):
         """Resolve's event: with when= (seconds, time.monotonic()'s clock) as
@@ -280,3 +298,59 @@ class Bmd:
         disp = Dispatcher(ui)
         self.dispatchers.append(disp)
         return disp
+
+
+class Desktop:
+    """A stand-in for bringback.Win32Desktop: the screens' work areas and the
+    NOLGIA windows' places, by title. A minimized window's rect reads as
+    Windows gives it (-32000, -32000, ...)."""
+
+    def __init__(self, areas, windows=None):
+        self.areas = [tuple(a) for a in areas]
+        self.windows = {title: dict(rect=tuple(rect), minimized=False, visible=True)
+                        for title, rect in (windows or {}).items()}
+        self.calls = []
+        self.front = None
+        self.top = None
+        self.resolve = None  # the rect of Resolve's main window, when set
+
+    def find(self, title):
+        return title if title in self.windows else None
+
+    def is_minimized(self, handle):
+        return self.windows[handle]["minimized"]
+
+    def is_visible(self, handle):
+        return self.windows[handle]["visible"]
+
+    def home(self):
+        return self.resolve
+
+    def restore(self, handle):
+        self.calls.append(("restore", handle))
+        self.windows[handle]["minimized"] = False
+        return True
+
+    def rect(self, handle):
+        window = self.windows[handle]
+        if window["minimized"]:
+            return (-32000, -32000, -32000 + 160, -32000 + 28)
+        return window["rect"]
+
+    def work_areas(self):
+        return list(self.areas)
+
+    def move(self, handle, rect):
+        self.calls.append(("move", handle, tuple(rect)))
+        self.windows[handle]["rect"] = tuple(rect)
+        return True
+
+    def to_top(self, handle):
+        self.calls.append(("top", handle))
+        self.top = handle
+        return True
+
+    def to_front(self, handle):
+        self.calls.append(("front", handle))
+        self.front = handle
+        return True
