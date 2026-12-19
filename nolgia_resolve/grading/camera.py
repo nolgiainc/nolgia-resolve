@@ -531,8 +531,9 @@ def needs_picture(found, hints, signals):
         guess = model_log or (logs[0] if len(logs) == 1 else None)
         choices = ([model_log] if model_log else logs) + ["rec709"]
         if maker:
-            found_by = "a %s camera%s by %s; no log named in its metadata" % (
-                maker, (" (%s)" % found["model"]) if found.get("model") else "", signals[0])
+            found_by = "%s %s camera%s by %s; no log named in its metadata" % (
+                "an" if maker[0] in "AEIOU" else "a", maker, (" (%s)" % found["model"]) if found.get("model") else "",
+                signals[0])
             signals = signals[1:]
         else:
             found_by = "no camera log named in the clip's metadata, its file or its name"
