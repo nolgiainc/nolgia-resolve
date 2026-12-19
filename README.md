@@ -211,8 +211,9 @@ strength dial, under their own names:
 - **Installed with DaVinci Resolve**: the LUTs that come with Resolve, such as
   its Film Looks (Rec709 Kodak 2383 and Fujifilm 3513DI, at D55, D60 and D65)
   and the camera makers' conversions.
-- **Your LUTs**: any other `.cube` in Resolve's LUT folders, and in folders you
-  add (**Add folder**, or `folders` for an agent).
+- **Your LUTs**: any other `.cube` in Resolve's LUT folders, the looks you
+  import, and the folders you add (or `folders` for an agent). They come first,
+  right after NOLGIA's own looks.
 - **Free from the maker**: links to the makers' own free LUT pages (Fujifilm,
   ARRI, Panasonic, RED, Nikon). NOLGIA links only; download them there, then
   add their folder.
@@ -225,6 +226,31 @@ file name (a LUT that names nothing is taken as a Rec.709 look; an agent can
 say otherwise with `lut_input`). A LUT for a log NOLGIA cannot convert yet is
 left out of the list, and one whose path has a bracket, comma, semicolon or
 quote is refused by name (see Known limits).
+
+**Import your own looks** (NOL-2862). In the Grade window:
+
+- **Import a look** opens DaVinci Resolve's own file dialog. Pick one or more
+  `.cube` files.
+- **Import a folder** takes every `.cube` in a folder and the folders in it.
+- The box under them takes a pasted path to a file or a folder: click **Add**.
+
+NOLGIA reads each file whole before it lists it. A file is refused by name, with
+the reason, when it is not a 3D LUT (a 1D LUT, or a 3D LUT with a 1D shaper),
+when its `LUT_3D_SIZE` line is missing or outside 2 to 129, when its rows are
+not three numbers each or not size³ of them, or when its path has a bracket,
+comma, semicolon or quote. The files stay where they are: NOLGIA remembers
+their paths and never copies them.
+
+Imported looks are listed under Your LUTs with a picture, in the preview and on
+the Strength dial, like NOLGIA's own. **Made for** says what the picked LUT
+expects: Rec.709, Cineon log (film print LUTs), a camera log, or DaVinci Wide
+Gamut or ACEScct. NOLGIA reads it from the file. When it is wrong, set it there.
+Your choice is kept, and the picture, the preview, the grade and an agent's
+`lut` all use it. A LUT you import that names a log NOLGIA cannot read stays in
+the list without a picture until you set Made for. **Remove from the list**
+takes the picked LUT off the list; the file is not touched. Import it again to
+bring it back. A folder goes off the list with its last LUT. How the file
+dialogs work and what was measured in Resolve: `docs/import-looks.md`.
 
 ## Settings
 
@@ -380,6 +406,14 @@ the project since it was last saved.
   older Blackmagic Film) is left out rather than guessed, and so are the
   DCI-P3 versions of Resolve's Film Looks. In a colour managed project only a
   LUT for the working space goes on LOOK; in ACES only one for ACEScct.
+- Importing your own looks (NOL-2862): only 3D `.cube` files of 2 to 129
+  points a side. A 1D LUT and a 3D LUT with a 1D shaper are refused by name. A
+  picked file in another format (`.3dl`, `.dat`) is refused by name too; in a
+  folder, files that are not `.cube` are passed over. A look you import that
+  names a log NOLGIA has no transform for is listed without a picture until
+  you set Made for. The first time the Grade window opens after an update, it
+  reads every `.cube` in the folders you added once; after that only new or
+  changed files.
 - Resolve's scripting cannot tell whether a project has unsaved changes, so
   `info` says `unsaved_changes: null`, and `open` asks you first.
 - Commands run one at a time on the NOLGIA script's own thread, the only one

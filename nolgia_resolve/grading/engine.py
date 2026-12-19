@@ -1971,6 +1971,10 @@ def fit_result(out):
 
 def _lut_brief(entry):
     out = {k: entry.get(k) for k in ("id", "name", "group", "folder", "input", "output", "path")}
+    # how the input is known: from the LUT, or the person's own choice in the Grade window (NOL-2862)
+    out["input_found_by"] = entry.get("input_found_by")
+    if entry.get("imported"):
+        out["imported"] = entry["imported"]
     if entry.get("note"):
         out["note"] = entry["note"]
     return out
