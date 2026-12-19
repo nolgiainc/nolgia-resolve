@@ -8,14 +8,15 @@ this Resolve. A UIManager timer calls Controller.tick() every 100 ms on the
 script's thread, which runs the commands, and redraws what changed.
 """
 
+import html
 import os
 import sys
 import time
 import traceback
 
 from . import bringback, chatview
+from . import progress as progress_module
 from .core import AGENT_URL
-from .core.commands import ActivityLog
 from .core.worker import Status
 from .runtime import Controller, env_flag
 
@@ -129,7 +130,7 @@ CONTENT_WIDTH = 400
 MIN_WIDTH = 420
 # Tall enough for every part of the window, the NOLGIA Agent chat included:
 # UIManager windows do not scroll as a whole, so nothing may need to. The
-# chat's thread and the Activity list scroll on their own.
+# chat's thread and the Details list scroll on their own.
 # Measured on Resolve 21.1.1 (Windows, 125%): the most the window shows at
 # once (the first look with a notice, or a thread with a question's answers
 # and a request waiting) fits in MIN_HEIGHT, which still fits a 13 inch
@@ -140,10 +141,10 @@ DEFAULT_HEIGHT = 860
 # (the owner's Mac tests, 2026-10-29: to about 646 pt, where the text box sat
 # over the chat). Two things keep that from showing:
 # - The parts that can give up height (the chat's thread, the text box and
-#   the Activity list) have no hard minimum. A UIManager element with a
+#   the Details list) have no hard minimum. A UIManager element with a
 #   MinimumSize keeps it when its window is too short and spills over the
 #   next one (the thread under the text box); without one it shrinks, and the
-#   thread and Activity scroll on their own. Only labels keep a minimum (the
+#   thread and Details scroll on their own. Only labels keep a minimum (the
 #   height of their two lines), so they never cut a word off.
 # - Every tick the height is read and, when it is under MIN_HEIGHT, put back.
 HEIGHT_CHECK_TICKS = 1
@@ -189,7 +190,23 @@ FOOTER_LINES_PX = 36
 # credits a turn on your model, never more than C for its own work").
 COST_LINES_PX = 72
 BOX_PX = 56
-ACTIVITY_MAX_PX = 220
+DETAILS_MAX_PX = 220
+# The request line (NOL-2875): one line for the request the person made, in
+# words and a colored sign, three lines of text at most (the whole of it is
+# its tooltip). Under it, Details (once the Activity list) lists each request
+# with its steps; it is hidden until the person shows it.
+REQUEST_LINES_PX = 54
+REQUEST_CHARS = 170
+REQUEST_SIGNS = {
+    progress_module.WORKING: ("&#9679;", "#6CCFFF"),
+    progress_module.WAITING: ("&#9679;", "#F2C14E"),
+    progress_module.FINISHED: ("&#10003;", "#7BD88F"),
+    progress_module.FAILED: ("&#10007;", "#FF7B72"),
+    progress_module.STOPPED: ("&#9632;", "#B4B4B4"),
+    progress_module.ANSWERED: ("&#10003;", "#B4B4B4"),
+}
+SHOW_DETAILS = "Show details"
+HIDE_DETAILS = "Hide details"
 # Button text sets a minimum width: kept short so no button widens the window.
 EXAMPLE_CHARS = 44
 OPTION_CHARS = 26
@@ -277,7 +294,12 @@ class Panel:
         self._request_press = None
         self.timer = None
         self._drawn = None
-        self._activity_drawn = -1
+        self._details_drawn = -1
+        self._details_shown = False
+        self._details_keys = {}
+        self._expanded = {}
+        self._request_drawn = Ellipsis  # never drawn yet
+        self._chat_watched = None
         self._thread_drawn = None
         self._scroll_to = None
         self._scroll_ticks = 0
@@ -362,8 +384,9 @@ class Panel:
                                       ui.Button({"ID": "Option1", "Text": "", "FocusPolicy": NO_FOCUS})]),
             ui.HGroup({"Weight": 0}, [ui.Button({"ID": "Option2", "Text": "", "FocusPolicy": NO_FOCUS}),
                                       ui.Button({"ID": "Option3", "Text": "", "FocusPolicy": NO_FOCUS})]),
-            ui.Label({"ID": "ChatWorking", "Text": "", "WordWrap": True, "Weight": 0,
-                      "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+            # The request line: working, waiting for you, finished, failed or stopped.
+            ui.Label({"ID": "Request", "Text": "", "WordWrap": True, "Weight": 0,
+                      "MinimumSize": [0, REQUEST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
             # One notice at a time, with the one click that helps: what keeps the
             # chat from sending (turn on Connected, Allow NOLGIA Agent) first,
             # else what NOLGIA answered (out of credits, no agent yet...).
@@ -382,13 +405,17 @@ class Panel:
             ui.Label({"ID": "ChatCost", "Text": "", "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, COST_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
             ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Activity", "Font": bold}),
+                ui.Button({"ID": "DetailsButton", "Text": SHOW_DETAILS, "Weight": 0, "FocusPolicy": NO_FOCUS,
+                           "ToolTip": "Each request with the steps NOLGIA took in DaVinci Resolve for it."}),
                 ui.HGap(0, 1),
-                ui.TextEdit(dict(KEY_CATCHER, ID="KeyCatcher")),
+                # MinimumSize too: without it this row's buttons (Show details and
+                # Pause) were drawn about three times their height (Resolve 21.1.1
+                # on Windows, NOL-2875's in-app test).
+                ui.TextEdit(dict(KEY_CATCHER, ID="KeyCatcher", MinimumSize=[1, 1])),
                 ui.Button({"ID": "Pause", "Text": "Pause", "Weight": 0, "FocusPolicy": NO_FOCUS}),
             ]),
-            ui.Tree({"ID": "Activity", "Weight": 1, "RootIsDecorated": False, "AlternatingRowColors": True,
-                     "SelectionMode": "NoSelection", "MaximumSize": [16777215, ACTIVITY_MAX_PX],
+            ui.Tree({"ID": "Details", "Weight": 1, "RootIsDecorated": True, "AlternatingRowColors": True,
+                     "SelectionMode": "NoSelection", "MaximumSize": [16777215, DETAILS_MAX_PX],
                      "FocusPolicy": NO_FOCUS}),
             ui.Label({"ID": "Footer", "Text": FOOTER, "WordWrap": True, "Weight": 0,
                       "MinimumSize": [0, FOOTER_LINES_PX], "Alignment": {"AlignTop": True, "AlignLeft": True}}),
@@ -397,11 +424,12 @@ class Panel:
                                         "Geometry": [120, 60, 440, DEFAULT_HEIGHT],
                                         "MinimumSize": [MIN_WIDTH, MIN_HEIGHT]}, layout)
         self.items = self.win.GetItems()
-        tree = self.items["Activity"]
+        tree = self.items["Details"]
         tree.ColumnCount = 4
-        tree.SetHeaderLabels(["Time", "Command", "Status", "Detail"])
-        for column, width in enumerate((70, 90, 110, 160)):
+        tree.SetHeaderLabels(["Time", "What", "Status", "Detail"])
+        for column, width in enumerate((110, 120, 90, 160)):  # Time fits a step's, indented under its request
             tree.ColumnWidth[column] = width
+        _show(tree, False)  # Details shows when the person asks for it
         on = self.win.On
         on[WINDOW_ID].Close = self._on_close
         click = self._click
@@ -415,6 +443,12 @@ class Panel:
         on.AskBeforeRun.Clicked = click(
             "AskBeforeRun", lambda ev: self.controller.set_setting("ask_before_run", bool(self.items["AskBeforeRun"].Checked)))
         on.Pause.Clicked = click("Pause", self._on_pause)
+        on.DetailsButton.Clicked = click("DetailsButton", lambda ev: self.show_details(not self._details_shown))
+        # Which requests the person opened or closed in Details, kept when
+        # the list is drawn again (no refresh from here: Resolve may send
+        # these while the list is being drawn).
+        on.Details.ItemExpanded = lambda ev: self._on_expanded(ev, True)
+        on.Details.ItemCollapsed = lambda ev: self._on_expanded(ev, False)
         on.Review.Clicked = click("Review", lambda ev: self.show_request(force=True))
         chat = self.controller.chat
         on.Send.Clicked = click("Send", lambda ev: self._send_from_box())
@@ -680,7 +714,7 @@ class Panel:
             return
         # The box empties as the message goes; if NOLGIA refuses it, the
         # chat hands the text back (take_restore, in _draw_chat).
-        if ctl.chat.send(str(self.items["Box"].PlainText or "")):
+        if self._chat_send(str(self.items["Box"].PlainText or "")):
             self._set_box("")
 
     def _on_box_changed(self, ev):
@@ -697,7 +731,14 @@ class Panel:
 
     def _on_option(self, n):
         if n < len(self._options) and not self.controller.chat_blocker() and not self.controller.chat.busy:
-            self.controller.chat.send(self._options[n])
+            self._chat_send(self._options[n])
+
+    def _chat_send(self, text):
+        """Send a message to NOLGIA Agent: a new request (progress.py)."""
+        if not self.controller.chat.send(text):
+            return False
+        self.controller.progress.chat_sent(text)
+        return True
 
     def _chat_notice(self, view):
         """What the notice line says, with its button: a blocker first."""
@@ -999,7 +1040,11 @@ class Panel:
         if self.win is None or self._closed:
             return
         ctl = self.controller
-        state = (ctl.version, ctl.activity.version, len(ctl.executor.approvals))
+        if force or ctl.version != self._chat_watched:
+            self._chat_watched = ctl.version
+            self._watch_chat()
+        self._draw_request()
+        state = (ctl.version, ctl.activity.version, ctl.progress.version, len(ctl.executor.approvals))
         if state == self._drawn and not force:
             return
         self._drawn = state
@@ -1040,9 +1085,9 @@ class Panel:
         if any(shown):
             self._relayout()
         self._scroll_thread()
-        if ctl.activity.version != self._activity_drawn:
-            self._activity_drawn = ctl.activity.version
-            self._draw_activity()
+        if self._details_shown and ctl.progress.version != self._details_drawn:
+            self._details_drawn = ctl.progress.version
+            self._draw_details()
 
     def _draw_chat(self, visible):
         """Draw the NOLGIA Agent chat. Returns what _show returned for each
@@ -1061,7 +1106,6 @@ class Panel:
             _show(it["NewChat"], visible and not view["empty"]),
             _show(it["ChatIntro"], intro),
             _show(it["Thread"], visible and bool(rows)),
-            _show(it["ChatWorking"], visible and bool(view["working"])),
             _show(it["ChatNotice"], bool(notice)),
             _show(it["ChatAction"], bool(notice and notice["label"])),
             _show(it["Box"], visible),
@@ -1084,7 +1128,6 @@ class Panel:
         restore = ctl.chat.take_restore()
         if restore and not str(it["Box"].PlainText or "").strip():
             self._set_box(restore)
-        it["ChatWorking"].Text = view["working"] or ""
         it["ChatNotice"].Text = notice["text"] if notice else ""
         it["ChatAction"].Text = notice["label"] if notice else ""
         it["ChatCost"].Text = view["cost_line"]
@@ -1131,7 +1174,7 @@ class Panel:
         HEIGHT_CHECK_TICKS). Windows keeps the minimum itself, so this does
         nothing there; a UIManager that cannot tell the window's size or
         resize it turns the check off (the layout then only shrinks the
-        thread, the box and Activity)."""
+        thread, the box and Details)."""
         if self._height_check_off:
             return
         try:
@@ -1166,23 +1209,92 @@ class Panel:
         except Exception:
             pass
 
-    def _draw_activity(self):
-        tree = self.items["Activity"]
+    # ------------------------------------------------------------- requests
+
+    def _watch_chat(self):
+        """Let progress.py follow the chat turn (on each change of the chat)."""
+        chat = self.controller.chat
+        try:
+            sending = bool(chat.sending)
+            rows = chat.messages()
+            view = chat.view()
+        except Exception:
+            return
+        self.controller.progress.watch_chat(view, rows, sending)
+
+    def _draw_request(self):
+        """The request line: drawn when its words change (each second while a
+        request works, for its time)."""
+        line = self.controller.progress.line()
+        drawn = (line["state"], line["text"]) if line else None
+        if drawn == self._request_drawn:
+            return
+        self._request_drawn = drawn
+        label = self.items["Request"]
+        if line:
+            label.Text = request_html(line)
+            label.ToolTip = line["title"] + "\n" + line["text"]
+        if _show(label, bool(line)):
+            self._relayout()
+
+    def show_details(self, shown):
+        """Show or hide Details, the requests with their steps."""
+        self._details_shown = bool(shown)
+        self.items["DetailsButton"].Text = HIDE_DETAILS if shown else SHOW_DETAILS
+        if shown:
+            self._details_drawn = self.controller.progress.version
+            self._draw_details()
+        if _show(self.items["Details"], shown):
+            self._relayout()
+
+    def _on_expanded(self, ev, expanded):
+        try:
+            item = ev["item"]
+            key = (str(item.Text[0]), str(item.Text[1]))
+        except Exception:
+            return
+        number = self._details_keys.get(key)
+        if number is not None:
+            self._expanded[number] = expanded
+
+    def _draw_details(self):
+        """Each request (newest first) with its steps under it; the newest
+        is open unless the person closed it, older ones closed unless the
+        person opened them."""
+        tree = self.items["Details"]
         tree.Clear()
-        items = self.controller.activity.items()
-        if not items:
+        requests = self.controller.progress.details()
+        self._details_keys = {}
+        if not requests:
             row = tree.NewItem()
             row.Text[0] = ""
             row.Text[1] = "Nothing yet."
             tree.AddTopLevelItem(row)
             return
-        for item in items:
-            row = tree.NewItem()
-            row.Text[0] = time.strftime("%H:%M:%S", time.localtime(item["time"]))
-            row.Text[1] = item["kind"]
-            row.Text[2] = ActivityLog.STATUS_LABELS.get(item["status"], item["status"])
-            row.Text[3] = item.get("detail") or ""
-            tree.AddTopLevelItem(row)
+        for index, request in enumerate(requests):
+            parent = tree.NewItem()
+            parent.Text[0] = time.strftime("%H:%M:%S", time.localtime(request["started"]))
+            parent.Text[1] = request["title"]
+            parent.Text[2] = request["word"]
+            parent.Text[3] = request["summary"]
+            parent.ToolTip[1] = request["title"]
+            parent.ToolTip[3] = request["summary"]
+            self._details_keys[(parent.Text[0], parent.Text[1])] = request["number"]
+            if request["earlier"]:
+                row = tree.NewItem()
+                row.Text[1] = "%d earlier step%s" % (request["earlier"], "" if request["earlier"] == 1 else "s")
+                parent.AddChild(row)
+            for step in request["steps"]:
+                row = tree.NewItem()
+                row.Text[0] = time.strftime("%H:%M:%S", time.localtime(step["time"]))
+                row.Text[1] = step["kind"]
+                row.Text[2] = step["status"]
+                row.Text[3] = step["detail"]
+                row.ToolTip[3] = step["detail"]
+                parent.AddChild(row)
+            tree.AddTopLevelItem(parent)
+            # Qt opens an item only once it is in the tree.
+            parent.Expanded = bool(self._expanded.get(request["number"], index == 0))
 
     # ------------------------------------------------------------- run
 
@@ -1313,3 +1425,15 @@ def describe(controller):
     """A one-line state for logs and tests."""
     worker = controller.worker
     return "%s; %s" % (controller.status_line(), worker.state if worker is not None else Status.OFF)
+
+
+def request_html(line):
+    """The request line as the Label draws it: a colored sign and the state
+    in bold, then the rest in plain words (escaped, cut at REQUEST_CHARS)."""
+    sign, color = REQUEST_SIGNS.get(line["state"], ("&#9679;", "#B4B4B4"))
+    room = max(20, REQUEST_CHARS - len(line["word"]))
+    rest = _shorten(line["rest"], room)
+    if line["rest"][:1].isspace():
+        rest = " " + rest  # "Working for 0:42", not "Workingfor 0:42"
+    return '<span style="color:%s">%s&nbsp;<b>%s</b></span>%s' % (
+        color, sign, html.escape(line["word"]), html.escape(rest))

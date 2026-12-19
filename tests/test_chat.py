@@ -99,12 +99,12 @@ class ChatWindowTest(unittest.TestCase):
             self.assertIsNotNone(self.item(element_id), element_id)
             self.assertFalse(self.visible(element_id), element_id)
         # Every part fits the window's minimum size: UIManager windows do not
-        # scroll as a whole, the thread and Activity scroll on their own. The
+        # scroll as a whole, the thread and Details scroll on their own. The
         # thread has no hard minimum: in a window made too short it shrinks
         # instead of spilling under the text box (test_panel).
         self.assertGreaterEqual(self.win.props["MinimumSize"][1], 760)
         self.assertNotIn("MinimumSize", self.item("Thread").props)
-        self.assertEqual(self.item("Activity").props["MaximumSize"][1], panel_module.ACTIVITY_MAX_PX)
+        self.assertEqual(self.item("Details").props["MaximumSize"][1], panel_module.DETAILS_MAX_PX)
         # Button text sets a minimum width: no example label may widen the window.
         for short, full in chatview.EXAMPLES:
             self.assertLessEqual(len(short), panel_module.EXAMPLE_CHARS, short)
@@ -156,9 +156,9 @@ class ChatWindowTest(unittest.TestCase):
         # Plain messages: one message is one turn (no steering).
         self.assertEqual(st["agent_submits"], [{"content": "Add my newest NOLGIA clip to the end of the timeline.",
                                                 "session_id": session["id"]}])
-        self.tick_until(lambda: self.item("Box").PlainText == "" and self.visible("ChatWorking"))
-        self.assertEqual(self.item("ChatWorking").Text,
-                         "NOLGIA Agent is working. What it does in DaVinci Resolve shows in Activity below.")
+        self.tick_until(lambda: self.item("Box").PlainText == "" and "is working out" in self.item("Request").Text)
+        self.assertEqual(self.controller.progress.line()["text"],
+                         "Working for 0:00: NOLGIA Agent is working out what to do.")
         self.assertFalse(self.item("Send").Enabled)
         self.assertTrue(self.visible("Stop"))
         self.assertTrue(self.visible("Thread"))
@@ -173,7 +173,8 @@ class ChatWindowTest(unittest.TestCase):
         reply = mock(self.server, "/mock/agent/reply", {"content": "I added **sunset.mp4** to the end of "
                                                                    "Timeline 1.\n\n- 5 s long\n- on V1\n\n"
                                                                    "See https://nolgia.ai/agent and <b>this</b>."})
-        self.tick_until(lambda: not self.visible("ChatWorking"))
+        self.tick_until(lambda: "Finished" in self.item("Request").Text)
+        self.assertEqual(self.controller.progress.line()["text"], "Finished: I added sunset.mp4 to the end of Timeline 1.")
         html = self.thread()
         self.assertIn("<b>sunset.mp4</b>", html)
         self.assertIn("&#8226; 5 s long", html)
