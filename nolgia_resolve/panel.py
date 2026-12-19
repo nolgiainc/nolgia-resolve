@@ -1115,8 +1115,10 @@ class Panel:
                 # height (as in the NOLGIA window, NOL-2875).
                 ui.TextEdit(dict(KEY_CATCHER, ID="RequestKeys", MinimumSize=[1, 1])),
                 ui.HGap(0, 1),
-                ui.Button(dict(REQUEST_BUTTON, ID="Deny", Text="Deny", StyleSheet=REQUEST_OFF_STYLES["Deny"])),
-                ui.Button(dict(REQUEST_BUTTON, ID="Approve", Text="Approve", StyleSheet=REQUEST_OFF_STYLES["Approve"])),
+                # Each at its own width, at the right (Weight 0): measured in Resolve 21.1.1, they shared the row.
+                ui.Button(dict(REQUEST_BUTTON, ID="Deny", Text="Deny", Weight=0, StyleSheet=REQUEST_OFF_STYLES["Deny"])),
+                ui.Button(dict(REQUEST_BUTTON, ID="Approve", Text="Approve", Weight=0,
+                               StyleSheet=REQUEST_OFF_STYLES["Approve"])),
             ]),
         ])
         win = self.disp.AddWindow({"ID": REQUEST_ID, "WindowTitle": REQUEST_TITLE,

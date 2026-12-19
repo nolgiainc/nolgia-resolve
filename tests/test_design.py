@@ -217,6 +217,13 @@ class SettledByThePersonTest(unittest.TestCase):
         self.assertIn("You clicked Deny, so running code did not happen.", text)
         self.assertNotIn("failed", text)
 
+    def test_a_step_called_off_says_stopped(self):
+        self.activity.add("c1", "export", "user")
+        self.activity.update("c1", "cancelled", "Stopped on NOLGIA")
+        step = self.p.details()[0]["steps"][0]
+        self.assertEqual(step["status"], "Stopped")
+        self.assertEqual(panel_module.STEP_SIGNS[step["code"]], signs.STOPPED)
+
     def test_answered_is_the_gray_check(self):
         line = {"state": P.ANSWERED, "word": "Answered", "rest": ": you answered NOLGIA Agent's question.",
                 "text": "", "title": ""}

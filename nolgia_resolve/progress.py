@@ -59,6 +59,9 @@ ASKS = {"run": "asks to run code in DaVinci Resolve", "dit": "asks to copy your 
         "info": "asks to read the project", "preview": "asks to make a preview still"}
 ASKS_ELSE = "asks before it goes on"
 ANSWER_HERE = "Answer it in the NOLGIA request window."
+# A step's word in Details where it differs from the activity list's (core/commands.py): a step called off has the
+# gray square, so it says Stopped, as a request does.
+STEP_WORDS = {"cancelled": WORDS[STOPPED]}
 
 # Where a request came from.
 CHAT = "chat"
@@ -530,7 +533,8 @@ class Progress(object):
                 keep = steps_newest if i == 0 else steps_older
                 shown = request.steps[-keep:] if keep else []
                 rows = [{"time": s.started, "kind": s.kind, "code": STOPPED if answered(s) else s.status,
-                         "status": s.answer or ActivityLog.STATUS_LABELS.get(s.status, s.status),
+                         "status": s.answer or STEP_WORDS.get(s.status) or ActivityLog.STATUS_LABELS.get(s.status,
+                                                                                                         s.status),
                          "detail": s.detail if s.status in FAILURES or not s.note else s.note} for s in shown]
                 summary = self._rest(request, state, now).lstrip(":. ")
                 if state == WORKING and summary.startswith("for "):
