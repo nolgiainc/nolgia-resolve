@@ -48,6 +48,9 @@ class ChatWindowTest(unittest.TestCase):
         self.fusion, self.bmd = fake_ui.Fusion(), fake_ui.Bmd()
         self.opened = []
         self.lines = []
+        # The chat's own first look (its intro and examples) shows while What NOLGIA can do here is hidden (NOL-2867);
+        # test_what_nolgia_can_do_here_takes_the_examples_place covers it shown.
+        Settings(self.tmp).update(show_can_do=False)
         self.controller = Controller(fake.sample(), has_window=True, env=self.env, log=self.lines.append,
                                      open_url=self.opened.append)
         self.panel = panel_module.Panel(None, self.fusion, self.bmd, controller=self.controller)
@@ -130,6 +133,37 @@ class ChatWindowTest(unittest.TestCase):
         # Before the first message, "Open on nolgia.ai" opens NOLGIA Agent there.
         self.win.fire("OpenWeb")
         self.assertEqual(self.opened[-1], "https://nolgia.ai/agent")
+
+    def test_what_nolgia_can_do_here_takes_the_examples_place(self):
+        # NOL-2867: the list's four requests do what the examples did, so while it shows they stand in for the
+        # examples, before the first message of a chat; once a conversation is under way the thread gets the room.
+        requests = ("CanBringIn", "CanSendOut", "CanProject", "CanCards")
+        self.panel.show_can_do(True)
+        self.sign_in()
+        self.tick_until(lambda: self.visible("CanBringIn"))
+        for element_id in requests + ("CanGrade", "CanLutMenu", "CanNote", "Box", "Send"):
+            self.assertTrue(self.visible(element_id), element_id)
+        for element_id in ("ChatIntro", "Example0", "Example1", "Example2", "Grade"):
+            self.assertFalse(self.visible(element_id), element_id)
+        self.win.fire("CanSendOut")
+        self.assertTrue(self.visible("CanSendOut"), "a request in the box is not a message yet")
+        self.type_and_send("Make a rough cut")
+        self.tick_until(lambda: self.state()["agent_submits"] and not self.visible("CanBringIn"))
+        for element_id in requests:
+            self.assertFalse(self.visible(element_id), element_id)
+        for element_id in ("CanGrade", "CanLutMenu", "CanNote", "CanTitle", "CanToggle"):
+            self.assertTrue(self.visible(element_id), element_id)
+        self.assertFalse(self.visible("ChatIntro"))
+        mock(self.server, "/mock/agent/reply", {"content": "Done."})
+        self.tick_until(lambda: not self.controller.chat.busy and "Done." in self.thread())
+        self.win.fire("NewChat")
+        self.tick_until(lambda: self.visible("CanBringIn"))
+        self.assertFalse(self.visible("Example0"))
+        # Hidden, the chat's own first look comes back.
+        self.win.fire("CanToggle")
+        self.assertTrue(self.visible("ChatIntro") and self.visible("Example0") and self.visible("Grade"))
+        for element_id in requests + ("CanGrade", "CanNote"):
+            self.assertFalse(self.visible(element_id), element_id)
 
     def test_cost_line_without_a_rate_reads_the_lowest_one(self):
         mock(self.server, "/mock/agent", {"models_error": True})
