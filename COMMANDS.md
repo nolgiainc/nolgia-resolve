@@ -220,7 +220,8 @@ costs no NOLGIA credits.
 |---|---|
 | `action` | `apply` (default), `look`, `looks`, `inspect` or `fx` (see "Resolve FX (`fx`)" below) |
 | `clips` | `all` (default), `selected`, `current`, or clip numbers `[1, 3]` (1 is the first clip in timeline order, as the Color page numbers them) |
-| `camera` | `auto` (default: the clip's metadata, a Sony sidecar XML or the file name) or `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `rec709` |
+| `camera` | `auto` (default: each clip's own, see "Each clip's camera" below) or one camera for every clip: `slog3`, `slog3sg3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `flog2c`, `dlog`, `nlog` (0.3.1), `log3g10`, `dlogm`, `omlog400`, `rec709` |
+| `cameras` | one clip's camera each, over `camera` and what NOLGIA finds: `{"5": "dlog"}` (clip number to camera) or `[{"clip": 5, "camera": "dlog"}]`; with `apply` and `fx`. A plugin older than this ignores it |
 | `transform` | `native` (default): CST IN and CST OUT are DaVinci Resolve's own Color Space Transform (Resolve FX); `dctl`: NOLGIA's own DCTLs, as before. See "CST IN and CST OUT" below |
 | `output_gamma` | CST OUT's output gamma: `auto` (default: Rec.709-A when DaVinci Resolve runs on macOS, Gamma 2.4 on Windows and Linux), `gamma 2.4` or `rec709-a`. Also with `fx` when it writes CST OUT. See "CST OUT's output gamma" below |
 | `correct` | `apply`: measure and set white balance and exposure (default true) |
@@ -405,15 +406,66 @@ NOLGIA takes, each clip keeps only `{read, outside}` and the answer's
 `finished_picture` says `trimmed`. `look` does not read the finished picture.
 
 Result: `{project, timeline, color_science, hero, look, strength, lut_folder,
-seconds, cost, clips: [{clip, name, camera, camera_found_by, version,
+seconds, cost, clips: [{clip, name, camera, camera_found_by, camera_sure,
+camera_label?, camera_maker?, camera_model?, camera_measured?, cst_in,
+cst_in_why?, cst_out?, version,
 your_version, balance_stops: [r, g, b], exposure_stops, matched_on, measured,
 residual_after_first_pass, second_pass?, left_as_shot?, finished_picture,
 nodes: [{node, label, lut}]}], left_as_shot?, finished_picture: {outside,
 unread, say, table, trimmed?}, steps?: {on, held_top, exposure_trim_stops},
 recipe?: {name, filled, grain}, note?, warning?}`. `exposure_stops` is what
-the correction set; `exposure_trim` is on top of it. When `camera` is `auto` and a
-clip says nothing about its log, it fails with `result: {needs_camera: [...],
-choices: [...]}`: ask the person.
+the correction set; `exposure_trim` is on top of it. A clip's own `cst_out`
+is there when it differs from the answer's (a camera that comes in through its
+maker's LUT). When `camera` is `auto` and NOLGIA is not sure of a clip's
+camera, it changes nothing and fails with `result: {needs_camera: [{clip,
+name, camera, camera_found_by, camera_sure, camera_choices, camera_ask,
+camera_measured?, camera_unmapped?}], choices: [...]}`: ask the person about
+those clips, with `camera_ask`, and send it again with `cameras`. When a
+clip's camera needs its maker's LUT and there is none on the computer, it
+changes nothing and fails with `result: {needs_lut: "dlogm", clips: [...]}`.
+
+**Each clip's camera.** With `camera: "auto"`, NOLGIA reads each clip's
+camera before it grades, in this order, and says how it found it
+(`camera_found_by`) and whether it is sure (`camera_sure`):
+
+1. DaVinci Resolve's clip properties, all of them (Camera Type, Camera
+   Manufacturer, Gamma Notes, Color Space Notes and the rest). A log named
+   in the camera's own properties is sure; one in a name or a note a person
+   typed (Clip Name, Comments, Keywords) is a hint the picture must confirm.
+2. The file's own metadata, read from its MP4 or QuickTime boxes without
+   reading its media (4 MB at most): the make and model, Apple's metadata
+   keys, and Sony's NonRealTimeMeta XML, whose CaptureGammaEquation and
+   CaptureColorPrimaries name the log and the gamut.
+3. A Sony sidecar XML next to the clip (C0001M01.XML).
+4. The file name: a camera's pattern (`DJI_0001.MP4`, `C0001.MP4`,
+   `A001C002`, `.braw`, `.R3D`) names the maker, never the log.
+5. The picture, when nothing names the log: three frames of the clip as
+   recorded, measured for what a log recording has (blacks lifted off the
+   floor, a top well under the range, little color for its contrast). The
+   rule and its thresholds are in docs/camera-detect.md; what it cannot
+   tell, it calls unclear. A clip with a grade is measured in its new
+   version, every node empty, and only when the grade runs: `inspect`
+   changes nothing, so it says such a clip was not measured.
+
+The answer is sure when the camera's own metadata names its log, or when the
+picture measures clearly and leaves one camera: not log, or log from a maker
+with one log NOLGIA maps (RED's Log3G10), or a model taken to record one (a
+DJI Osmo: D-Log M). Anything else asks instead of guessing,
+for example a DJI clip with no log in its metadata whose picture is log: D-Log
+M or D-Log.
+
+**A log DaVinci Resolve's Color Space Transform does not have.** DJI D-Log M
+(`dlogm`) and OM System OM-Log400 (`omlog400`) are not in Resolve 21.1.1's
+Color Space Transform. Their CST IN is a NOLGIA DCTL that points at the
+maker's own conversion LUT on the computer (Resolve's LUT folder first, then
+the person's folders; a conversion LUT names Rec.709 or BT.709) and takes its
+Rec.709 picture back to DaVinci Wide Gamut / Intermediate through the exact
+inverse of NOLGIA's display rendering. That clip's CST OUT is then that
+rendering, so the clip shows as the maker's LUT makes it, and its result says
+why (`cst_in_why`, `cst_out.why`). Resolve installs OM System's OM-Log400 to
+BT.709 LUT; DJI's D-Log M LUT comes from DJI. NOLGIA never copies a maker's
+LUT. A log neither has (Sony S-Log2, Leica L-Log, Samsung Log, Canon Log,
+REDlogFilm, HLG, PQ) is refused by name.
 
 **Film steps (0.3.6; optional, between SAT and LOOK).** A plugin older than
 0.3.6 does not know these fields: it grades without them, with eight nodes
@@ -519,7 +571,9 @@ folders and in `folders`), each `{id, name, group, folder, input, output,
 path}`; and `official_free_luts`: the makers' own free LUT pages (Fujifilm,
 ARRI, Panasonic, RED, Nikon), links only, with `official_note`.
 
-**`inspect`.** Per clip: the camera log found and how, the current color
+**`inspect`.** Per clip: the camera and how it was found, whether NOLGIA is
+sure (`camera_sure`, and `camera_ask` with `camera_choices` when it is not),
+what CST IN would be for it (`camera_cst_in`), the current color
 version and its nodes (label, LUT, tools, and `fx`: the Resolve FX on it, by
 name); and the project's colour science. Scripting names a Resolve FX
 (`GetToolsInNode`) but cannot read its settings, so for up to 10 clips a call
@@ -541,8 +595,8 @@ refuses the kind instead of the action.
 | `fx` | `Color Space Transform` (also `cst`), the one Resolve FX NOLGIA has mapped; any other is refused with that list |
 | `place` | `cst_in`, `cst_out`, `cst_in_and_out` (that node or both, in place of what is there) or `after` (a new node after the node labelled `after`) |
 | `after`, `label` | with `place: "after"`: the label to put it after, and the new node's label (default `CST`, up to 32 characters) |
-| `settings` | the transform's settings by name: `input_color_space`, `output_color_space` (`davinci_wide_gamut`, `rec709`, `rec2020`, `sgamut3cine`, `awg3`, `awg4`, `vgamut`, `cinema_gamut`, `bmd_wide_gamut`, `fgamut_c`, `dgamut`), `input_gamma`, `output_gamma` (`davinci_intermediate`, `gamma_2_4`, `rec709_a`, `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `dlog`, `nlog`), `tone_mapping` (`davinci`, `none`), `gamut_mapping` (`none`, `saturation_compression`), `max_input_nits`, `max_output_nits` (1 to 10000), `forward_ootf`, `inverse_ootf` |
-| `camera` | the log CST IN converts from, when NOLGIA cannot tell |
+| `settings` | the transform's settings by name: `input_color_space`, `output_color_space` (`davinci_wide_gamut`, `rec709`, `rec2020`, `sgamut3cine`, `sgamut3`, `awg3`, `awg4`, `vgamut`, `cinema_gamut`, `bmd_wide_gamut`, `fgamut_c`, `dgamut`, `rwg`), `input_gamma`, `output_gamma` (`davinci_intermediate`, `gamma_2_4`, `rec709_a`, `slog3`, `logc3`, `logc4`, `vlog`, `clog2`, `clog3`, `bmdfilm5`, `applelog`, `flog`, `flog2`, `dlog`, `nlog`, `log3g10`), `tone_mapping` (`davinci`, `none`), `gamut_mapping` (`none`, `saturation_compression`), `max_input_nits`, `max_output_nits` (1 to 10000), `forward_ootf`, `inverse_ootf` |
+| `camera`, `cameras` | the log CST IN converts from, for every clip or one clip each, when NOLGIA is not sure. A clip that comes in through its maker's LUT (`dlogm`, `omlog400`) is refused here: `apply` puts that LUT on CST IN |
 | `clips` | as for `apply` |
 
 What it does, clip by clip:
@@ -556,8 +610,9 @@ What it does, clip by clip:
   own settings when it already has the Color Space Transform, else NOLGIA's,
   and change what `settings` names; CST IN must still convert into DaVinci
   Wide Gamut / Intermediate and CST OUT out of it. The camera for CST IN is
-  `camera`, else the camera of NOLGIA's DCTL on CST IN, else the clip's own
-  (metadata, sidecar, name).
+  `cameras` for that clip, else `camera`, else the camera of NOLGIA's DCTL on
+  CST IN, else the clip's own ("Each clip's camera"), its picture measured
+  when the clip has no grade.
 - A NOLGIA DCTL on a replaced node is taken off; the node's other values
   (its wheels, its key) stay. So a clip never converts twice.
 - `after` writes all four of the input and output color space and gamma it is

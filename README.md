@@ -112,6 +112,9 @@ credits: the plugin's own code does the work on your computer.
 - **Grade** in the NOLGIA window opens the NOLGIA Grade window: the film look
   library to browse (each look with what it does), a strength slider, the
   camera log, which clips, a hero clip to match to, and **Correct and grade**.
+  **Find each clip's camera** lists every clip with the camera NOLGIA reads
+  it as and how it knows, before you grade; pick a clip there to set its
+  camera yourself.
   **Change look only** swaps the look or its strength on clips NOLGIA graded;
   **Add all looks to the LUT list** puts every look in Resolve's LUT browser.
   The same list has the LUTs already on your computer (see below): **Add
@@ -135,8 +138,14 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 
 - **CST IN** takes the camera's log to DaVinci Wide Gamut / DaVinci
   Intermediate: Sony S-Log3, ARRI LogC3 and LogC4, Panasonic V-Log, Canon Log
-  2 and 3, Blackmagic Film Gen 5, Apple Log, and since 0.3.1 Fujifilm F-Log,
-  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log (or Rec.709). It is DaVinci
+  2 and 3, Blackmagic Film Gen 5, Apple Log, since 0.3.1 Fujifilm F-Log,
+  F-Log2 and F-Log2 C, DJI D-Log and Nikon N-Log, and now Sony S-Log3 with
+  S-Gamut3 and RED Log3G10 (or Rec.709). NOLGIA reads each clip's camera from
+  its metadata in Resolve, the file's own metadata, a Sony sidecar, the file
+  name and last the picture, and asks about a clip it is not sure of instead
+  of guessing ([`docs/camera-detect.md`](docs/camera-detect.md)). DJI D-Log M
+  and OM System OM-Log400, which Resolve's Color Space Transform does not
+  have, come in through the maker's own LUT. It is DaVinci
   Resolve's own Color Space Transform (Resolve FX): the camera's color space
   and gamma in, DaVinci Wide Gamut / DaVinci Intermediate out, tone mapping
   DaVinci into the 1000 nit working luminance Resolve's own color management
@@ -278,8 +287,8 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `save` | none | saves the open project: `{project, saved}` |
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
-| `grade_fx` | `action: "fx"`, `fx` (`Color Space Transform`), `place` (`cst_in`, `cst_out`, `cst_in_and_out`, `after`), `after?`, `label?`, `settings?`, `camera?`, `clips` | DaVinci Resolve's own Color Space Transform on a node of each clip's grade, in a new color version; a NOLGIA DCTL on that node is taken off, and the nodes are read back to show the clip converts once. Waits for the Grade clips click. Free. |
-| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
+| `grade_fx` | `action: "fx"`, `fx` (`Color Space Transform`), `place` (`cst_in`, `cst_out`, `cst_in_and_out`, `after`), `after?`, `label?`, `settings?`, `camera?`, `cameras?`, `clips` | DaVinci Resolve's own Color Space Transform on a node of each clip's grade, in a new color version; a NOLGIA DCTL on that node is taken off, and the nodes are read back to show the clip converts once. Waits for the Grade clips click. Free. |
+| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `cameras?`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
 
 **LUTs.** NOLGIA's film-look color presets come from the API it uses
 (`GET /color-presets`, public). `import_asset` installs a LUT into a `NOLGIA`

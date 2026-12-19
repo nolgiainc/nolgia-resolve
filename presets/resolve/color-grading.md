@@ -66,10 +66,10 @@ them.
    folder NOLGIA does not list yet. A maker's free LUT they do not have yet:
    give them its page from `official_free_luts`; NOLGIA never downloads or
    ships it.
-4. Only when the inspect (Build, step 1) cannot tell: which camera the clips
-   were recorded with (Sony S-Log3, ARRI LogC3 or LogC4, Panasonic V-Log,
-   Canon Log 2 or 3, Blackmagic Film, Apple Log, Fujifilm F-Log, DJI D-Log,
-   Nikon N-Log, or a normal picture that is not log).
+4. Only for a clip the inspect (Build, step 1) marks `camera_sure: false`:
+   which camera recorded it. Ask with its `camera_ask`, which names the clip
+   and its choices (for example DJI D-Log M or DJI D-Log); never ask about a
+   clip NOLGIA is sure of.
 
 ## Build
 
@@ -78,9 +78,13 @@ them.
    the plugin is older than 0.3.0; ask the person to update NOLGIA for DaVinci
    Resolve from nolgia.ai/plugins/davinci-resolve and wait, because this
    workflow needs it. Then `nolgia_app_grade` with `action: "inspect"` (it
-   changes nothing and needs no click): the camera log found for each clip
-   and how it was found, each clip's versions and nodes, and the project's
-   color science. Say in one line what it found. A color managed or ACES
+   changes nothing and needs no click): for each clip the camera
+   (`camera`), how it was found (`camera_found_by`: Resolve's clip
+   metadata, the file's own metadata, a Sony sidecar, the file name's
+   pattern, then the picture measured as log or not) and whether NOLGIA is
+   sure (`camera_sure`); each clip's versions and nodes, and the project's
+   color science. Say in one line which camera each clip is, and ask the
+   person only about the clips that are not sure. A color managed or ACES
    project is fine: say that Resolve's color management stays in charge of
    the conversion and that nothing is measured there.
 2. **The before stills.** `nolgia_app_preview` at a frame with skin or the
@@ -101,9 +105,14 @@ them.
    "look": "kodak-2383-print", "strength": 1}`. For a timeline with more than
    one scene, send one apply per scene, with that scene's clip numbers in
    `clips` and its own hero in `match`. If a tool hands back a `command_id`,
-   follow it with `nolgia_app_command` instead of starting it again. If it
-   answers `needs_camera`, ask which camera and send the same apply again
-   with `camera`.
+   follow it with `nolgia_app_command` instead of starting it again. Give
+   the person's answers about clips that were not sure as `cameras` (clip
+   number to camera, for example `{"5": "dlog"}`). If it answers
+   `needs_camera`, ask about those clips only, with each one's
+   `camera_ask`, and send the same apply again with `cameras`. If it
+   answers `needs_lut`, the camera's log is not in Resolve's Color Space
+   Transform and its maker's LUT is not on the computer: tell the person
+   which LUT to get, as the answer says, and give its folder as `folders`.
 5. **The after stills.** `nolgia_app_preview` at the same frame as the before
    still, and one frame from every other clip the grade touched (or, on a
    long timeline, from each scene and from every clip the answer names).
