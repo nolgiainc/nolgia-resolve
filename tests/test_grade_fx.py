@@ -16,7 +16,7 @@ import support  # noqa: F401  (puts the plugin on sys.path)
 from nolgia_resolve import ops as ops_module
 from nolgia_resolve.core.commands import CAPABILITIES, CommandError, validate
 from nolgia_resolve.grading import cst, drx, engine, fx, zstd
-from test_grading import FakeGraph, FakeItem, FakeOps, FakeTimeline
+from test_grading import FakeGraph, FakeItem, FakeOps, FakeTimeline, as_if_on
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -353,6 +353,41 @@ class FxArgsTest(unittest.TestCase):
             engine.validate_args({"action": "apply", "place": "cst_in"})
         self.assertIn("go with action", str(caught.exception))
 
+    def test_output_gamma_goes_with_cst_out(self):
+        for place in ("cst_out", "cst_in_and_out"):
+            args = engine.validate_args({"action": "fx", "fx": "cst", "place": place, "output_gamma": "Rec.709-A"})
+            self.assertEqual(args["output_gamma"], "rec709-a")
+        args = engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_out", "output_gamma": "rec709-a",
+                                     "settings": {"output_gamma": "rec709_a"}})
+        self.assertEqual(args["fx"]["settings"], {"output_gamma": "rec709_a"})
+        refused = {
+            "after": ({"place": "after", "after": "SAT", "settings": {
+                "input_color_space": "davinci_wide_gamut", "input_gamma": "davinci_intermediate",
+                "output_color_space": "rec709", "output_gamma": "gamma_2_4"}}, "settings.output_gamma."),
+            "cst_in": ({"place": "cst_in"}, "leaves CST OUT as it is"),
+            "two gammas": ({"place": "cst_out", "settings": {"output_gamma": "gamma_2_4"}}, "give one"),
+        }
+        for name, (given, words) in refused.items():
+            with self.assertRaises(CommandError, msg=name) as caught:
+                engine.validate_args(dict(given, action="fx", fx="cst", output_gamma="rec709-a"))
+            self.assertIn(words, str(caught.exception), name)
+
+    def test_the_approval_says_the_output_gamma(self):
+        as_if_on(self, "darwin")
+        lines = engine.describe(engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_in_and_out"}))[1]
+        self.assertIn("CST OUT's output gamma: Rec.709-A (the default on macOS, where DaVinci Resolve runs).", lines)
+        lines = engine.describe(engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_out"}))[1]
+        self.assertIn("CST OUT's output gamma: the one it has if it is DaVinci Resolve's own Color Space Transform "
+                      "already, else Rec.709-A (the default on macOS, where DaVinci Resolve runs).", lines)
+        lines = engine.describe(engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_out",
+                                                      "output_gamma": "gamma 2.4"}))[1]
+        self.assertIn("CST OUT's output gamma: Gamma 2.4 (asked).", lines)
+        lines = engine.describe(engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_out",
+                                                      "settings": {"output_gamma": "gamma_2_4"}}))[1]
+        self.assertFalse([l for l in lines if "output gamma" in l])  # the settings line says it
+        lines = engine.describe(engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_in"}))[1]
+        self.assertFalse([l for l in lines if "output gamma" in l])
+
     def test_the_approval_says_where_and_what(self):
         args = engine.validate_args({"action": "fx", "fx": "cst", "place": "cst_in_and_out", "clips": [2]})
         title, lines = engine.describe(args)
@@ -374,6 +409,7 @@ class FxArgsTest(unittest.TestCase):
 
 class FxGraderTest(unittest.TestCase):
     def setUp(self):
+        as_if_on(self, "win32")  # CST OUT's output gamma follows the system: Gamma 2.4 unless a test says otherwise
         self.root = tempfile.mkdtemp(prefix="nolgia-fx-")
         self.items = [FxItem("A_SLOG3.mov", 0, 48, (0.86, 1.0, 1.18), -0.8),
                       FxItem("B_SLOG3.mov", 48, 96, (1.0, 1.12, 0.97), 0.5)]
@@ -422,6 +458,50 @@ class FxGraderTest(unittest.TestCase):
             # The still is gone from the gallery.
         self.assertEqual(self.ops.album.stills, [])
         self.assertNotIn("say", out)
+
+    def test_cst_out_output_gamma(self):
+        """A CST OUT that fx makes follows the system DaVinci Resolve runs on, as a new grade's does; one that is the
+        Color Space Transform already keeps its own; output_gamma or settings.output_gamma wins."""
+        as_if_on(self, "darwin")
+        self.graded_with_dctls()
+        self.assertEqual(node(self.items[0], "CST OUT")["params"][drx.LUT_PATH],
+                         "NOLGIA Grade\\CST OUT\\DWG to Rec.709-A (NOLGIA display).dctl")
+        mac = "the default on macOS, where DaVinci Resolve runs"
+
+        def gamma_of(clip=0):
+            return node(self.items[clip], "CST OUT")["params"]["ofx"]["outputGamma"]
+
+        out = self.run_fx(place="cst_in_and_out", clips=[1])
+        clip = out["changed"][0]
+        self.assertEqual(node(self.items[0], "CST OUT")["params"], {"ofx": dict(cst.cst_out("rec709-a").ofx.params,
+                                                                                plugin=cst.PLUGIN)})
+        self.assertEqual(clip["output_gamma"], {"used": "Rec.709-A", "chosen_by": mac})
+        self.assertEqual(clip["changed"][1]["was"], "DCTL: NOLGIA Grade\\CST OUT\\DWG to Rec.709-A (NOLGIA display).dctl")
+        self.assertIn("to Rec.709 / Rec.709-A", clip["changed"][1]["now"])
+        # On Windows now: a CST OUT that is the Color Space Transform keeps its gamma when another setting changes.
+        as_if_on(self, "win32")
+        out = self.run_fx(place="cst_out", clips=[1], settings={"tone_mapping": "none"})
+        self.assertEqual((gamma_of(), node(self.items[0], "CST OUT")["params"]["ofx"]["tmType"]),
+                         ("REC709_APPLE_GAMMA", "TM_NONE"))
+        self.assertEqual(out["changed"][0]["output_gamma"], {"used": "Rec.709-A",
+                                                             "chosen_by": "kept: the output gamma CST OUT had"})
+        out = self.run_fx(place="cst_out", clips=[1], output_gamma="gamma 2.4")
+        self.assertEqual((gamma_of(), node(self.items[0], "CST OUT")["params"]["ofx"]["tmType"]),
+                         ("TWOPOINTFOUR_GAMMA", "TM_NONE"))
+        self.assertEqual(out["changed"][0]["output_gamma"], {"used": "Gamma 2.4", "chosen_by": "asked"})
+        out = self.run_fx(place="cst_out", clips=[1], settings={"output_gamma": "Rec.709-A"})
+        self.assertEqual(gamma_of(), "REC709_APPLE_GAMMA")
+        self.assertEqual(out["changed"][0]["output_gamma"], {"used": "Rec.709-A", "chosen_by": "asked"})
+        # cst_in leaves CST OUT, and says nothing of its gamma.
+        out = self.run_fx(place="cst_in", clips=[1], settings={"tone_mapping": "none"})
+        self.assertNotIn("output_gamma", out["changed"][0])
+        self.assertEqual(gamma_of(), "REC709_APPLE_GAMMA")
+        # A clip with no NOLGIA grade gets a new tree, its CST OUT by the system, also under place cst_in.
+        as_if_on(self, "darwin")
+        self.items[1].nodes = []  # clip 2's own grade, not NOLGIA's
+        out = self.run_fx(place="cst_in", clips=[2], camera="slog3")
+        self.assertEqual(gamma_of(1), "REC709_APPLE_GAMMA")
+        self.assertEqual(out["changed"][0]["output_gamma"], {"used": "Rec.709-A", "chosen_by": mac})
 
     def test_cst_in_takes_the_camera_from_its_dctl(self):
         self.graded_with_dctls()

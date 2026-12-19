@@ -12,6 +12,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 import support  # noqa: F401  (puts the plugin on sys.path)
 
@@ -52,14 +53,40 @@ class ColourTest(unittest.TestCase):
     def test_display_grey(self):
         self.assertAlmostEqual(C.dwg_to_display([C.di_encode(0.18)] * 3)[1], 0.11 ** (1 / 2.4), places=4)
 
+    def test_rec709a_is_the_same_light(self):
+        """Rec.709-A: the Gamma 2.4 picture encoded with gamma 1.961, as DaVinci Resolve's own CST encodes it."""
+        for rgb in ([C.di_encode(0.18)] * 3, [0.2, 0.45, 0.6], [0.6, 0.4, 0.3], [0.0, 0.0, 0.0], [0.9, 0.9, 0.9]):
+            g24 = C.dwg_to_display(rgb)
+            g_a = C.dwg_to_display(rgb, C.REC709A_GAMMA)
+            for a, b in zip(g_a, g24):
+                self.assertAlmostEqual(a, C.regamma(b, 2.4, C.REC709A_GAMMA), places=12)
+                self.assertAlmostEqual(C.regamma(a, C.REC709A_GAMMA, 2.4), b, places=12)
+        # A Rec.709-A code value sits below the Gamma 2.4 one for the same light: mid grey 0.399 is 0.324 there.
+        grey = C.dwg_to_display([C.di_encode(0.18)] * 3)[1]
+        self.assertAlmostEqual(C.regamma(grey, 2.4, C.REC709A_GAMMA), grey ** (2.4 / 1.961), places=12)
+        self.assertAlmostEqual(C.regamma(grey, 2.4, C.REC709A_GAMMA), 0.324, places=3)
+
 
 class DctlTest(unittest.TestCase):
     def test_every_file(self):
         files = dctl.all_files()
-        self.assertEqual(len(files), len(C.CAMERAS) + 4)
+        self.assertEqual(len(files), len(C.CAMERAS) + 5)
         for name, text in files.items():
             self.assertIn("__DEVICE__ float3 transform(", text, name)
             self.assertEqual(text.count("{"), text.count("}"), name)
+
+    def test_cst_out_for_rec709a(self):
+        """CST OUT's DCTL at Rec.709-A is the Gamma 2.4 one with gamma 1.961 in the last step, and nothing else."""
+        files = dctl.all_files()
+        g24 = files["CST OUT/DWG to Rec.709 (NOLGIA display).dctl"]
+        g_a = files["CST OUT/DWG to Rec.709-A (NOLGIA display).dctl"]
+        self.assertEqual(g24.count("1.0f / 2.4f"), 3)
+        self.assertNotIn("1.961", g24)
+        self.assertEqual(g_a.count("1.0f / 1.961f"), 3)
+        body = lambda text: text.split("\n", 2)[2]  # without the two header lines (name, what it does)
+        self.assertEqual(body(g_a).replace("1.0f / 1.961f", "1.0f / 2.4f"), body(g24))
+        self.assertIn("Rec.709-A", g_a.splitlines()[0])
+        self.assertEqual(library.CST_OUT_FILES["rec709-a"], "CST OUT/DWG to Rec.709-A (NOLGIA display).dctl")
 
     def test_cst_in_carries_the_gamut_matrix(self):
         text = dctl.cst_in("slog3")
@@ -954,8 +981,16 @@ class FakeItem(object):
         if self.all_on():
             if self.finished is not None:
                 return self.finished
-            return 64, 36, [C.dwg_to_display(p) for p in graded]
+            return 64, 36, [C.dwg_to_display(p, self.out_gamma()) for p in graded]
         return 64, 36, graded
+
+    def out_gamma(self):
+        """The gamma CST OUT encodes with: Rec.709-A's when its Color Space Transform or its DCTL says Rec.709-A."""
+        params = next((n["params"] for n in self.nodes if n["label"] == "CST OUT"), {})
+        if (params.get("ofx", {}).get("outputGamma") == "REC709_APPLE_GAMMA"
+                or params.get(drx.LUT_PATH, "").endswith("Rec.709-A (NOLGIA display).dctl")):
+            return C.REC709A_GAMMA
+        return 2.4
 
 
 class FakeMediaItem(object):
@@ -1056,8 +1091,16 @@ class FakeOps(object):
         return True
 
 
+def as_if_on(test, platform):
+    """Run a test as if DaVinci Resolve ran on this system (its sys.platform): CST OUT's output gamma follows it."""
+    patch = mock.patch.object(cst, "running_on", lambda: platform)
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 class GraderTest(unittest.TestCase):
     def setUp(self):
+        as_if_on(self, "win32")  # every test the same on any computer: Gamma 2.4 unless a test says otherwise
         self.root = tempfile.mkdtemp(prefix="nolgia-grade-")
         self.items = [FakeItem("A_SLOG3.mov", 0, 48, (0.86, 1.0, 1.18), -0.8),
                       FakeItem("B_SLOG3.mov", 48, 96, (1.0, 1.12, 0.97), 0.5),
@@ -1066,6 +1109,119 @@ class GraderTest(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_cst_out_gamma_by_system(self):
+        """Rec.709-A when DaVinci Resolve runs on macOS, Gamma 2.4 on Windows and Linux; output_gamma overrides."""
+        self.assertEqual(cst.default_output_gamma("darwin"), "rec709-a")
+        for platform in ("win32", "cygwin", "linux", "freebsd14"):
+            self.assertEqual(cst.default_output_gamma(platform), "gamma 2.4", platform)
+        for platform, resolve_name, used, system in (("darwin", "REC709_APPLE_GAMMA", "Rec.709-A", "macOS"),
+                                                     ("win32", "TWOPOINTFOUR_GAMMA", "Gamma 2.4", "Windows"),
+                                                     ("linux", "TWOPOINTFOUR_GAMMA", "Gamma 2.4", "Linux")):
+            as_if_on(self, platform)
+            out = engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "correct": False}))
+            self.assertEqual(node(self.items[0], "CST OUT")["params"]["ofx"]["outputGamma"], resolve_name, platform)
+            self.assertEqual((out["output_gamma"]["used"], out["output_gamma"]["chosen_by"]),
+                             (used, "the default on %s, where DaVinci Resolve runs" % system))
+            self.assertEqual("finished_picture" in out["output_gamma"], used == "Rec.709-A")
+            self.assertEqual(out["cst_out"]["node"], "Color Space Transform: DaVinci Wide Gamut / Intermediate to "
+                                                     "Rec.709, %s" % used)
+            # Everything else in CST OUT is as before: only the output gamma follows the system.
+            self.assertEqual(node(self.items[0], "CST OUT")["params"]["ofx"],
+                             dict(cst.cst_out().ofx.params, outputGamma=resolve_name, plugin=cst.PLUGIN))
+            # The person's choice wins.
+            other = "gamma 2.4" if platform == "darwin" else "rec709-a"
+            out = engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "correct": False,
+                                                                    "output_gamma": other}))
+            self.assertEqual(node(self.items[0], "CST OUT")["params"]["ofx"]["outputGamma"],
+                             cst.OUTPUT_GAMMAS[other][0])
+            self.assertEqual((out["output_gamma"]["used"], out["output_gamma"]["chosen_by"]),
+                             (cst.OUTPUT_GAMMAS[other][1], "asked"))
+            # A Rec.709 clip comes in at Gamma 2.4 whatever goes out: its file is Gamma 2.4.
+            engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "correct": False, "camera": "rec709"}))
+            self.assertEqual(node(self.items[0], "CST IN")["params"]["ofx"]["inputGamma"], "TWOPOINTFOUR_GAMMA")
+
+    def test_cst_out_dctl_on_a_mac(self):
+        """NOLGIA's display DCTL as CST OUT (a look that ends on a display picture, or transform dctl): its Rec.709-A
+        file on a Mac, so both ways give a Mac the same output gamma."""
+        as_if_on(self, "darwin")
+        for given in ({"look": "kodak-2383-print"}, {"transform": "dctl"}):
+            out = engine.Grader(self.ops).run(engine.validate_args(dict(given, clips=[1], correct=False)))
+            self.assertEqual(node(self.items[0], "CST OUT")["params"][drx.LUT_PATH],
+                             "NOLGIA Grade\\CST OUT\\DWG to Rec.709-A (NOLGIA display).dctl", given)
+            self.assertEqual(out["cst_out"]["node"], "DCTL: NOLGIA display rendering to Rec.709, Rec.709-A")
+            self.assertEqual(out["output_gamma"]["chosen_by"], "the default on macOS, where DaVinci Resolve runs")
+            self.assertEqual("why" in out["cst_out"], "look" in given)
+        with open(os.path.join(self.root, "NOLGIA Grade", "CST OUT", "DWG to Rec.709-A (NOLGIA display).dctl"),
+                  encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), dctl.cst_out(C.REC709A_GAMMA))
+        out = engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "correct": False, "transform": "dctl",
+                                                                "output_gamma": "gamma 2.4"}))
+        self.assertEqual(node(self.items[0], "CST OUT")["params"][drx.LUT_PATH],
+                         "NOLGIA Grade\\CST OUT\\DWG to Rec.709 (NOLGIA display).dctl")
+
+    def test_output_gamma_words_and_refusals(self):
+        for word, want in (("Rec.709-A", "rec709-a"), ("rec709-a", "rec709-a"), ("rec709_a", "rec709-a"),
+                           ("REC709_APPLE_GAMMA", "rec709-a"), ("Gamma 2.4", "gamma 2.4"), ("gamma_2_4", "gamma 2.4"),
+                           ("2.4", "gamma 2.4"), (None, "auto"), ("", "auto"), ("Automatic", "auto")):
+            self.assertEqual(engine.validate_args({"output_gamma": word})["output_gamma"], want, word)
+        for bad in ("2.2", "srgb", "rec709", "gamma 2.6", 2.4, True):
+            with self.assertRaises(CommandError, msg=bad) as caught:
+                engine.validate_args({"output_gamma": bad})
+            self.assertIn("\"rec709-a\"", str(caught.exception))
+        for action in ("look", "looks", "inspect"):
+            with self.assertRaises(CommandError) as caught:
+                engine.validate_args({"action": action, "look": "kodak-2383-print", "output_gamma": "rec709-a"})
+            self.assertIn("goes with action \"apply\"", str(caught.exception))
+            self.assertEqual(engine.validate_args({"action": action, "look": "kodak-2383-print",
+                                                   "output_gamma": "auto"})["output_gamma"], "auto")
+
+    def test_the_approval_says_the_output_gamma(self):
+        as_if_on(self, "darwin")
+        _, lines = engine.describe(engine.validate_args({}))
+        self.assertIn("CST OUT to Rec.709, output gamma Rec.709-A (the default on macOS, where DaVinci Resolve runs).",
+                      "\n".join(lines))
+        _, lines = engine.describe(engine.validate_args({"output_gamma": "gamma 2.4"}))
+        self.assertIn("output gamma Gamma 2.4 (asked).", "\n".join(lines))
+
+    def test_a_rec709a_finished_picture_reads_as_its_light(self):
+        """The finished picture's table is in Gamma 2.4 code values: a Rec.709-A still is read as the same light."""
+        def finished(**given):
+            out = engine.Grader(self.ops).run(engine.validate_args(dict(given, clips=[1], correct=False)))
+            return out, out["clips"][0]["finished_picture"]
+
+        _, g24 = finished(output_gamma="gamma 2.4")
+        out, g_a = finished(output_gamma="rec709-a")
+        self.assertEqual(self.items[0].out_gamma(), C.REC709A_GAMMA)  # the still really was Rec.709-A
+        self.assertIn("finished_picture", out["output_gamma"])
+        self.assertEqual(sorted(g_a), sorted(g24))
+
+        def close(a, b, path=""):
+            if isinstance(a, dict):
+                self.assertEqual(sorted(a), sorted(b), path)
+                for k in a:
+                    close(a[k], b[k], path + "." + k)
+            elif isinstance(a, list):
+                self.assertEqual(len(a), len(b), path)
+                for i, (x, y) in enumerate(zip(a, b)):
+                    close(x, y, "%s[%d]" % (path, i))
+            elif isinstance(a, float):
+                self.assertAlmostEqual(a, b, delta=0.15, msg=path)  # 16-bit stills, numbers to 0.1
+            else:
+                self.assertEqual(a, b, path)
+        close(g_a, g24)
+        # Read as it is, without that, the Rec.709-A still's mid tones sit lower.
+        with mock.patch.object(C, "regamma", lambda code, a, b: code):
+            _, raw = finished(output_gamma="rec709-a")
+        self.assertLess(raw["waveform"]["p50"], g24["waveform"]["p50"] - 2)
+
+    def test_a_colour_managed_project_says_output_gamma_was_not_used(self):
+        self.ops.science = "davinciYRGBColorManagedv2"
+        out = engine.Grader(self.ops).run(engine.validate_args({"clips": [1], "output_gamma": "rec709-a"}))
+        self.assertNotIn("output_gamma", out)
+        self.assertIn("output_gamma was not used", out["note"])
+        out = engine.Grader(self.ops).run(engine.validate_args({"clips": [1]}))
+        self.assertNotIn("output_gamma was not used", out["note"])
 
     def test_correct_match_and_look(self):
         args = engine.validate_args({"match": 3, "look": "kodak-2383-print-warm", "strength": 0.6})
@@ -1510,6 +1666,39 @@ class GradeWindowTest(unittest.TestCase):
         window.items["Hero"].Value = 3
         args = engine.validate_args(window.args("apply"))
         self.assertEqual((args["look"], args["strength"], args["match"]), ("kodak-2383-print-warm", 0.6, 3))
+        self.assertEqual(args["output_gamma"], "auto")
+
+    def test_output_gamma_combo_and_status_line(self):
+        import fake_ui
+        from nolgia_resolve.gradewin import GradeWindow, summary
+
+        class Panel(object):
+            def __init__(self):
+                self.ui = fake_ui.UIManager()
+                self.disp = fake_ui.Dispatcher(self.ui)
+                self.log = lambda message: None
+
+            def _guard(self, fn):
+                return fn
+
+            def _click(self, element_id, fn):
+                return fn
+
+        as_if_on(self, "darwin")
+        window = GradeWindow(Panel())
+        window.show()
+        combo = window.items["Gamma"]
+        self.assertEqual(combo.rows, ["Automatic (Rec.709-A on macOS)", "Gamma 2.4", "Rec.709-A"])
+        window.items["Looks"].__dict__["current"] = 0  # No look
+        for index, want in ((0, "auto"), (1, "gamma 2.4"), (2, "rec709-a")):
+            combo.CurrentIndex = index
+            self.assertEqual(engine.validate_args(window.args("apply"))["output_gamma"], want)
+            # Change look only leaves CST OUT as it is: the gamma is not sent.
+            self.assertNotIn("output_gamma", window.args("look"))
+        text = summary({"clips": [{"clip": 1}], "output_gamma": {"used": "Rec.709-A", "chosen_by": "the default on "
+                                                                  "macOS, where DaVinci Resolve runs"}}, "apply", 3)
+        self.assertIn("CST OUT: Rec.709, Rec.709-A (the default on macOS, where DaVinci Resolve runs).", text)
+        self.assertNotIn("CST OUT", summary({"clips": [{"clip": 1}]}, "apply", 3))
 
 
 if __name__ == "__main__":

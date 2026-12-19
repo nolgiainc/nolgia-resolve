@@ -104,7 +104,8 @@ another picture than Resolve's own color management does (up to 96 levels).
 Output gammas: `TWOPOINTFOUR_GAMMA` (Gamma 2.4) and `REC709_APPLE_GAMMA`
 (Rec.709-A). Rec.709-A is gamma 1.961: its output is the Gamma 2.4 output
 raised to 2.4 / 1.961, within 0.25 levels on every patch (2.0 gives up to
-2.02, 2.2 up to 10.9).
+2.02, 2.2 up to 10.9). The plugin picks one by the system Resolve runs on
+("CST OUT's output gamma" below).
 
 Every gamma and color space name Resolve 21.1.1 has is in its program file in
 two lists, `UNKNOWN_GAMMA` to `LAST_GAMMA` and `UNKNOWN_COLORSPACE` to
@@ -180,3 +181,40 @@ picture differs from the two Color Space Transforms alone only on the skin
 patches the SKIN node moves (10 of 144, up to 10 levels; greys 0.00).
 Measuring (nodes 4 to 14 off) reads CST IN's own picture (0.00), and a look
 at 60% is 0.6 of the look and 0.4 of none within 0.20 levels.
+
+### CST OUT's output gamma
+
+CST OUT's output gamma is Rec.709-A when DaVinci Resolve runs on macOS and
+Gamma 2.4 on Windows and Linux (`cst.output_gamma`: `sys.platform` of the
+Python Resolve runs the plugin in), unless the grade's `output_gamma` asks for
+one. Everything else in CST OUT stays as in the table above. NOLGIA's display
+DCTL, the CST OUT under a look that ends on a display picture, has a Rec.709-A
+file too: the same rendering with gamma 1.961 in its last step
+(`CST OUT/DWG to Rec.709-A (NOLGIA display).dctl`), so both ways give the
+same output gamma.
+
+Rendered in Resolve Studio 21.1.1 on Windows (`tests/e2e_output_gamma.py`,
+`-nogui`, the 144 patch chart, frames exported as TIFF, 8-bit levels, patches whose
+expected value is inside 0.02 to 0.98; the count of patches in brackets). A
+grade with no `output_gamma` wrote `TWOPOINTFOUR_GAMMA` there and one with
+`rec709-a` wrote `REC709_APPLE_GAMMA`, each read back from a gallery still
+exported as .drx.
+
+| Check | Greys: largest, mean | Colors: largest, mean |
+|---|---|---|
+| `output_gamma` `rec709-a` against the Gamma 2.4 grade re-encoded with gamma 1.961 | 0.26, 0.10 (36) | 0.28, 0.15 (16) |
+| the same against gamma 2.0 instead | 1.88, 1.07 | 1.94, 1.55 |
+| the same against gamma 2.2 instead | 10.80, 6.32 | 10.78, 9.02 |
+| CST IN and CST OUT with no tone mapping and no OOTF, Rec.709-A, against `colour.py` at gamma 1.961 | 0.26, 0.10 (23) | 0.29, 0.17 (6) |
+| the Rec.709-A display DCTL against the Gamma 2.4 display DCTL followed by Resolve's own Color Space Transform from Rec.709 / Gamma 2.4 to Rec.709 / Rec.709-A | 0.00, 0.00 (35) | 0.00, 0.00 (62) |
+| the Rec.709-A display DCTL against `colour.dwg_to_display` at gamma 1.961 | 0.36, 0.13 (35) | 0.35, 0.19 (62) |
+| a Rec.709 clip (CST IN Gamma 2.4) through a Rec.709-A CST OUT, against the clip re-encoded with gamma 1.961 | 0.34, 0.12 (45) | 0.31, 0.18 (96) |
+
+The gamma each grey patch was encoded with, worked out from the two grades
+(31 greys from 0.05 to 0.95): median 1.9605, from 1.9379 to 1.9790. A
+Rec.709 clip still comes in at Gamma 2.4, how its file is encoded, so under
+a Rec.709-A CST OUT it comes back as the same light in Rec.709-A code values
+(18.97 levels from its own on the greys at most). The finished picture check
+reads a Rec.709-A still as the Gamma 2.4 code values of the same light, the
+terms of its table. macOS itself was not run: the default there is
+`sys.platform` `darwin`, unit tested.

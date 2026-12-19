@@ -168,7 +168,9 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
 - **CST OUT** is the same Color Space Transform the other way: DaVinci Wide
   Gamut / DaVinci Intermediate to Rec.709 Gamma 2.4, set so it gives exactly
   the picture of Resolve's own DaVinci output transform (tone mapping DaVinci
-  from 1000 nits, the forward OOTF). A Rec.709 clip comes in through its
+  from 1000 nits, the forward OOTF). On macOS its output gamma is Rec.709-A
+  instead (the same light, encoded with gamma 1.961); the Grade window's
+  Output gamma (or `output_gamma`) picks either on any system. A Rec.709 clip comes in through its
   exact inverse, so an untouched grade gives it back. Under a look that ends
   on a display picture (a print, a reversal, a LUT that ends on Rec.709) it
   stays NOLGIA's own display rendering, a DCTL with a filmic tone curve and a
