@@ -406,7 +406,7 @@ dark), `about` ("about 2 stops dark", one decimal at most), `key`, `say` and
 `grade_with`, the arguments that bring it to middle gray: `{clips: [n],
 exposure: "keep", exposure_trim}`. `exposure_trim` goes on every clip of a
 call, so that call grades the one clip on its own, and with `exposure: "keep"`
-the trim counts from the clip as shot; the trim stops at 3 stops either way,
+the trim counts from the clip as shot; the trim stops at 3 stops either way (`trim_cut`),
 and `say` names the rest for the 03 EXPOSURE node by hand. The answer's own
 `exposure_hint` holds `clips`, `middle_gray`, `hint_stops` and `say`: one line
 per clip (ten at most) and a note that a night scene or a bright beach can sit
