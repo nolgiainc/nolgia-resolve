@@ -55,6 +55,7 @@ from . import camera as K
 from . import colour as C
 from . import cst
 from . import drx
+from . import exposurehint as EH
 from . import fx as FX
 from . import library
 from . import looks as L
@@ -1047,6 +1048,7 @@ class Grader(object):
         folder = None
         clips = self.clips(tl, args["clips"])
         answers = self.clip_cameras(project, tl, clips, args, science)
+        hints = {}
         try:
             makers = self.maker_luts(answers, args, install=False) if science == "yrgb" else {}
             for n, item in clips:
@@ -1090,6 +1092,9 @@ class Grader(object):
                 else:
                     clip["conversions"] = conversions(nodes)
                     clip["double_conversion"] = _double(clip["conversions"])
+                hint = self.kept_exposure(n, item, clip)
+                if hint:
+                    hints[n] = clip["exposure_hint"] = hint
                 out.append(clip)
         finally:
             if folder is not None:
@@ -1100,6 +1105,8 @@ class Grader(object):
                     call(self.resolve, "OpenPage", page)
         result = {"project": call(project, "GetName"), "timeline": call(tl, "GetName"), "color_science": mode,
                   "managed": science != "yrgb", "clips": out, "fx_note": FX_NOTE, "cameras_note": CAMERAS_NOTE}
+        if hints:
+            result["exposure_hint"] = EH.summary(hints)
         if args.get("reference"):
             if science != "yrgb":
                 result["reference"] = {"read": False, "why": "the project is color managed (%s); the reference match "
@@ -1681,6 +1688,9 @@ class Grader(object):
                           "; ".join("clip %d's white is %.2f stops from %s" % (
                               r["clip"], r["left_as_shot"]["gap_stops"], r["left_as_shot"]["from"]) for r in left),
                           "it" if len(left) == 1 else "them", against, [r["clip"] for r in left])}
+        hint = self.exposure_hints(clips, stats, final, args, results)
+        if hint:
+            out["exposure_hint"] = hint
         if science == "rcm":
             space = str(call(project, "GetSetting", "colorSpaceTimeline", default="") or "")
             if space and "DaVinci WG" not in space and "DaVinci Wide Gamut" not in space:
@@ -1696,6 +1706,35 @@ class Grader(object):
                 out["note"] += (" output_gamma was not used: the project's own color management sets the output "
                                 "gamma (Project Settings > Color Management).")
         return fit_result(out)
+
+    # .......................................................... a clip dark or bright on its own (NOL-2894)
+
+    def exposure_hints(self, clips, stats, final, args, results):
+        """Names in results each measured clip that sits exposurehint.HINT_STOPS or more from middle gray, keeps every
+        measured clip's level for inspect, and gives the answer's exposure_hint (None when no clip is named).
+        Nothing is moved for it: final holds the (balance, exposure) each clip was graded with."""
+        hints, levels = {}, []
+        trim = args.get("exposure_trim") or 0.0
+        for n, item in clips:
+            st = stats.get(n) or {}
+            if not st.get("ok"):
+                continue
+            exposure = final.get(n, ((0.0, 0.0, 0.0), 0.0))[1]
+            hints[n] = EH.hint(n, results[n]["name"], st["key"], exposure, trim)
+            if hints[n]:
+                results[n]["exposure_hint"] = hints[n]
+            levels.append((call(item, "GetUniqueId", default=None), results[n].get("version"),
+                           {"key": round(st["key"], 6), "exposure_stops": round(exposure, 4), "trim": trim,
+                            "name": results[n]["name"]}))
+        if levels:
+            EH.keep(levels)
+        return EH.summary(hints, args["match"], bool(args.get("reference")))
+
+    def kept_exposure(self, n, item, clip):
+        """inspect's exposure hint for a clip: from the level NOLGIA's grade of its current color version kept on
+        this computer (exposurehint.keep), so nothing is measured and nothing in the project changes."""
+        level = EH.kept(call(item, "GetUniqueId", default=None), clip.get("version"))
+        return EH.from_kept(n, clip["name"], level) if level else None
 
     # .......................................................... the reference match (NOL-2878)
 

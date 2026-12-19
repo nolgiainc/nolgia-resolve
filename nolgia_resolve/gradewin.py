@@ -1334,6 +1334,25 @@ def summary(result, action, seconds):
              if abs(c.get("exposure_stops") or 0) >= 0.05]
     if moved:
         text += " " + "; ".join(moved[:4]) + "."
+    if result.get("exposure_hint"):
+        text += " " + exposure_words(clips)
     if result.get("note"):
         text += " " + result["note"]
     return text
+
+
+def exposure_words(clips):
+    """The status line's words for the clips a grade named as dark or bright on their own (NOL-2894)."""
+    named = [c for c in clips if c.get("exposure_hint")]
+    if not named:
+        return ""
+    if len(named) == 1:
+        c, hint = named[0], named[0]["exposure_hint"]
+        return ("Clip %d (%s) is %s against middle gray; nothing was moved for it. If that is not meant, %s it on its "
+                "03 EXPOSURE node, or ask NOLGIA in the chat for an exposure trim of %+.1f on it." % (
+                    c["clip"], c["name"], hint["about"], "raise" if hint["stops"] < 0 else "lower",
+                    hint["grade_with"]["exposure_trim"]))
+    listed = "; ".join("clip %d (%s) %s" % (c["clip"], c["name"], c["exposure_hint"]["about"]) for c in named[:3])
+    more = " and %d more" % (len(named) - 3) if len(named) > 3 else ""
+    return ("Against middle gray: %s%s. Nothing was moved for them. If that is not meant, set each on its 03 EXPOSURE "
+            "node, or ask NOLGIA in the chat for an exposure trim." % (listed, more))
