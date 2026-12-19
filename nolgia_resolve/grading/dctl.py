@@ -469,7 +469,8 @@ def maker_lut_cst_in(lut_path, camera_name, lut_name):
                     DI_DECODE, DI_ENCODE, DISPLAY_FUNCS, """
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
 {
-    float3 c = APPLY_LUT(p_R, p_G, p_B, lut);
+    float r = p_R, g = p_G, b = p_B;
+    float3 c = APPLY_LUT(r, g, b, lut);
 """, _back_from_display("top"), """    return o;
 }
 """])

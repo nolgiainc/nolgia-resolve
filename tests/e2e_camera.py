@@ -279,6 +279,14 @@ def main():
         since = state.get("log_from", 0) if len(lines) >= state.get("log_from", 0) else 0
         return [l.strip() for l in lines[since:] if "Error Processing DaVinci CTL" in l]
 
+    def no_dctl_errors():
+        errors = dctl_errors()
+        if errors is None:
+            print("  DaVinci Resolve's log was not found; not read", flush=True)
+            return
+        print("  DaVinci Resolve's log: %d DCTL errors since it started" % len(errors), flush=True)
+        assert not errors, "\n".join(e[-200:] for e in errors[:6])
+
     def build_and_make():
         path = E.build.build(os.path.join(work, "dist"))
         with zipfile.ZipFile(path) as archive:
@@ -544,16 +552,6 @@ def main():
         checks.check("the new Color Space Transform inputs (S-Log3 / S-Gamut3, RED Log3G10) against colour.py",
                      new_csts)
 
-        def no_dctl_errors():
-            errors = dctl_errors()
-            if errors is None:
-                print("  DaVinci Resolve's log was not found; not read", flush=True)
-                return
-            print("  DaVinci Resolve's log: %d DCTL errors since it started" % len(errors), flush=True)
-            assert not errors, "\n".join(e[-200:] for e in errors[:6])
-
-        checks.check("DaVinci Resolve compiled every DCTL this run put on a node (its log names none it could not)",
-                     no_dctl_errors)
 
         def switch_off():
             res = caller.command("run", {"code": "import nolgia_resolve\nnolgia_resolve.disconnect()\nresult = 'bye'"})
@@ -571,6 +569,9 @@ def main():
         server.stop()
         checks.check("delete the project and the LUT files this run added", teardown)
         checks.check("quit the Resolve this run started", quit_resolve)
+        # Read after Resolve quit: it writes its log to disk late.
+        checks.check("DaVinci Resolve compiled every DCTL this run put on a node (its log names none it could not)",
+                     no_dctl_errors)
     return E.finish(checks, work, opts, started)
 
 
