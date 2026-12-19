@@ -10,6 +10,8 @@ light:
     the pixels between the 70th and 97th brightness percentile, which is what
     should be white or grey (shirts, walls, paper, sky);
   * key: the geometric mean brightness between the 20th and 95th percentile.
+A clip of another shape than the timeline's comes out between black bars; a
+clip's still is read without them (read_clip), a full frame as it is.
 """
 
 import math
@@ -70,27 +72,33 @@ def grid_of(data, layout, cols=GRID[0], rows=GRID[1], box=None):
     return grid
 
 
-def content_box(data, layout, samples=256, inset=0.01):
-    """(x0, y0, x1, y1) in pixels: the frame without the even bars a picture of another shape is shown between
-    (rows and columns at the edges where every pixel read has the same value), a little inside them. None when
-    the whole frame is one even color."""
-    order, width, height = layout["order"], layout["width"], layout["height"]
+def even_edges(data, layout, samples=256, dark=None):
+    """(x0, y0, x1, y1) in pixels, x1 and y1 not included: the frame without the rows and columns at its edges where
+    every pixel read (samples of them, and the first) has the same red, green and blue. dark: when given, an edge
+    row or column counts only while that value's largest channel is at most dark (0..1 of the range). None when every
+    row is such a row."""
+    width, height = layout["width"], layout["height"]
     bits, spp, start = layout["bits"], layout["spp"], layout["start"]
     step = bits // 8
-    fmt = order + ("H" if step == 2 else "B")
-    stride = width * spp * step
+    size = spp * step
+    stride = width * size
+    fmt = layout["order"] + ("H" if step == 2 else "B")
+    top = None if dark is None else dark * ((1 << bits) - 1)
 
-    def px(x, y):
-        p = start + y * stride + x * spp * step
-        return tuple(struct.unpack_from(fmt, data, p + k * step)[0] for k in range(3))
+    def px(x, y):  # red, green and blue as bytes: the same bytes are the same value
+        p = start + y * stride + x * size
+        return data[p:p + 3 * step]
+
+    def bar(first):
+        return top is None or max(struct.unpack(fmt[0] + fmt[1] * 3, first)) <= top
 
     def even_row(y):
         first = px(0, y)
-        return all(px(int((i + 0.5) * width / samples), y) == first for i in range(samples))
+        return all(px(int((i + 0.5) * width / samples), y) == first for i in range(samples)) and bar(first)
 
     def even_column(x):
         first = px(x, 0)
-        return all(px(x, int((j + 0.5) * height / samples)) == first for j in range(samples))
+        return all(px(x, int((j + 0.5) * height / samples)) == first for j in range(samples)) and bar(first)
 
     y0 = 0
     while y0 < height and even_row(y0):
@@ -106,8 +114,60 @@ def content_box(data, layout, samples=256, inset=0.01):
     x1 = width
     while x1 > x0 and even_column(x1 - 1):
         x1 -= 1
+    return x0, y0, x1, y1
+
+
+def content_box(data, layout, samples=256, inset=0.01):
+    """(x0, y0, x1, y1) in pixels: the frame without the even bars a picture of another shape is shown between
+    (rows and columns at the edges where every pixel read has the same value), a little inside them. None when
+    the whole frame is one even color."""
+    edges = even_edges(data, layout, samples)
+    if edges is None:
+        return None
+    x0, y0, x1, y1 = edges
     dx, dy = int((x1 - x0) * inset), int((y1 - y0) * inset)
     return x0 + dx, y0 + dy, max(x0 + dx + 1, x1 - dx), max(y0 + dy + 1, y1 - dy)
+
+
+# A clip's still: a bar is an even row or column at the frame's edge as dark as this or darker (0..1 of the range).
+# DaVinci Resolve shows a clip of another shape than the timeline's between black bars; through a grade's nodes they
+# can come out lifted, never bright. An even bright edge (a sky clipped to white) is the picture's own and is read.
+BAR_DARK = 0.25
+
+
+def clip_box(data, layout, samples=256, inset=0.01):
+    """The part of a clip's still to measure: (x0, y0, x1, y1) in pixels without the black bars around a clip of
+    another shape, a little inside them; None when there are none, and the whole frame is read as it always was.
+
+    DaVinci Resolve puts such a clip in the middle, so its bars are the same on both sides: on each axis the part
+    left out is the smaller of the two even, dark edges (even_edges with BAR_DARK). A picture's own black, crushed to
+    one even value in full rows at one edge only (a night sky), is read. A frame all one even color has no bars."""
+    edges = even_edges(data, layout, samples, dark=BAR_DARK)
+    if edges is None:
+        return None
+    width, height = layout["width"], layout["height"]
+    x0, y0, x1, y1 = edges
+    side_x, side_y = min(x0, width - x1), min(y0, height - y1)
+    if not side_x and not side_y:
+        return None
+    dx, dy = int((width - 2 * side_x) * inset) if side_x else 0, int((height - 2 * side_y) * inset) if side_y else 0
+    x0, y0 = side_x + dx, side_y + dy
+    return x0, y0, max(x0 + 1, width - side_x - dx), max(y0 + 1, height - side_y - dy)
+
+
+def read_clip(path, cols=GRID[0], rows=GRID[1]):
+    """(grid, box): a clip's still exported by DaVinci Resolve read on the grid with its black bars left out
+    (clip_box), and the part read (None: the whole frame, read exactly as read_tiff_grid reads it)."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    layout = tiff_layout(data)
+    box = clip_box(data, layout)
+    return grid_of(data, layout, cols, rows, box=box), box
+
+
+def read_clip_grid(path, cols=GRID[0], rows=GRID[1]):
+    """read_clip's grid only."""
+    return read_clip(path, cols, rows)[0]
 
 
 def _percentile(sorted_values, q):

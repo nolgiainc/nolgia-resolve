@@ -29,6 +29,9 @@ What each row rests on:
   * clipping: every pixel of every frame, counted on the still's bytes. On the
     grid one point is 0.007% of the frame, so 0.1% is 14 points, and a thin
     clipped edge or a small lamp can fall between them;
+  * every row: the picture only. A clip of another shape than the timeline's
+    comes out between black bars, and they are left out (measure.clip_box),
+    where the grade's measurement left them out;
   * skin: the points the grade's own measurement took as skin (found by colour
     after CST IN, with the white's cast taken out; the plugin has no face
     finder), read at the same places in the finished picture. Sand, wood or a
@@ -91,18 +94,26 @@ SAY_CLIPS = 10  # sentences on the answer; every clip outside keeps its own
 
 # ------------------------------------------------------------------ reading a still
 
-def read_still(path):
-    """One exported still: the grid (display code values 0..1), and per channel how many of all its pixels sit at
-    the very bottom and the very top of the range."""
+BARS = "bars"  # read_still's default box: the still's own black bars found and left out (measure.clip_box)
+
+
+def read_still(path, box=BARS):
+    """One exported still: the grid (display code values 0..1), and per channel how many of its pixels sit at the very
+    bottom and the very top of the range. box: the part of the frame to read, (x0, y0, x1, y1) in pixels, or None for
+    all of it; by default the frame without its black bars (measure.clip_box), all of it when it has none."""
     with open(path, "rb") as handle:
         data = handle.read()
     layout = M.tiff_layout(data)
-    return {"grid": M.grid_of(data, layout), "ends": channel_ends(data, layout),
-            "pixels": layout["width"] * layout["height"]}
+    if box == BARS:
+        box = M.clip_box(data, layout)
+    x0, y0, x1, y1 = box or (0, 0, layout["width"], layout["height"])
+    return {"grid": M.grid_of(data, layout, box=box), "ends": channel_ends(data, layout, box),
+            "pixels": (x1 - x0) * (y1 - y0)}
 
 
-def channel_ends(data, layout):
-    """{channel: (pixels at the very bottom, pixels at the very top)}, over every pixel of the still.
+def channel_ends(data, layout, box=None):
+    """{channel: (pixels at the very bottom, pixels at the very top)}, over every pixel of the still (of box, the part
+    read, (x0, y0, x1, y1) in pixels, when given).
 
     The ends are scopecheck's: at or under 1/255 of the range and at or over 254/255 (8-bit code values 0 and 1,
     254 and 255). A 16-bit still is counted on each value's high byte, which is 0 at or under 255 of 65535 and 255 at
@@ -112,9 +123,15 @@ def channel_ends(data, layout):
     if spp < 3 or step not in (1, 2):
         raise ValueError("not an 8 or 16-bit RGB still")
     start = layout["start"]
-    size = layout["width"] * layout["height"] * spp * step
+    width, height = layout["width"], layout["height"]
+    size = width * height * spp * step
     if start + size > len(data):
         raise ValueError("the still is cut short")
+    if box is not None and tuple(box) != (0, 0, width, height):
+        x0, y0, x1, y1 = box
+        stride, px = width * spp * step, spp * step
+        data = b"".join(data[start + y * stride + x0 * px:start + y * stride + x1 * px] for y in range(y0, y1))
+        start, size = 0, len(data)
     if step == 2:
         high = data[start + (1 if layout["order"] == "<" else 0):start + size:2]
         lows, highs = (0,), (255,)
