@@ -531,6 +531,39 @@ the project since it was last saved.
 
 ## Tested on
 
+0.3.7 (December 19, 2026): the fixes and requests from a tester's call. CST IN
+and CST OUT are now DaVinci Resolve's own Color Space Transform (`transform:
+"native"`, the default; `"dctl"` keeps the DCTLs of 0.3.6), and CST OUT's
+output gamma is Rec.709-A on macOS and Gamma 2.4 on Windows and Linux
+(`output_gamma` to choose). NOLGIA Agent can put Resolve's Color Space
+Transform on a node itself (`grade` action `fx`). The NOLGIA Grade window
+shows a picture for every look and the look on the clip under the playhead,
+both made with the grade's own transforms; it imports your own LUTs (a file,
+several or a folder) and matches clips to reference pictures measured on this
+computer (REF TONE and REF COLOR, after EXPOSURE). Before a grade, each clip's
+camera is found, and NOLGIA asks about a clip it is not sure of. Black bars
+are left out of every measurement. A clip 1.5 stops or more from middle gray
+is named with the raise it would take, and nothing moves until you ask. The
+NOLGIA window comes back when NOLGIA is chosen again. It says plainly when a
+request is working, waiting for you, finished, failed or stopped, with one
+sign and one word for each. It shows every group of the plugin's tools as
+buttons, and its switches fold under Settings. Unit tests (579) on Python
+3.9 and 3.14. Run in DaVinci Resolve Studio 21.1.1 on Windows 11, one kit per
+change, each in a throwaway project with a stand-in NOLGIA: the window coming
+back (14 of 14); native CST on a 144 patch chart against Resolve's own color
+management (the output transform 0.00 of 255 apart, camera inputs 0.26 to 0.35
+apart except F-Log2 C, up to 6.94 on one patch); the `fx` action (13 of 13);
+look pictures and the clip preview (10 of 10 and 13 of 13, then 18 of 18
+against Resolve's own stills, within 1 level away from edges); output gamma
+(13 of 13); the request line (11 of 11); camera detection (12 of 12); your own
+LUTs (16 of 17: NOLGIA's preview at 50% strength was 3 levels off in one color
+where the test allows 2; Resolve's grade is not affected); the reference match
+(18 of 18); the tools as buttons (13 of 13); the exposure hint (12 of 12);
+black bars (8 of 8); the window's design (12 of 12). The finished picture
+check's settled still and the settings lock ran in unit tests only. Not run: a
+Mac, real camera footage, Linux, Resolve versions other than 21.1.1, and
+NOLGIA Agent driving this build in a live turn.
+
 0.3.6 (November 29, 2026): the film steps and the finished picture. `grade`
 `apply` takes what a colourist adds under a film print look, each off unless
 asked for: `exposure_trim`, saturation against luma (`luma_sat`), hue bands
