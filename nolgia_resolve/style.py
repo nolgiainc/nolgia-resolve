@@ -29,10 +29,10 @@ MAIN_BUTTON = ("QPushButton { background-color: %(a)s; color: %(on)s; border: 1p
                "QPushButton:pressed { background-color: #9BDEFF; border-color: #9BDEFF; } "
                "QPushButton:disabled { background-color: #35505E; color: #8A99A3; border-color: #35505E; }"
                % {"a": ACCENT, "on": ON_ACCENT})
-# Every other button: a bordered pill, smaller than Resolve's own so a row of them fits the window.
+# Every other button: a bordered pill, smaller than Resolve's own so a row of them fits the window. No hover style:
+# hover shows nothing but tooltips (NOL-2876 section 7, rule 26).
 QUIET_BUTTON = ("QPushButton { background-color: transparent; color: %(t)s; border: 1px solid %(e)s; "
                 "border-radius: 10px; padding: 3px 10px; font-size: 8pt; } "
-                "QPushButton:hover { border-color: #6A6A74; } "
                 "QPushButton:pressed { background-color: #3A3A42; } "
                 "QPushButton:disabled { color: #6E6E74; border-color: #3A3A42; }" % {"t": TEXT, "e": EDGE})
 # A group's heading: small capitals in the secondary color (set with Font: 8 pt, bold).
