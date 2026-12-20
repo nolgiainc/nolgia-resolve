@@ -159,6 +159,8 @@ class WindowChat(AgentChat):
         notice = out["notice"]
         with self._lock:
             failure = self._failure
+            # A message an ended sign-in kept for the box (progress.py says so on the request line).
+            out["kept_for_sign_in"] = self._kept is not None
         if notice and failure and failure[0] and notice.get("text") == failure[2]:
             way = wayforward.way_forward(failure[0], failure[1])
             out["notice"] = {"kind": notice.get("kind"), "text": way["text"],

@@ -22,6 +22,10 @@ design pass gave it (NOL-2876):
   or charged.
 - A reply that could not be read: the same note, no button, while the
   request line says Working: the window reads the reply again by itself.
+- A message on its way when the sign-in ended: the request line says Failed
+  with this sentence (progress.py), as the note and the box it would point
+  to are hidden until Sign in, on the top line, is done. Signing in again
+  puts the message back in the box (runtime.WindowChat).
 
 The window's other failures already said what to do and offered the button
 for it (Sign in, Resume, Send, Stop, Add credits, Open NOLGIA Agent, Allow
@@ -40,6 +44,7 @@ from .core.chat import SIGN_IN_EXPIRED
 SIGN_IN_ENDED = "sign_in_ended"  # NOLGIA stopped taking the sign-in (401), or it ran out
 CHAT_LOAD = "chat_load"          # the NOLGIA Agent chat could not be read when the window connected
 CHAT_REPLY = "chat_reply"        # a reply NOLGIA Agent is working on could not be read
+SEND_SIGN_IN_ENDED = "send_sign_in_ended"  # a message on its way when NOLGIA stopped taking the sign-in
 
 # The ended sign-in's two sentences, the same in the Resolve and Adobe plugins: NOLGIA refused it (core/worker.py,
 # nolgia-adobe core/worker.js), or it expired (core/chat.py, nolgia-adobe core/chat.js and core/controller.js).
@@ -88,11 +93,12 @@ def _unreached(err, then):
 def way_forward(case, err=None):
     """The sentence and the button for a failure in the NOLGIA window.
 
-    `case` is SIGN_IN_ENDED, CHAT_LOAD or CHAT_REPLY. For the chat's cases
-    `err` is what failed (core/api.py's NetworkError or ApiError, or any
-    other exception). For SIGN_IN_ENDED it is the sentence of the part that
-    found it (core/worker.py's or core/chat.py's), or None when the window
-    found the sign-in ran out before connecting.
+    `case` is SIGN_IN_ENDED, CHAT_LOAD, CHAT_REPLY or SEND_SIGN_IN_ENDED.
+    For the chat's cases `err` is what failed (core/api.py's NetworkError or
+    ApiError, or any other exception). For SIGN_IN_ENDED it is the sentence
+    of the part that found it (core/worker.py's or core/chat.py's), or None
+    when the window found the sign-in ran out before connecting.
+    SEND_SIGN_IN_ENDED takes none.
     Returns {"text": the sentence, "button": TRY_AGAIN, SIGN_IN or None,
     "do": what the button does (DO_*) or None}.
     """
@@ -124,6 +130,10 @@ def way_forward(case, err=None):
         else:
             text = "The reply could not be read just now, and the window keeps asking for it."
         return _answer(text, None, None)
+    if case == SEND_SIGN_IN_ENDED:
+        # The request line's words; its way on is the top line's Sign in.
+        return _answer("The message was not sent because the sign in ended. Signing in again puts it back in the box.",
+                       SIGN_IN, DO_SIGN_IN)
     raise ValueError("no way forward is written for %r" % (case,))
 
 

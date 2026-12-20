@@ -60,6 +60,8 @@ class Decision(unittest.TestCase):
          "NOLGIA did not hand over the reply just now, and the window keeps asking for it.", None),
         ("a reply could not be read, a bug", wayforward.CHAT_REPLY, RuntimeError("boom"),
          "The reply could not be read just now, and the window keeps asking for it.", None),
+        ("a message on its way when the sign-in ended", wayforward.SEND_SIGN_IN_ENDED, None,
+         "The message was not sent because the sign in ended. Signing in again puts it back in the box.", "Sign in"),
     ]
 
     def test_each_row(self):
@@ -71,6 +73,7 @@ class Decision(unittest.TestCase):
 
     def test_what_each_button_does(self):
         self.assertEqual(wayforward.way_forward(wayforward.SIGN_IN_ENDED)["do"], wayforward.DO_SIGN_IN)
+        self.assertEqual(wayforward.way_forward(wayforward.SEND_SIGN_IN_ENDED)["do"], wayforward.DO_SIGN_IN)
         self.assertEqual(wayforward.way_forward(wayforward.CHAT_LOAD, OFFLINE)["do"], wayforward.DO_READ_CHAT_AGAIN)
         self.assertIsNone(wayforward.way_forward(wayforward.CHAT_REPLY, OFFLINE)["do"])
 
@@ -324,8 +327,34 @@ class Window(unittest.TestCase):
         self.assertEqual(self.top_line(), (signs.FAILED, "Failed", RAN_OUT))
         self.assertEqual(self.item("Status").Text, RAN_OUT)
         self.assertFalse(self.visible("Box"))
+        self.assertFalse(self.visible("ChatNotice"))
+        # The request line (NOL-2875) says what happened to the message and points to Sign in, not to the note and
+        # the box, which are hidden until then.
+        said = ("Failed: the message was not sent because the sign in ended. Signing in again puts it back in "
+                "the box.")
+        self.tick_until(lambda: self.controller.progress.line()["text"] == said)
+        self.assertTrue(self.visible("Request"))
+        self.assertIn("the sign in ended", self.item("Request").Text)
         self.sign_in()
         self.tick_until(lambda: self.visible("Box") and self.item("Box").PlainText == "Cut the intro to ten seconds")
+        self.assertEqual(self.controller.progress.line()["text"], said)
+        self.assertFalse(self.visible("ChatNotice"))
+
+    def test_a_reply_under_way_when_the_sign_in_ended_goes_on_after_signing_in_again(self):
+        self.sign_in()
+        self.type_and_send("Make a rough cut")
+        self.tick_until(lambda: self.agent_submits())
+        self.tick_until(lambda: (self.controller.progress.line() or {}).get("state") == "working")
+        token = Settings(self.tmp)["token"]
+        with self.server.state.cond:
+            self.server.state.tokens.pop(token)
+        self.tick_until(lambda: self.visible("SignIn") and self.controller.worker is None)
+        # Not "Stopped: the chat changed": the chat is the same one, and the reply goes on on NOLGIA.
+        self.assertEqual(self.controller.progress.line()["state"], "working")
+        self.sign_in()
+        self.reply("Done")
+        self.tick_until(lambda: "Done" in self.item("Thread").HTML
+                        and self.controller.progress.line()["state"] == "finished")
 
     def test_the_first_part_to_find_it_keeps_its_sentence(self):
         self.sign_in()
