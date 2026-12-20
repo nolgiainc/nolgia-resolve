@@ -1424,6 +1424,8 @@ def summary(result, action, seconds):
              if abs(c.get("exposure_stops") or 0) >= 0.05]
     if moved:
         text += " " + "; ".join(moved[:4]) + "."
+    if result.get("exposure_kept"):
+        text += " " + kept_words(clips)
     if result.get("exposure_hint"):
         text += " " + exposure_words(clips)
     if result.get("note"):
@@ -1431,19 +1433,49 @@ def summary(result, action, seconds):
     return text
 
 
+def _kept_why(clip):
+    """Why a clip's level was kept (its exposure_kept), in a few words: "1.4 stops under clip 1's, taken as another
+    light"."""
+    k = clip["exposure_kept"]
+    if k.get("why") == "another light":
+        return "%.1f stops %s %s, taken as another light" % (k["gap_stops"], k["side"], k["from"])
+    return "its readings of its level disagree" if "key_stops" in k else "only its skin read its level"
+
+
+def kept_words(clips):
+    """The status line's words for the clips whose level the grade kept (exposure_kept, NOL-2942) and did not name
+    against middle gray; a clip that is both is said once, in exposure_words."""
+    kept = [c for c in clips if c.get("exposure_kept") and not c.get("exposure_hint")]
+    if not kept:
+        return ""
+    if len(kept) == 1:
+        c = kept[0]
+        return ("Clip %d (%s) kept its exposure: %s. Nothing was moved for its level; if that is not meant, set it on "
+                "its 03 EXPOSURE node, or ask NOLGIA in the chat to match it." % (c["clip"], c["name"], _kept_why(c)))
+    listed = "; ".join("clip %d (%s) %s" % (c["clip"], c["name"], _kept_why(c)) for c in kept[:3])
+    more = " and %d more" % (len(kept) - 3) if len(kept) > 3 else ""
+    return ("Exposure kept: %s%s. Nothing was moved for their level; if that is not meant, set each on its 03 "
+            "EXPOSURE node, or ask NOLGIA in the chat to match them." % (listed, more))
+
+
 def exposure_words(clips):
-    """The status line's words for the clips a grade named as dark or bright on their own (NOL-2894)."""
+    """The status line's words for the clips a grade named as dark or bright on their own (NOL-2894). A clip whose
+    level the grade also kept (exposure_kept) is said once, with both: what it was kept against and middle gray."""
     named = [c for c in clips if c.get("exposure_hint")]
     if not named:
         return ""
     if len(named) == 1:
         c, hint = named[0], named[0]["exposure_hint"]
-        return ("Clip %d (%s) is %s against middle gray; nothing was moved for it. If that is not meant, %s it on its "
-                "03 EXPOSURE node, or ask NOLGIA in the chat for an exposure trim of %+.1f on it." % (
-                    c["clip"], c["name"], hint["about"], "raise" if hint["stops"] < 0 else "lower",
+        kept = c.get("exposure_kept")
+        return ("Clip %d (%s) %s %s against middle gray; nothing was moved for it. If that is not meant, %s it on its "
+                "03 EXPOSURE node, or ask NOLGIA in the chat %sfor an exposure trim of %+.1f on it." % (
+                    c["clip"], c["name"], "kept its exposure (%s) and is" % _kept_why(c) if kept else "is",
+                    hint["about"], "raise" if hint["stops"] < 0 else "lower", "to match it or " if kept else "",
                     hint["grade_with"]["exposure_trim"])) + (
                         " That is the most a trim takes; set the rest on the node." if hint.get("trim_cut") else "")
-    listed = "; ".join("clip %d (%s) %s" % (c["clip"], c["name"], c["exposure_hint"]["about"]) for c in named[:3])
+    listed = "; ".join("clip %d (%s) %s%s" % (c["clip"], c["name"], c["exposure_hint"]["about"],
+                                             ", its exposure kept (%s)" % _kept_why(c) if c.get("exposure_kept") else "")
+                       for c in named[:3])
     more = " and %d more" % (len(named) - 3) if len(named) > 3 else ""
     return ("Against middle gray: %s%s. Nothing was moved for them. If that is not meant, set each on its 03 EXPOSURE "
             "node, or ask NOLGIA in the chat for an exposure trim." % (listed, more))

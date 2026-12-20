@@ -150,7 +150,8 @@ working on:
       > CST OUT
 
 REF TONE and REF COLOR are empty unless you match to reference pictures.
-The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
+The film steps (LUMA SAT to HALATION) are empty unless asked for, and GRAIN
+always is (grain is made under the grade); see
 [`COMMANDS.md`](COMMANDS.md) for them and for the `film print` recipe.
 
 - **CST IN** takes the camera's log to DaVinci Wide Gamut / DaVinci
@@ -173,13 +174,21 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   precision of a 16-bit still).
 - **BALANCE** and **EXPOSURE** are the Offset wheel (a CDL offset in log, the
   colourist's printer lights), measured from each clip's own frames; with a
-  hero, each clip's white and level are matched to the hero's. **CONTRAST**
-  and **SAT** are the Primaries' Contrast, Pivot and Saturation.
+  hero, each clip's white and level are matched to the hero's. With
+  `scenes`, one call matches each place on the timeline to its own hero, and
+  a clip whose level sits more than a stop from its hero's is taken as shot in
+  another light: it keeps its exposure and is named for you. `per_clip` gives
+  a shot its own exposure and balance trims, hue bands and sky in the same
+  call. **CONTRAST** and **SAT** are the Primaries' Contrast, Pivot and
+  Saturation.
 - A clip that is dark or bright on its own, 1.5 stops or more from middle
   gray after the correction, is named with its stops ("about 2 stops dark")
   in the grade's answer and on the Grade window's status line. Nothing moves
   for it: a night scene can be dark on purpose. To raise it, set its
-  EXPOSURE node, or ask NOLGIA for an exposure trim on that clip.
+  EXPOSURE node, or ask NOLGIA for an exposure trim on that clip. The stop
+  above counts from the clip's hero (or the median of its clips), the 1.5
+  stops from middle gray; a clip that is both kept and named gets one
+  sentence that gives both numbers and both ways to move it.
 - **REF TONE** and **REF COLOR** match the clip to one or more reference
   pictures: **Match to pictures** in the Grade window (**Add pictures**, or
   paste a path), or `reference` for an agent. DaVinci Resolve reads each
@@ -191,16 +200,21 @@ The film steps (LUMA SAT to GRAIN) are empty unless asked for; see
   after BALANCE and EXPOSURE, so switching them off shows the corrected clip.
   With a hero clip, the hero is matched and every clip gets the same match.
   The Strength slider sets them as it sets the look, and the look pictures
-  and the preview show the match.
+  and the preview show the match. `reference` does not go with `scenes`:
+  grade each scene in its own call, its hero as `match`.
 - **SKIN** pulls skin hues onto the skin line (only skin hues move).
 - **LUMA SAT**, **HUE**, **VIGNETTE**, **SKY** and **HALATION**, when asked
   for: saturation against luma, hue bands, the corners, a gradient only the
   sky takes, and halation in scene light, each a DCTL written from its
   settings. **GRAIN** stays empty: a DCTL used as a LUT gets no frame number
-  in Resolve, so the plugin cannot make grain that changes every frame; add
-  it there by hand. Under a film print look (a LUT that takes Cineon log),
-  CST IN for Rec.709 clips holds the top of the range, so a clipped highlight
-  cannot turn pure yellow under the print.
+  in Resolve, so grain from one would not change from frame to frame; it is
+  there for grain you add by hand. Grain from the plugin (`grain`, off unless
+  asked) is Fusion's own Film Grain, in a Fusion composition named NOLGIA
+  grain on each clip, under the whole grade; `"light"` is measured for
+  Rec.709 clips, a number is Fusion's MasterStrength, and a clip with a Fusion
+  composition of your own is left as it is. Under a film print look (a LUT
+  that takes Cineon log), CST IN for Rec.709 clips holds the top of the
+  range, so a clipped highlight cannot turn pure yellow under the print.
 - **LOOK** is a look from the library at a strength. Resolve's Key Output
   Gain does not scale a node's LUT, so the strength is a small DCTL around the
   look's LUT (`DEFINE_LUT`, mixed); the same folder holds every 10% step to
@@ -351,7 +365,8 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
 | `grade_fx` | `action: "fx"`, `fx` (`Color Space Transform`), `place` (`cst_in`, `cst_out`, `cst_in_and_out`, `after`), `after?`, `label?`, `settings?`, `camera?`, `cameras?`, `clips` | DaVinci Resolve's own Color Space Transform on a node of each clip's grade, in a new color version; a NOLGIA DCTL on that node is taken off, and the nodes are read back to show the clip converts once. Waits for the Grade clips click. Free. |
-| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `cameras?`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `hold_top?`, `recipe?` | colour management, measured white balance and exposure, matching to a hero clip, optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
+| `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `cameras?`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `balance_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `per_clip?`, `scenes?`, `hold_top?`, `recipe?`, `grain?`, `reference?` | colour management, measured white balance and exposure, matching to a hero clip (or each scene to its own, `scenes`), optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
+| `grade_lut`, `grade_ref`, `grade_scenes` | the same as `grade` | `grade` itself, with every argument, the same Grade clips click and the same answer. NOLGIA's API sends `grade_lut` for a call with `lut`, `lut_input` or `folders` (0.3.1), `grade_ref` for one with `reference` (0.3.7) and `grade_scenes` for one with `scenes`, `per_clip`, `balance_trim` or `grain` (0.3.8), with `reference` or without, so a plugin too old to know those fields is refused before anything is queued, instead of grading without them. |
 
 **LUTs.** NOLGIA's film-look color presets come from the API it uses
 (`GET /color-presets`, public). `import_asset` installs a LUT into a `NOLGIA`
@@ -428,8 +443,19 @@ the project since it was last saved.
   Matching shots of different framings is a starting point: the values sit on
   the BALANCE and EXPOSURE nodes for you to adjust. In colour managed and ACES
   projects nothing is measured, and SKIN and the film steps are left empty in
-  ACES. No grain (see GRAIN above). SKY takes row 0 as the top of the frame:
-  Blackmagic's DCTL README does not say which way `p_Y` runs, and the run in
+  ACES. Grain sits under the whole grade, so its size in the finished
+  picture depends on the grade and the camera: `grain: "light"` is measured
+  on Rec.709 clips only, and a web copy at 720p and a low bitrate erases
+  light grain; it was not yet run under a person's Grade clips click.
+  Scenes, a shot's own settings (`per_clip`, `balance_trim`), grain and the
+  whole picture witness were run in DaVinci Resolve Studio 21.1.1 on Windows
+  on made-up clips (`tests/grade038_resolve.py`), not on footage and not on
+  macOS. The exposure kept for a clip more than a stop from its hero's, and
+  a clip's own hue bands and sky, were checked against the unit tests'
+  stand-in Resolve and offline only.
+  SKY
+  takes row 0 as the top of the frame: Blackmagic's DCTL README does not say
+  which way `p_Y` runs, and the run in
   Resolve for 0.3.6 darkened the sky, not the ground. While a grade
   runs (a few seconds a clip) the NOLGIA window does not answer.
 - LUTs on the computer (0.3.1): DaVinci Resolve 21.1.1 stops with an "Error

@@ -95,8 +95,9 @@ def summary(hints, hero=None, reference=False):
             "stops) goes on every clip of a grade call, so each call above grades one clip on its own; with "
             "exposure \"keep\" the trim counts from the clip as shot." % (
                 "it" if len(named) == 1 else "them", HINT_STOPS))
-    if hero:
-        note += " Graded on its own, a clip's color is balanced to its own white, not to clip %d's." % hero
+    if hero:  # the hero's clip number, or words for it ("its scene's hero's", with scenes)
+        note += " Graded on its own, a clip's color is balanced to its own white, not to %s." % (
+            hero if isinstance(hero, str) else "clip %d's" % hero)
     if reference:
         note += (" The level is read before the match to your pictures (04 REF TONE), which moves it toward "
                  "theirs.")
