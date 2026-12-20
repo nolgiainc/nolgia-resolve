@@ -255,6 +255,13 @@ class Progress(object):
         first), `sending` its `sending`, read before `rows`."""
         with self._lock:
             now = self.clock()
+            kept = isinstance(view, dict) and bool(view.get("kept_for_sign_in"))
+            last = self._requests[-1] if self._requests else None
+            if kept and last is not None and last.source == CHAT and last.reply == "refused":
+                # The chat thread ends the send a moment before it says the
+                # sign-in ended: a look in between took it for a refusal.
+                last.reply = "signed_out"
+                self.version += 1
             by_id = {r.get("id"): r for r in rows if isinstance(r, dict)}
             pending = [r for r in rows if isinstance(r, dict) and r.get("role") == "agent"
                        and r.get("status") == "pending"]
@@ -272,7 +279,6 @@ class Progress(object):
                     # the notice says why (or a turn started elsewhere runs).
                     # The sign-in ended meanwhile: the message waits for Sign
                     # in, and the box and the note are hidden till then.
-                    kept = isinstance(view, dict) and view.get("kept_for_sign_in")
                     self._end_chat(request, "signed_out" if kept else "refused", now)
                     request = None
             if request is None and pending and pending[-1].get("id") not in self._seen_replies:

@@ -356,6 +356,19 @@ class Window(unittest.TestCase):
         self.tick_until(lambda: "Done" in self.item("Thread").HTML
                         and self.controller.progress.line()["state"] == "finished")
 
+    def test_a_look_between_the_send_ending_and_the_sign_in_ending_is_set_right(self):
+        # The chat thread sets sending off a moment before it says the sign-in ended: a look in between
+        # takes the message as refused; the next look, with the message kept for the box, says why.
+        from nolgia_resolve import progress as progress_module
+        progress = progress_module.Progress()
+        progress.chat_sent("Cut the intro")
+        progress.watch_chat({"loaded": True, "kept_for_sign_in": False}, [], False)
+        self.assertEqual(progress.line()["state"], "failed")
+        self.assertIn("note below", progress.line()["text"])
+        progress.watch_chat({"loaded": False, "kept_for_sign_in": True}, [], False)
+        self.assertEqual(progress.line()["text"], "Failed: the message was not sent because the sign in ended. "
+                                                  "Signing in again puts it back in the box.")
+
     def test_the_first_part_to_find_it_keeps_its_sentence(self):
         self.sign_in()
         self.controller.auth_failed(RAN_OUT)       # the chat found it
