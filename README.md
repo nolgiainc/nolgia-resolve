@@ -447,9 +447,12 @@ the project since it was last saved.
   picture depends on the grade and the camera: `grain: "light"` is measured
   on Rec.709 clips only, and a web copy at 720p and a low bitrate erases
   light grain; it was not yet run under a person's Grade clips click.
-  Scenes, a shot's own settings (`per_clip`, `balance_trim`) and the
-  exposure kept for a clip more than a stop from its hero's were checked
-  against the unit tests' stand-in Resolve and offline, not yet in Resolve.
+  Scenes, a shot's own settings (`per_clip`, `balance_trim`), grain and the
+  whole picture witness were run in DaVinci Resolve Studio 21.1.1 on Windows
+  on made-up clips (`tests/grade038_resolve.py`), not on footage and not on
+  macOS. The exposure kept for a clip more than a stop from its hero's, and
+  a clip's own hue bands and sky, were checked against the unit tests'
+  stand-in Resolve and offline only.
   SKY
   takes row 0 as the top of the frame: Blackmagic's DCTL README does not say
   which way `p_Y` runs, and the run in

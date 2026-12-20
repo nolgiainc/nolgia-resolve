@@ -337,7 +337,11 @@ named in `trust_white`, the hero, a scene with no hero and the check after the
 first pass: white and skin alone, exactly as before. Exposure is measured as
 above either way. The frames' grids are the stills the clip is measured on,
 black bars left out, kept in memory for the first pass only; no answer, log
-line or file holds them.
+line or file holds them. In DaVinci Resolve Studio 21.1.1 on Windows, a
+made-up cool cast of 0.6 stop between two framings of one place was left at
+0.52 stop by white and skin alone (0.3.7) and at 0.02 stop with the whole
+picture; a third framing with no cast got the same move as in 0.3.7
+(`tests/grade038_resolve.py`).
 
 **Reference match (`reference`).** DaVinci Resolve reads each picture on
 this computer: a bin and a timeline of their own, the picture graded with the
@@ -761,6 +765,14 @@ left, failed, say}` (with `false`: `taken_off`, `passed_through` and `failed`).
 `inspect` gives each clip's `grain`: `{read, compositions, ours, strength?,
 passed_through?, inputs?, theirs?}`.
 
+*Run in Resolve.* In DaVinci Resolve Studio 21.1.1 on Windows (`-nogui`, the
+click taken as given), `grain: "light"` on a made-up Rec.709 clip added the
+composition `NOLGIA grain` (MediaIn1, NolgiaGrain, MediaOut1), and Resolve's
+own scripting and `inspect` both read MasterStrength 0.0100 back; GRAIN stayed
+empty and the finished picture was read. `"light"` with an S-Log3 clip in the
+call was refused with the sentence above and changed nothing
+(`tests/grade038_resolve.py`). It was not run under a person's click.
+
 *A web copy erases it.* At 1280x720, crf 24 and 4000k the light grain is gone
 from the sky and what is left on a shirt and a road stands still (two frames
 in a row correlate 0.96); at 1080p and crf 12 it holds. Judge it at full size.
@@ -840,9 +852,12 @@ stop)." and "Clip 2: exposure trim +0.30 stop, balance trim R +0.04 G 0 B
 that clip; the answer's `steps.per_clip` lists the clips with settings of
 their own. These keys are given when the call has `per_clip` or
 `balance_trim`, and they are kept when a long answer is cut. With neither, a
-call grades and answers exactly as 0.3.7 does. None of this was run in
-DaVinci Resolve yet: it is checked against the stand-in Resolve of the unit
-tests.
+call grades and answers exactly as 0.3.7 does. In DaVinci Resolve Studio
+21.1.1 on Windows, on made-up S-Log3 clips (`tests/grade038_resolve.py`), the
+call's `balance_trim` and a clip's own `balance_trim` and `exposure_trim` read
+back from Resolve's stills on 02 BALANCE and 03 EXPOSURE within 0.01 stop of
+what was asked, and CST IN did not move. A clip's own hue bands and sky are
+checked against the stand-in Resolve of the unit tests only.
 
 *Scenes (`scenes`, 0.3.8).* A colourist matches the shots of one place and one
 light to a hero of that place, never a dark forest to a sunlit snow field.
@@ -888,9 +903,13 @@ with no hero to neutral and the scene's median), `kept` (their exposure kept,
 their colour corrected) and `left_as_shot`, with `not_measured` when some
 could not be measured and `in_no_scene` on the scene made of the call's clips
 that no scene named. The answer's `hero` is null. These keys are kept when a
-long answer is cut. None of this was run in DaVinci Resolve yet: it is checked
-against the stand-in Resolve of the unit tests and, offline, on the cached
-measurements of a 17 clip film.
+long answer is cut. In DaVinci Resolve Studio 21.1.1 on Windows, one
+`grade_scenes` call graded two made-up places (three clips, and two clips two
+stops darker) each to its own hero, with one approval request and one answer;
+the darker place's hero stayed 2.0 stops under the other's
+(`tests/grade038_resolve.py`). It is also checked against the stand-in
+Resolve of the unit tests and, offline, on the cached measurements of a 17
+clip film.
 
 *All of it in one apply.* The call above with `"per_clip": {"2":
 {"exposure_trim": 0.3}, "5": {"sky": {}}}` and `"grain": "light"` (NOLGIA's
