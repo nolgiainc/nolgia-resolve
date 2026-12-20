@@ -56,6 +56,7 @@ NOT_ANSWERED_DETAIL = "Nobody approved this in DaVinci Resolve in time, so it di
 ASKS = {"run": "asks to run code in DaVinci Resolve", "dit": "asks to copy your cards",
         "open": "asks to open another project", "import_asset": "asks to bring a file in",
         "export": "asks to export", "save": "asks to save the project", "grade": "asks to grade clips",
+        "grade_scenes": "asks to grade clips",
         "info": "asks to read the project", "preview": "asks to make a preview still"}
 ASKS_ELSE = "asks before it goes on"
 ANSWER_HERE = "Answer it in the NOLGIA request window."

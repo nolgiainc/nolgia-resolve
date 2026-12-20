@@ -3066,7 +3066,9 @@ def _grain(value, action, camera):
         raise CommandError("`grain` goes with action \"apply\": it is made on each clip the grade grades.")
     if value == "light":
         if camera not in ("auto", "rec709"):
-            raise CommandError(_light_refused("`camera` is %s" % C.CAMERAS[camera][0]))
+            # camera.label names every camera: the Color Space Transform's and the ones that come in through
+            # their maker's LUT (dlogm, omlog400), which colour.CAMERAS does not hold.
+            raise CommandError(_light_refused("`camera` is %s" % K.label(camera)))
         return {"mode": "light", "strength": GRAIN_LIGHT}
     if not GRAIN_MIN <= value <= GRAIN_MAX:
         raise CommandError("`grain` must be from %s to %s (Fusion's MasterStrength; \"light\" is %.4f)."
@@ -3083,7 +3085,7 @@ def _light_refused(what):
 
 def _light_refused_clips(not_709):
     """The refusal of "light" for the clips found not to be Rec.709: [(clip, item, camera or None)]."""
-    said = ["clip %d (%s) %s" % (n, call(item, "GetName"), "is " + C.CAMERAS[camera][0] if camera in C.CAMERAS
+    said = ["clip %d (%s) %s" % (n, call(item, "GetName"), "is " + K.label(camera) if camera
                                  else "has a camera NOLGIA cannot tell") for n, item, camera in not_709[:6]]
     if len(not_709) > 6:
         said.append("%d more clips are not Rec.709" % (len(not_709) - 6))
