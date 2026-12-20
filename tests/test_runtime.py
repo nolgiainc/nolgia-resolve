@@ -316,9 +316,7 @@ class SignIn(unittest.TestCase):
         Settings(self.tmp).update(token="nol_old", token_api_url=self.server.base_url, token_expires_at=1.0)
         ctl = Controller(fake.sample(), has_window=True, env=self.env, log=lambda m: None)
         self.assertFalse(ctl.connect())
-        # One sentence for every sign-in that ended (wayforward.py, NOL-2291).
-        self.assertEqual(ctl.status_line(),
-                         "The NOLGIA sign-in has ended: sign in again, and the window goes on where it was.")
+        self.assertEqual(ctl.status_line(), "Your NOLGIA sign in expired. Sign in again.")
 
 
 if __name__ == "__main__":

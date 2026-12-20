@@ -3,31 +3,48 @@
 """What the NOLGIA window says after a failure, and the one button it offers.
 
 Every failure in the window shows one sentence in plain words and at most one
-button that fits: Try again for a network or server error, Sign in for a
-sign-in that ended, none where nothing can be pressed (NOL-2291, the same fix
-as the Final Cut and Adobe plugins'). `way_forward()` decides it; the window
-only shows what it returns (runtime.Controller.status_line() and
-runtime.WindowChat.view() hand it over).
+button that fits: Try again for a chat that did not load, Sign in for a
+sign-in that ended, none where the window carries on by itself (NOL-2291).
+`way_forward()` decides it; the window only shows what it returns.
 
-The cases it decides are the ones that were dead ends: the sign-in that
-ended (three ways of finding out, one sentence), the chat that did not load
-(nothing could read it again), and a reply that could not be read (its words
-said to try again, with nothing to press, while the window reads it again by
-itself). The window's other failures already said what to do and offered
-the button for it (Sign in, Send, Stop, Add credits, Open NOLGIA Agent, the
-Connected switch), or NOLGIA tries again by itself, and keep their words.
+The cases it decides are the ones that were dead ends, each in the place the
+design pass gave it (NOL-2876):
 
-The sentences take no pronoun, are in American spelling and hold no field
-name, no "API" and no "HTTP"; the network's own reason is put in plain words
-or left out, never shown raw.
+- The sign-in that ended: the top line, with the Failed sign, the sentence
+  under it and Sign in beside it (panel.connection()). The words are the
+  design pass's and the Adobe plugin's (nolgia-adobe main): "NOLGIA did not
+  accept your sign in. Sign in again." when NOLGIA refused it, "Your NOLGIA
+  sign in expired. Sign in again." when the chat found it or it ran out
+  before connecting. Signing in again goes on where the window was
+  (runtime.Controller._auth_failed() and _signed_in()).
+- The chat that did not load: the note above the box, with Try again in the
+  note's own button (ChatAction). It reads the chat again: nothing is sent
+  or charged.
+- A reply that could not be read: the same note, no button, while the
+  request line says Working: the window reads the reply again by itself.
+
+The window's other failures already said what to do and offered the button
+for it (Sign in, Resume, Send, Stop, Add credits, Open NOLGIA Agent, Allow
+NOLGIA Agent), or NOLGIA tries again by itself, and keep their words.
+
+The chat's sentences take no pronoun, are in American spelling and hold no
+field name, no "API", no "HTTP" and no status number: the number stays in the
+log (runtime.WindowChat). The network's own reason is put in plain words or
+left out, never shown raw.
 """
 
 from .core.api import ApiError, NetworkError
+from .core.chat import SIGN_IN_EXPIRED
 
 # The cases (a row of the audit in the pull request each).
 SIGN_IN_ENDED = "sign_in_ended"  # NOLGIA stopped taking the sign-in (401), or it ran out
 CHAT_LOAD = "chat_load"          # the NOLGIA Agent chat could not be read when the window connected
 CHAT_REPLY = "chat_reply"        # a reply NOLGIA Agent is working on could not be read
+
+# The ended sign-in's two sentences, the same in the Resolve and Adobe plugins: NOLGIA refused it (core/worker.py,
+# nolgia-adobe core/worker.js), or it expired (core/chat.py, nolgia-adobe core/chat.js and core/controller.js).
+SIGN_IN_REFUSED = "NOLGIA did not accept your sign in. Sign in again."
+SIGN_IN_RAN_OUT = SIGN_IN_EXPIRED  # "Your NOLGIA sign in expired. Sign in again."
 
 # The buttons, and what each does.
 TRY_AGAIN = "Try again"
@@ -71,23 +88,27 @@ def _unreached(err, then):
 def way_forward(case, err=None):
     """The sentence and the button for a failure in the NOLGIA window.
 
-    `case` is SIGN_IN_ENDED, CHAT_LOAD or CHAT_REPLY; `err` is what failed
-    (core/api.py's NetworkError or ApiError, or any other exception).
-    Returns {"text": one sentence, "button": TRY_AGAIN, SIGN_IN or None,
+    `case` is SIGN_IN_ENDED, CHAT_LOAD or CHAT_REPLY. For the chat's cases
+    `err` is what failed (core/api.py's NetworkError or ApiError, or any
+    other exception). For SIGN_IN_ENDED it is the sentence of the part that
+    found it (core/worker.py's or core/chat.py's), or None when the window
+    found the sign-in ran out before connecting.
+    Returns {"text": the sentence, "button": TRY_AGAIN, SIGN_IN or None,
     "do": what the button does (DO_*) or None}.
     """
     if case == SIGN_IN_ENDED:
-        return _answer("The NOLGIA sign-in has ended: sign in again, and the window goes on where it was.",
-                       SIGN_IN, DO_SIGN_IN)
+        if err is None or str(err) == SIGN_IN_RAN_OUT:
+            return _answer(SIGN_IN_RAN_OUT, SIGN_IN, DO_SIGN_IN)
+        return _answer(SIGN_IN_REFUSED, SIGN_IN, DO_SIGN_IN)
     if case == CHAT_LOAD:
         # Reading the chat again costs nothing and sends nothing, so it is
         # offered whatever stopped it.
         if isinstance(err, NetworkError):
             text = _unreached(err, "so the chat did not load.")
         elif _busy(err):
-            text = "NOLGIA could not answer just now (%d), so the chat did not load." % err.status
+            text = "NOLGIA could not answer just now, so the chat did not load."
         elif isinstance(err, ApiError):
-            text = "NOLGIA did not load the chat (%d)." % err.status
+            text = "NOLGIA did not load the chat."
         else:
             text = "The chat did not load."
         return _answer(text, TRY_AGAIN, DO_READ_CHAT_AGAIN)
@@ -97,9 +118,9 @@ def way_forward(case, err=None):
         if isinstance(err, NetworkError):
             text = _unreached(err, "and the reply shows here once the connection is back.")
         elif _busy(err):
-            text = "NOLGIA could not answer just now (%d), and the reply shows here once it does." % err.status
+            text = "NOLGIA could not answer just now, and the reply shows here once it does."
         elif isinstance(err, ApiError):
-            text = "NOLGIA did not hand over the reply just now (%d), and the window keeps asking for it." % err.status
+            text = "NOLGIA did not hand over the reply just now, and the window keeps asking for it."
         else:
             text = "The reply could not be read just now, and the window keeps asking for it."
         return _answer(text, None, None)

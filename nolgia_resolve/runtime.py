@@ -115,9 +115,16 @@ class WindowChat(AgentChat):
         self._failure = None   # (case, error, core/chat.py's words) of the newest error notice
         self._carrying = None  # the message the chat thread is sending
         self._kept = None      # a message an ended sign-in kept from NOLGIA, for the box
+        self._logged = None    # the last unread reply's reason written to the log
         super().__init__(owner, **kwargs)
+        # core/chat.py says a failure with its static method _error_text and
+        # the core calls it as self._error_text(err). This chat's own copy
+        # also keeps which failure it said, for view(). It is set on the
+        # chat, not on the class, so WindowChat._error_text stays the core's
+        # static method, safe if the core ever calls it on the class.
+        self._error_text = self._said
 
-    def _error_text(self, err):
+    def _said(self, err):
         text = AgentChat._error_text(err)
         with self._lock:
             self._failure = (self._where, err, text)
@@ -136,6 +143,16 @@ class WindowChat(AgentChat):
             super()._tick()
         finally:
             self._where = None
+        # The window's sentence leaves out what NOLGIA answered (a status
+        # number); the log keeps it, once for each new reason.
+        with self._lock:
+            failure, notice = self._failure, self.notice
+        shown = (failure is not None and failure[0] == wayforward.CHAT_REPLY and notice is not None
+                 and notice.get("text") == failure[2])
+        said = "Chat: a reply could not be read (%s)." % failure[1] if shown else None
+        if said is not None and said != self._logged:
+            self.owner.log(said)
+        self._logged = said
 
     def view(self):
         out = super().view()
@@ -233,8 +250,9 @@ class Controller:
         self.on_approval = None  # set by the window: called with each new request
         self.resolve_gone = False
         self.chat = WindowChat(self)
-        # Whether Connected was on when NOLGIA stopped taking the sign-in
-        # (None: it has not ended): signing in again leaves it as it was.
+        # Whether NOLGIA was connected (not Paused) when NOLGIA stopped taking
+        # the sign-in (None: it has not ended): signing in again leaves it as
+        # it was.
         self._resume_connected = None
         self.stalls = []
         self._tick_done_at = None
@@ -343,7 +361,8 @@ class Controller:
             return "Waiting for you to approve a request."
         if self.worker is not None:
             if self.worker.state == Status.SIGNED_OUT:
-                return wayforward.way_forward(wayforward.SIGN_IN_ENDED)["text"]
+                # The worker's own sentence, as the top line shows it (panel.connection()), never "Switching off...".
+                return wayforward.way_forward(wayforward.SIGN_IN_ENDED, self.worker.status_text)["text"]
             busy = self.worker.busy_with
             if busy and self.worker.state == Status.CONNECTED:
                 item = next((i for i in self.activity.items() if i["id"] == busy), None)
@@ -476,12 +495,15 @@ class Controller:
 
     def _auth_failed(self, text):
         """NOLGIA stopped taking the sign-in (the worker's or the chat's 401):
-        back to Sign in. The chat stays remembered and comes back after
-        signing in again, the switches stay as they are, and Connected comes
-        back as it was (the first refusal decides, before disconnect() saves
-        it as off)."""
+        back to Sign in, with the Failed sign and the sentence of the part
+        that found it on the top line (wayforward.py). The chat stays
+        remembered and comes back after signing in again, the switches stay
+        as they are, and the connection comes back as it was, Connected or
+        Paused (the first refusal decides, before disconnect() saves it as
+        off)."""
         self.clean_exit = False
-        if self._resume_connected is None:
+        first = self._resume_connected is None
+        if first:
             self._resume_connected = bool(self.settings.get("connected")) if self.has_window else True
         if self.env_token:
             self.env_token = None
@@ -489,8 +511,10 @@ class Controller:
             self.settings.update(token="", account_email="", token_expires_at=0.0)
         self.chat.reset(forget=False)
         self.disconnect()
-        self.log("The sign-in ended (%s)." % text)
-        self.message = wayforward.way_forward(wayforward.SIGN_IN_ENDED)["text"]
+        if first or not self.message:
+            # The worker and the chat may both find it: the first one's sentence stays.
+            self.message = wayforward.way_forward(wayforward.SIGN_IN_ENDED, text)["text"]
+            self.log("The sign in ended: %s" % self.message)
 
     # ------------------------------------------------------------ sign in
 
@@ -560,7 +584,7 @@ class Controller:
         self.chat.reset(forget=False)
         resume, self._resume_connected = self._resume_connected, None
         if resume is False:
-            # The sign-in ended while Connected was off: it stays off.
+            # The sign-in ended while NOLGIA was Paused: it stays Paused.
             self.message = ""
             self.bump()
             return
