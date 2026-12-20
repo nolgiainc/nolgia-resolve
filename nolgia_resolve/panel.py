@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from . import bringback, cando, chatview, signs, style
+from . import bringback, cando, chatview, signs, style, wayforward
 from . import progress as progress_module
 from .core import AGENT_URL
 from .core.worker import Status
@@ -858,7 +858,8 @@ class Panel:
         notice = view["notice"]
         if notice:
             action = notice.get("action") or {}
-            return {"text": notice["text"], "label": action.get("label") or "", "url": action.get("url"), "fix": False}
+            return {"text": notice["text"], "label": action.get("label") or "", "url": action.get("url"),
+                    "do": action.get("do"), "fix": False}
         return None
 
     def _on_chat_action(self, ev):
@@ -867,6 +868,8 @@ class Panel:
             return
         if notice["fix"]:
             self.controller.fix_chat_blocker()
+        elif notice.get("do") == wayforward.DO_READ_CHAT_AGAIN:
+            self.controller.chat.read_again()
         elif notice.get("url"):
             self._open(notice["url"])
 

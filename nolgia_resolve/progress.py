@@ -31,6 +31,7 @@ import re
 import threading
 import time
 
+from . import wayforward
 from .core.chat import failure_text, format_reply
 from .core.commands import ActivityLog
 
@@ -144,6 +145,7 @@ class Request(object):
         # A chat turn: the message, NOLGIA's id of its reply, and how the
         # reply ended (None while it runs; "complete", "failed",
         # "interrupted", "refused" when NOLGIA did not take the message,
+        # "signed_out" when the sign-in ended while it was on its way,
         # "gone" when the chat was started again before it answered).
         self.text = ""
         self.agent_id = None
@@ -253,6 +255,13 @@ class Progress(object):
         first), `sending` its `sending`, read before `rows`."""
         with self._lock:
             now = self.clock()
+            kept = isinstance(view, dict) and bool(view.get("kept_for_sign_in"))
+            last = self._requests[-1] if self._requests else None
+            if kept and last is not None and last.source == CHAT and last.reply == "refused":
+                # The chat thread ends the send a moment before it says the
+                # sign-in ended: a look in between took it for a refusal.
+                last.reply = "signed_out"
+                self.version += 1
             by_id = {r.get("id"): r for r in rows if isinstance(r, dict)}
             pending = [r for r in rows if isinstance(r, dict) and r.get("role") == "agent"
                        and r.get("status") == "pending"]
@@ -268,7 +277,9 @@ class Progress(object):
                 else:
                     # NOLGIA did not take it: the box has the message back and
                     # the notice says why (or a turn started elsewhere runs).
-                    self._end_chat(request, "refused", now)
+                    # The sign-in ended meanwhile: the message waits for Sign
+                    # in, and the box and the note are hidden till then.
+                    self._end_chat(request, "signed_out" if kept else "refused", now)
                     request = None
             if request is None and pending and pending[-1].get("id") not in self._seen_replies:
                 # A turn this window did not send: running when the window
@@ -287,6 +298,11 @@ class Progress(object):
             if request is None:
                 return
             row = by_id.get(request.agent_id)
+            if row is None and isinstance(view, dict) and view.get("loaded") is False:
+                # The chat is being read again (the sign-in ended, and the
+                # chat comes back after signing in again, NOL-2291): the
+                # reply goes on on NOLGIA, so the request waits for it.
+                return
             if row is None:
                 self._end_chat(request, "gone", now)
                 return
@@ -371,7 +387,7 @@ class Progress(object):
         if request.source == CHAT:
             if request.reply is None:
                 return WORKING
-            if request.reply in ("failed", "refused"):
+            if request.reply in ("failed", "refused", "signed_out"):
                 return FAILED
             if request.reply in ("interrupted", "gone"):
                 return STOPPED
@@ -452,6 +468,8 @@ class Progress(object):
         if state == FAILED:
             if request.source == CHAT and request.reply == "refused":
                 return ": your message was not sent. It is back in the box, and the note below says why."
+            if request.source == CHAT and request.reply == "signed_out":
+                return ": " + _lower_first(wayforward.way_forward(wayforward.SEND_SIGN_IN_ENDED)["text"])
             if request.source == CHAT:
                 said = request.failure or "NOLGIA Agent could not finish this."
                 if request.error_code not in ("insufficient_credits", "access_denied"):
