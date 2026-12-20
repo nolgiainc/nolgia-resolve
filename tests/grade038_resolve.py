@@ -94,6 +94,8 @@ from nolgia_resolve import ops
 asked = ops.Ops.grade_approval
 def grade_approval(self, command):
     request = asked(self, command)
+    if request is None:  # a command that asks nothing (inspect, looks)
+        return None
     with open(sys.argv[2], "a", encoding="utf-8") as handle:
         handle.write(json.dumps({"kind": command.kind, "id": command.id, "title": request.title,
                                  "lines": list(request.lines)}) + "\n")
