@@ -452,11 +452,9 @@ the project since it was last saved.
   on made-up clips (`tests/grade038_resolve.py`), not on footage and not on
   macOS. The exposure kept for a clip more than a stop from its hero's, and
   a clip's own hue bands and sky, were checked against the unit tests'
-  stand-in Resolve and offline only.
-  SKY
-  takes row 0 as the top of the frame: Blackmagic's DCTL README does not say
-  which way `p_Y` runs, and the run in
-  Resolve for 0.3.6 darkened the sky, not the ground. While a grade
+  stand-in Resolve and offline only. SKY takes row 0 as the top of the
+  frame: Blackmagic's DCTL README does not say which way `p_Y` runs, and the
+  run in Resolve for 0.3.6 darkened the sky, not the ground. While a grade
   runs (a few seconds a clip) the NOLGIA window does not answer.
 - LUTs on the computer (0.3.1): DaVinci Resolve 21.1.1 stops with an "Error
   Processing DaVinci CTL" dialog, which holds Resolve until someone clicks OK,
@@ -556,6 +554,33 @@ the project since it was last saved.
   stays as it was before 0.2.3.
 
 ## Tested on
+
+0.3.8 (December 20, 2026): the grade work held since 0.3.6. `scenes` grades
+each place on the timeline against its own hero in one call, with one approval
+and one report. A clip whose level sits more than a stop from its hero's (or
+from the median of its clips) is taken as shot in another light: its exposure
+is kept and it is named for you, where 0.3.7 moved it. A skin reading sets a
+level only when the clip's key agrees. `per_clip` gives a shot its own
+exposure and balance trims, hue bands and sky in the same call, and
+`balance_trim` trims a clip's white balance. `grain` (off unless asked) is
+Fusion's own Film Grain under the whole grade; `"light"` is for Rec.709 clips
+and is refused on log. A warm or cool cast between two shots of one scene is
+now checked against the whole picture and mostly taken back. Fixed from 0.3.7:
+the first grade of a DJI D-Log M clip with its maker's LUT left CST IN without
+effect. Unit tests (691) on Python 3.9 and 3.14. Run in DaVinci Resolve Studio
+21.1.1 on Windows 11 on made-up clips with a stand-in NOLGIA: scenes, a shot's
+own settings, grain and the cast check (11 of 11: two scenes graded to their
+own heroes under one approval, trims read back within 0.007 stop, grain at
+strength 0.0100, light grain on an S-Log3 clip refused, a cast's spread
+between shots from 0.518 stop to 0.018); then 0.3.7's own kits again: camera
+detection (12 of 12, the D-Log M clip 0.90 levels from its LUT where 0.3.7 was
+37.78 off), black bars (8 of 8), the exposure hint (12 of 12), output gamma
+(13 of 13) and the reference match (18 of 18). The `fx` kit scored 10 of 13,
+the same as 0.3.7: its made-up S-Log3 chart reads as not log. A clip's own hue
+bands and sky, the exposure kept for another light, and scenes on log cameras
+other than S-Log3 ran in unit tests only. Not run: a Mac, real camera footage,
+Linux, Resolve versions other than 21.1.1, a person's Grade clips click, and
+NOLGIA Agent driving this build in a live turn.
 
 0.3.7 (December 19, 2026): the fixes and requests from a tester's call. CST IN
 and CST OUT are now DaVinci Resolve's own Color Space Transform (`transform:
