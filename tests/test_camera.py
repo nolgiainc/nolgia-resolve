@@ -390,6 +390,23 @@ class GradeTest(Folder):
         self.assertEqual(out["cst_out"]["node"], "Color Space Transform: DaVinci Wide Gamut / Intermediate to Rec.709, "
                                                  "Gamma 2.4")
 
+    def test_a_makers_dctl_written_in_the_call_is_in_resolves_lut_list_before_it_is_used(self):
+        # NOL-2942: DaVinci Resolve 21.1.1 reads a node's DCTL from its LUT list. A maker's DCTL written after the
+        # call's refresh was not in it, and CST IN passed the picture through with no error (37.78 levels off the
+        # maker's LUT, read back on Windows). The DCTL is written, then the list refreshed, then the nodes laid.
+        item = self.clip("DJI_0002.MP4", 0, "dlog", {"Gamma Notes": "D-Log M"})
+        ops = self.ops(item)
+        path = os.path.join(self.dir, "DJI D-Log M to Rec.709 TEST.cube")
+        cube(path)
+        self.luts = [entry(path, userluts.YOURS, "")]
+        dctl = os.path.join(self.dir, "root", "NOLGIA Grade", "CST IN", "Maker LUTs", "DJI D-Log M to Rec.709 TEST.dctl")
+        seen = []  # at each refresh: (the maker's DCTL is on disk, nodes laid on the clip yet)
+        ops.RefreshLUTList = lambda: seen.append((os.path.exists(dctl), any(n.get("label") for n in item.nodes)))
+        out = engine.Grader(ops).run(engine.validate_args({"correct": False}))
+        self.assertEqual(out["clips"][0]["camera"], "dlogm")
+        self.assertTrue(os.path.exists(dctl))
+        self.assertIn((True, False), seen, seen)
+
     def test_a_log_nolgia_cannot_convert_is_refused_by_name(self):
         ops = self.ops(self.clip("A.mov", 0, "slog3", {"Gamma Notes": "S-Log2"}))
         with self.assertRaises(CommandError) as caught:

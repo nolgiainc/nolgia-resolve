@@ -1925,6 +1925,10 @@ class Grader(object):
             refused = self.camera_refusal(answers, clips)
             if refused is None:
                 self.maker_cst_in = self.maker_luts(answers, args)
+                if self.maker_cst_in:
+                    # A maker's DCTL written now is not in DaVinci Resolve's LUT list yet, and a node whose DCTL is
+                    # not in the list passes its picture through with no error (Resolve 21.1.1 on Windows).
+                    call(project, "RefreshLUTList")
                 missing = sorted(set(a["camera"] for a in answers.values() if a.get("camera") in K.MAKER_LUTS)
                                  - set(self.maker_cst_in))
                 if missing:
