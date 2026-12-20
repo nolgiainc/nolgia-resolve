@@ -17,7 +17,9 @@ jobs:
   tests:
     name: Unit tests (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04 # ubuntu-latest (26.04) no longer offers Python 3.9, the oldest the plugin is tested on
-    timeout-minutes: 15
+    # 0.3.8's grade tests (scenes, a shot's own settings, grain, the witness) add about 5 minutes: Python 3.14 took
+    # 12 minutes 47 and Python 3.9 went past 15 on the PR that brought them (NOL-2942).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
