@@ -750,7 +750,9 @@ class Ops:
         """A grade that changes clips (apply, look, fx) waits for the person's Approve, whoever sent it."""
         if command.args.get("action") not in ("apply", "look", "fx"):
             return None
-        title, lines = grading_engine.describe(command.args, command.caller_label)
+        # With `grain`, the clips' Fusion compositions are read first, so the person reads which clips are left.
+        fusion = grading_engine.Grader(self, self.log).grain_survey(command.args) if command.args.get("grain") else None
+        title, lines = grading_engine.describe(command.args, command.caller_label, fusion=fusion)
         return ApprovalRequest(
             title, lines,
             headless_error="Grading clips needs the person's OK in the NOLGIA window, and DaVinci Resolve has no "
@@ -770,6 +772,15 @@ class Ops:
     def do_grade_ref(self, args, prepared, command):
         """grade matched to reference pictures (`reference`, NOL-2878): the kind NOLGIA's API sends when `reference`
         is given. Its own kind, so an older plugin, which would grade without the match, refuses it by kind."""
+        return grading_engine.Grader(self, self.log).run(args)
+
+    def do_grade_scenes(self, args, prepared, command):
+        """grade with every field, `lut` and `reference` too: the kind NOLGIA's API sends when `scenes`, `per_clip`,
+        `balance_trim` or `grain` is given (0.3.8), with or without `reference`. Its own kind, as grade_lut is, so the
+        API sends such a call only to a plugin that has it: a plugin from 0.3.0 to 0.3.7 does not list the kind, and
+        the API refuses the command before it is queued, instead of that plugin grading the call without the fields
+        it does not know (0.3.7 has grade_ref, so a call with `reference` and one of these fields must not go as
+        grade_ref)."""
         return grading_engine.Grader(self, self.log).run(args)
 
     def do_grade_fx(self, args, prepared, command):

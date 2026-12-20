@@ -493,7 +493,7 @@ class Controller:
             return self.ops.open_approval(command)
         if command.kind == "dit":
             return self.ops.dit_approval(command, ticket.prepared)
-        if command.kind in ("grade", "grade_lut", "grade_fx", "grade_ref"):
+        if command.kind in ("grade", "grade_lut", "grade_fx", "grade_ref", "grade_scenes"):
             return self.ops.grade_approval(command)
         return None
 

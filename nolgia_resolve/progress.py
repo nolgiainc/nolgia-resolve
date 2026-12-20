@@ -89,17 +89,17 @@ DOING = {"info": "reading the project", "run": "running code", "preview": "makin
          "import_asset": "bringing a file in", "export": "exporting", "save": "saving the project",
          "open": "opening a project", "dit": "copying camera media", "grade": "grading clips",
          "grade_lut": "grading clips with a LUT", "grade_fx": "setting up effects",
-         "grade_ref": "grading clips to match pictures"}
+         "grade_ref": "grading clips to match pictures", "grade_scenes": "grading clips"}
 DONE = {"info": "read the project", "run": "ran code", "preview": "made a preview still",
         "import_asset": "brought a file in", "export": "exported the timeline", "save": "saved the project",
         "open": "opened a project", "dit": "copied camera media", "grade": "graded clips",
         "grade_lut": "graded clips with a LUT", "grade_fx": "set up effects",
-        "grade_ref": "graded clips to match pictures"}
+        "grade_ref": "graded clips to match pictures", "grade_scenes": "graded clips"}
 NAMES = {"info": "Reading the project", "run": "Running code", "preview": "The preview",
          "import_asset": "Bringing a file in", "export": "The export", "save": "Saving the project",
          "open": "Opening a project", "dit": "Copying camera media", "grade": "Grading",
          "grade_lut": "Grading with a LUT", "grade_fx": "Setting up effects",
-         "grade_ref": "Grading to match pictures"}
+         "grade_ref": "Grading to match pictures", "grade_scenes": "Grading"}
 # What the person can do after a step failed, by where the request came from.
 WAY_FORWARD = {CHAT: "NOLGIA Agent got the error.", AGENT: "NOLGIA Agent got the error.",
                OUTSIDE: "Your agent got the error.",

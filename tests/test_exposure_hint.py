@@ -125,14 +125,16 @@ class GradeTest(unittest.TestCase):
         self.ops = FakeOps(self.root, self.items)
 
     def test_mixed_clips_each_read_with_what_its_exposure_carries(self):
-        # Evened, each moves halfway to the clips' median white (here clip D's), at most a stop: A from 3 stops dark
-        # to about 1.8 (03 EXPOSURE is an Offset in DaVinci Intermediate, exposurehint.moved), B from 1.4 to about
-        # 0.6, C from 2.6 bright to 1.6.
+        # Evened, a clip within a stop of the clips' median moves halfway to it; one further off is taken as shot in
+        # another light and keeps its exposure (NOL-2942, the one rule for a clip's level): A, 3 stops dark, and C,
+        # 2.6 bright, are kept, so each is named as shot, in the one sentence that says both.
         self.use(-3.0, -1.4, 2.6, 0.0)
         out = self.grade(clips="all")
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
         self.assertEqual([c["exposure_hint"]["about"] for c in out["clips"] if "exposure_hint" in c],
-                         ["about 1.8 stops dark", "about 1.6 stops bright"])
+                         ["about 3 stops dark", "about 2.6 stops bright"])
+        self.assertEqual([c["exposure_hint"].get("kept") for c in out["clips"] if "exposure_hint" in c],
+                         ["another light", "another light"])
         for clip, made in zip(out["clips"], (-3.0, -1.4, 2.6, 0.0)):
             key = EH.MIDDLE_GRAY * 2 ** made
             level = EH.as_shot(EH.moved(key, clip["exposure_stops"]))
@@ -146,14 +148,17 @@ class GradeTest(unittest.TestCase):
                 self.assertNotIn("exposure_hint", clip, clip["clip"])
         lines = out["exposure_hint"]["say"].split("\n")
         self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("Clip 1 (A_SLOG3.mov) kept its exposure: its level sits 3.00 stops "
+                                            "under the clips' median, so it is taken as shot in another light, and it "
+                                            "is about 3 stops dark against middle gray;"), lines[0])
         self.assertTrue(lines[2].startswith("Nothing was moved for them."))
-        # Not evened (exposure "keep"), each is named as shot. Evened in the default four, none is.
+        # Not evened (exposure "keep"), each is named as shot.
         out = self.grade(clips="all", exposure="keep")
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
         self.assertEqual(out["clips"][1]["exposure_stops"], 0.0)
         self.use(-2.0, -1.4, 1.6, 0.0)
-        out = self.grade(clips="all")
-        self.assertNotIn("exposure_hint", out)
+        out = self.grade(clips="all")  # A and C more than a stop from the median: kept, and named as shot
+        self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
         out = self.grade(clips="all", exposure="keep")
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
 
@@ -182,8 +187,12 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(out["clips"][0]["exposure_hint"]["grade_with"]["exposure_trim"], 1.8)
 
     def test_a_hero_and_a_reference_add_their_words(self):
-        out = self.grade(clips="all", match=1)  # every clip taken to the dark hero's level (at most 2 stops)
-        self.assertEqual(out["exposure_hint"]["clips"], [1, 2, 4])
+        # Taken to the dark hero's level: B (0.6 stop over it); C (3.6 stops over) and D (2 over) are in another
+        # light and keep their exposure (NOL-2942), so C is named as shot, 1.6 bright, and D, at middle gray, is not.
+        out = self.grade(clips="all", match=1)
+        self.assertEqual(out["exposure_hint"]["clips"], [1, 2, 3])
+        self.assertEqual([c.get("exposure_kept", {}).get("why") for c in out["clips"]],
+                         [None, None, "another light", "another light"])
         self.assertIn("not to clip 1's", out["exposure_hint"]["say"])
         self.assertNotIn("REF TONE", out["exposure_hint"]["say"])
 
@@ -200,7 +209,7 @@ class GradeTest(unittest.TestCase):
         self.assertEqual([item.events for item in self.items], before)  # no node switched, applied or exported
         clips = {c["clip"]: c for c in out["clips"]}
         self.assertEqual(out["exposure_hint"]["clips"], [1, 3])
-        self.assertEqual(clips[1]["exposure_hint"]["about"], "about 1.8 stops dark")  # evened up a stop
+        self.assertEqual(clips[1]["exposure_hint"]["about"], "about 3 stops dark")  # kept as shot (another light)
         self.assertIn("NOLGIA's grade that made this color version", clips[1]["exposure_hint"]["from"])
         self.assertNotIn("exposure_hint", clips[2])
         # The person's own version: the level kept is the NOLGIA version's, so nothing is said.
