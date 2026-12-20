@@ -47,6 +47,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import e2e_output_gamma as G  # noqa: E402
 import e2e_resolve as E  # noqa: E402
 import pictures_resolve as pr  # noqa: E402
 import reference_match_resolve as RMK  # noqa: E402
@@ -230,6 +231,11 @@ def main():
         assert free >= MIN_FREE_MB, "only %d MB free in Windows: not starting DaVinci Resolve" % free
         assert not host.resolve_running(), "DaVinci Resolve is already open: this proof starts its own"
         state["resolve_proc"] = host.start_resolve(os.path.join(work, "resolve.log"))
+        end_at = time.time() + 60
+        while not state.get("pids") and time.time() < end_at:  # the Windows ids of the Resolve this run started
+            time.sleep(2)
+            state["pids"] = G.resolve_pids(host)
+        numbers["resolve_pids"] = state.get("pids")
         end_at = time.time() + 240
         probe = {}
         while time.time() < end_at:
@@ -268,10 +274,19 @@ def main():
         try:
             state["resolve_proc"].wait(timeout=120)
         except subprocess.TimeoutExpired:
-            state["resolve_proc"].kill()
+            pass
         end_at = time.time() + 60
         while host.resolve_running() and time.time() < end_at:
             time.sleep(2)
+        if host.resolve_running() and state.get("pids"):
+            for pid in state["pids"]:  # only the Resolve this run started
+                subprocess.run(["cmd.exe", "/c", "taskkill /PID %d /T /F" % pid], capture_output=True, cwd="/mnt/c",
+                               timeout=60)
+            time.sleep(5)
+            numbers["resolve_ended_by_id"] = state["pids"]
+            assert not host.resolve_running(), "Resolve.exe is still running after its id was ended"
+            raise AssertionError("Resolve did not quit; ended the Resolve this run started (%s) by its id"
+                                 % ", ".join(str(p) for p in state["pids"]))
         assert not host.resolve_running(), "Resolve.exe is still running"
         numbers["resolve_gone"] = True
 
