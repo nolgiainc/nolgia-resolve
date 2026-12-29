@@ -45,6 +45,11 @@ returns the traceback.
 
 ## While working
 
+- Reach DaVinci Resolve only through these NOLGIA tools. Never drive it from outside the
+  plugin: no AppleScript or `osascript`, no COM, no Windows UI automation, no
+  simulated keystrokes or clicks, and not Resolve's scripting module run from a terminal (`DaVinciResolveScript`). Those skip the
+  person's Activity list, "Ask before running code" and the plugin's error
+  handling, and a bad call that way can crash DaVinci Resolve and lose unsaved work.
 - Work in small steps: one `nolgia_app_run` per logical step, each returning a
   short summary in `result` (bin, timeline, clip and node names, counts, frame
   numbers, what each call returned). Resolve objects cannot be kept between
@@ -181,7 +186,7 @@ returns the traceback.
   `color_preset: "<slug>"` installs the stock's `.cube` LUT into the `NOLGIA`
   folder of Resolve's LUT folder for this person, refreshes Resolve's LUT list,
   and answers the path Resolve lists it under (`lut`, such as
-  `NOLGIA/Kodak Portra 400.cube`). Installing a LUT is free.
+  `NOLGIA/Kodak Portra 400.cube`). Installing a LUT adds no generation cost.
 - Missing shots, stills, music and sound: make them with `nolgia_text_to_video`,
   `nolgia_image_to_video`, `nolgia_text_to_image` or `nolgia_text_to_audio` and
   bring them in with `nolgia_app_import` (into the `NOLGIA imports` bin, or a
@@ -189,7 +194,7 @@ returns the traceback.
   `append: true` puts them on the end of the current timeline).
 - These generations cost credits: say what you are about to make and roughly
   what it costs (read it from the tool's estimate) before you run it. Work in
-  Resolve itself, previews and renders included, is free.
+  Resolve itself, previews and renders included, adds no generation cost.
 
 ## Finishing
 
