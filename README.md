@@ -115,6 +115,34 @@ Blender plugin's (it runs on its own thread and never calls Resolve); how the
 window shows it is [`nolgia_resolve/chatview.py`](nolgia_resolve/chatview.py)
 and [`nolgia_resolve/panel.py`](nolgia_resolve/panel.py).
 
+## When something goes wrong
+
+A failure shows as one plain sentence in the NOLGIA window, with at most one
+button. The button is the thing to do next. Where there is no button, NOLGIA
+tries again by itself. The sentence never holds a status number or a system
+error.
+
+| What happened | The window says | The button |
+|---|---|---|
+| NOLGIA no longer takes your sign in | "NOLGIA did not accept your sign in. Sign in again." | Sign in |
+| Your sign in ran out | "Your NOLGIA sign in expired. Sign in again." | Sign in |
+| The sign in ended while a message was on its way | "The message was not sent because the sign in ended. Signing in again puts it back in the box." | Sign in, on the top line |
+| The chat did not load because this computer is offline | "NOLGIA could not be reached (this computer is not online), so the chat did not load." | Try again |
+| The chat did not load because NOLGIA was busy | "NOLGIA could not answer just now, so the chat did not load." | Try again |
+| A reply could not be read for a moment | "NOLGIA could not answer just now, and the reply shows here once it does." | None: the window reads it again by itself |
+| The connection dropped | "Cannot reach NOLGIA (the connection broke). Trying again in 5 s." | None: the window connects again by itself |
+
+- **Try again** only reads the chat again. It sends nothing and costs nothing.
+- **The reason in brackets** is one of these: this computer is not online, no
+  answer in time, the connection was refused, the connection broke, or the
+  secure connection could not be checked. When the plugin does not know the
+  reason, it leaves the brackets out.
+- **A command that failed** says what failed on the line under the chat. Show
+  details lists the command with its error.
+- **For support:** the status number and the system's own error are in
+  `nolgia.log`, in the NOLGIA folder named under Settings. It never holds
+  your sign in.
+
 ## Colour grading
 
 NOLGIA grades in Resolve the way colourists do, and it costs no NOLGIA
