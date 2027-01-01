@@ -115,7 +115,6 @@ class WindowChat(AgentChat):
         self._failure = None   # (case, error, core/chat.py's words) of the newest error notice
         self._carrying = None  # the message the chat thread is sending
         self._kept = None      # a message an ended sign-in kept from NOLGIA, for the box
-        self._logged = None    # the last unread reply's reason written to the log
         super().__init__(owner, **kwargs)
         # core/chat.py says a failure with its static method _error_text and
         # the core calls it as self._error_text(err). This chat's own copy
@@ -143,16 +142,6 @@ class WindowChat(AgentChat):
             super()._tick()
         finally:
             self._where = None
-        # The window's sentence leaves out what NOLGIA answered (a status
-        # number); the log keeps it, once for each new reason.
-        with self._lock:
-            failure, notice = self._failure, self.notice
-        shown = (failure is not None and failure[0] == wayforward.CHAT_REPLY and notice is not None
-                 and notice.get("text") == failure[2])
-        said = "Chat: a reply could not be read (%s)." % failure[1] if shown else None
-        if said is not None and said != self._logged:
-            self.owner.log(said)
-        self._logged = said
 
     def view(self):
         out = super().view()
@@ -550,10 +539,12 @@ class Controller:
                 self.events.put(lambda: self._login_over(state, ""))
             except LoginError as err:
                 message = str(err)
+                if err.__cause__ is not None:  # the status number or the system's error, for the log only
+                    self.log("The sign in did not work: %s" % err.__cause__)
                 self.events.put(lambda: self._login_over(state, message))
             except Exception as err:
-                message = "Sign in failed: %s" % err
-                self.events.put(lambda: self._login_over(state, message))
+                self.log("The sign in did not work: %r" % err)
+                self.events.put(lambda: self._login_over(state, "Sign in failed. Try again."))
 
         threading.Thread(target=flow, name="nolgia-sign-in", daemon=True).start()
         self.bump()

@@ -6,8 +6,9 @@
 WSL), against the mock API. The six steps of the pull request's "To look at
 in Resolve", in the design pass's places (NOL-2876):
 
-1. Offline at Sign in: "Could not reach NOLGIA to sign in (...)." under Not
-   signed in, and Sign in still there.
+1. Offline at Sign in: "Could not reach NOLGIA to sign in (this computer is
+   not online)." under Not signed in, and Sign in still there. The system's
+   own error is in nolgia.log and not in the window.
 2. The chat that did not load: a remembered chat, the window opened again
    offline. The note above the box says the chat did not load, with Try
    again; back online, Try again reads the chat and the note goes.
@@ -320,7 +321,9 @@ def main():
             probe(SIGN_IN)
             got = wait_shown(lambda s: "Could not reach NOLGIA to sign in" in s["detail"], "the sign in failing", 60)
             assert got["word"] == "Not signed in" and got["status_shown"], got
-            assert got["detail"] == "Could not reach NOLGIA to sign in ([Errno 11001] getaddrinfo failed).", got
+            assert got["detail"] == "Could not reach NOLGIA to sign in (this computer is not online).", got
+            with open(os.path.join(os.path.dirname(settings_path), "nolgia.log"), encoding="utf-8") as handle:
+                assert "The sign in did not work: [Errno 11001] getaddrinfo failed" in handle.read(), "not in the log"
             assert "SignIn" in got["buttons"], got["buttons"]
             photograph("1-offline-sign-in", got)
 
@@ -392,9 +395,7 @@ def main():
             change_settings(token=token[:-1] + ("x" if token[-1] != "x" else "y"))
             open_window()
             got = wait_shown(lambda s: "SignIn" in s["buttons"] and s["word"] == "Failed", "the ended sign in", 90)
-            numbers["step4_found_by"] = got["detail"]
-            assert got["detail"] in ("NOLGIA did not accept your sign in. Sign in again.",
-                                     "Your NOLGIA sign in expired. Sign in again."), got
+            assert got["detail"] == "NOLGIA did not accept your sign in. Sign in again.", got
             assert got["sign"] == "failed" and got["status_shown"], got
             photograph("4-sign-in-ended", got)
             sign_in_and_connect()

@@ -23,6 +23,7 @@ from nolgia_resolve import panel as panel_module
 from nolgia_resolve import signs, style, wayforward
 from nolgia_resolve.core.api import ApiClient, ApiError, NetworkError, Unauthorized
 from nolgia_resolve.core.auth import Token
+from nolgia_resolve.core import chat as chat_module
 from nolgia_resolve.core.chat import AgentChat
 from nolgia_resolve.runtime import Controller, LoginState, WindowChat
 from nolgia_resolve.settings import Settings
@@ -38,7 +39,8 @@ class Decision(unittest.TestCase):
 
     ROWS = [
         ("a sign-in NOLGIA refused, found by the connection", wayforward.SIGN_IN_ENDED, REFUSED, REFUSED, "Sign in"),
-        ("a sign-in NOLGIA refused, found by the chat", wayforward.SIGN_IN_ENDED, RAN_OUT, RAN_OUT, "Sign in"),
+        ("a sign-in NOLGIA refused, found by the chat", wayforward.SIGN_IN_ENDED, chat_module.SIGN_IN_REFUSED, REFUSED,
+         "Sign in"),
         ("a sign-in that ran out before connecting", wayforward.SIGN_IN_ENDED, None, RAN_OUT, "Sign in"),
         ("a sign-in that ended for another reason", wayforward.SIGN_IN_ENDED, "refused", REFUSED, "Sign in"),
         ("the chat did not load, offline", wayforward.CHAT_LOAD, OFFLINE,
@@ -117,7 +119,7 @@ class Decision(unittest.TestCase):
 
     def test_the_ended_sign_in_speaks_as_the_design_pass_and_the_adobe_plugin(self):
         # The design pass's top line takes the Failed sign for a sentence that says to sign in again.
-        for found_by in (REFUSED, RAN_OUT, None, Unauthorized(401, "Unauthorized")):
+        for found_by in (REFUSED, None, Unauthorized(401, "Unauthorized")):
             with self.subTest(found_by):
                 way = wayforward.way_forward(wayforward.SIGN_IN_ENDED, found_by)
                 self.assertIn(way["text"], (REFUSED, RAN_OUT))
@@ -299,11 +301,9 @@ class Window(unittest.TestCase):
             self.server.state.tokens.pop(token)
         self.tick_until(lambda: self.visible("SignIn") and self.controller.worker is None)
         # The top line: the Failed sign and word, the sentence under it, Sign in beside it. The connection or the
-        # chat may find it first; each says it in its own words (the same as the Adobe plugin's).
-        sign, word, detail = self.top_line()
-        self.assertEqual((sign, word), (signs.FAILED, "Failed"))
-        self.assertIn(detail, (REFUSED, RAN_OUT))
-        self.assertEqual(self.item("Status").Text, detail)
+        # chat may find it first; both say NOLGIA refused it, never why (a 401 does not say).
+        self.assertEqual(self.top_line(), (signs.FAILED, "Failed", REFUSED))
+        self.assertEqual(self.item("Status").Text, REFUSED)
         self.assertEqual(self.item("Connection").Text, signs.line_html(signs.FAILED, "Failed"))
         self.assertEqual(self.item("SignIn").Text, "Sign in")
         saved = Settings(self.tmp)
@@ -324,8 +324,8 @@ class Window(unittest.TestCase):
         with mock.patch.object(ApiClient, "submit_agent_message", side_effect=Unauthorized(401, "Unauthorized")):
             self.type_and_send("Cut the intro to ten seconds")
             self.tick_until(lambda: self.visible("SignIn") and self.controller.worker is None)
-        self.assertEqual(self.top_line(), (signs.FAILED, "Failed", RAN_OUT))
-        self.assertEqual(self.item("Status").Text, RAN_OUT)
+        self.assertEqual(self.top_line(), (signs.FAILED, "Failed", REFUSED))
+        self.assertEqual(self.item("Status").Text, REFUSED)
         self.assertFalse(self.visible("Box"))
         self.assertFalse(self.visible("ChatNotice"))
         # The request line (NOL-2875) says what happened to the message and points to Sign in, not to the note and
@@ -369,12 +369,14 @@ class Window(unittest.TestCase):
         self.assertEqual(progress.line()["text"], "Failed: the message was not sent because the sign in ended. "
                                                   "Signing in again puts it back in the box.")
 
-    def test_the_first_part_to_find_it_keeps_its_sentence(self):
+    def test_a_sign_in_that_ran_out_keeps_its_sentence_when_a_refusal_comes_after_it(self):
         self.sign_in()
-        self.controller.auth_failed(RAN_OUT)       # the chat found it
+        self.controller.auth_failed(REFUSED)       # the chat found it
         self.controller.tick()
-        self.controller._auth_failed(REFUSED)      # then the connection, a moment later
-        self.assertEqual(self.controller.message, RAN_OUT)
+        self.assertEqual(self.controller.message, REFUSED)
+        self.controller.message = RAN_OUT          # its own end time passed (connect() says so)
+        self.controller._auth_failed(REFUSED)      # then the connection's refusal, a moment later
+        self.assertEqual(self.controller.message, RAN_OUT, "the first sentence stays")
 
     def test_a_sign_in_that_ran_out_before_connecting_says_the_same(self):
         Settings(self.tmp).update(token="nol_old", token_api_url=self.server.base_url, token_expires_at=1.0,
@@ -392,11 +394,11 @@ class Window(unittest.TestCase):
         Settings(self.tmp).update(token="nol_old", token_api_url=self.server.base_url, connected=False)
         self.controller.shutdown(wait=5)
         self.open_window()
-        self.controller.auth_failed(RAN_OUT)
+        self.controller.auth_failed(REFUSED)
         self.controller.tick()
         self.assertFalse(self.controller.signed_in)
-        self.assertEqual(self.controller.status_line(), RAN_OUT)
-        self.assertEqual(self.top_line(), (signs.FAILED, "Failed", RAN_OUT))
+        self.assertEqual(self.controller.status_line(), REFUSED)
+        self.assertEqual(self.top_line(), (signs.FAILED, "Failed", REFUSED))
         state = LoginState(None)
         self.controller.login = state
         self.controller._signed_in(state, Token("nol_new", None, "test@nolgia.ai"), self.server.base_url)

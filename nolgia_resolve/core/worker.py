@@ -19,7 +19,7 @@ import time
 import traceback
 
 from . import APP, DEVICE_CLIENT_ID, PLUGIN_VERSION
-from .api import ApiError, NetworkError, Unauthorized
+from .api import SIGN_IN_REFUSED, ApiError, NetworkError, Unauthorized, answer_text, in_brackets, with_words
 from .commands import CAPABILITIES, Command, CommandError, result_body, validate
 from .mainthread import NoQuiet
 from .util import Backoff, computer_name, os_name, remember_computer_name
@@ -205,7 +205,7 @@ class BridgeWorker:
     def _auth_failed(self, err):
         with self._lock:
             self._auth_dead = True
-        text = "NOLGIA did not accept your sign in. Sign in again."
+        text = SIGN_IN_REFUSED
         self._set_status(Status.SIGNED_OUT, text)
         self.log("%s (%s)" % (text, err))
         try:
@@ -215,15 +215,22 @@ class BridgeWorker:
         self.stop()
 
     def _retry_text(self, err, delay):
+        """The top line while NOLGIA cannot be reached, for a person to read:
+        no status number and no system error. _retrying() logs those."""
         if isinstance(err, NetworkError):
-            why = "Cannot reach NOLGIA (%s)." % err
+            why = "Cannot reach NOLGIA%s." % in_brackets(err)
         elif err.status == 429:
             why = "NOLGIA asked us to slow down."
         elif err.status >= 500:
-            why = "NOLGIA is having trouble (%d)." % err.status
+            why = "NOLGIA is having trouble."
         else:
-            why = "NOLGIA refused the connection: %s" % (err.detail or err.title or err.status)
+            why = with_words("NOLGIA refused the connection", err)
         return "%s Trying again in %d s." % (why, max(1, round(delay)))
+
+    def _retrying(self, err, delay):
+        """Show that we try again, and log what the line leaves out."""
+        self._set_status(Status.RETRYING, self._retry_text(err, delay))
+        self.log("%s (%s)" % (self.status_text, err))
 
     def _retry_delay(self, err, backoff, streak):
         """How long to wait after a failed request (see NETWORK_RETRY_MAX);
@@ -268,8 +275,7 @@ class BridgeWorker:
             if delay is None:
                 self.log("The connection to NOLGIA broke (%s); trying again at once." % err)
                 return None
-            self._set_status(Status.RETRYING, self._retry_text(err, delay))
-            self.log(self.status_text)
+            self._retrying(err, delay)
             self._wake.clear()
             return lambda: self._wake.wait(delay)  # stop, or a poll that gets through, ends it early
         # The API answers the session itself; accept {"session": {...}} too.
@@ -331,14 +337,14 @@ class BridgeWorker:
                         self._session_lost(session_id)
                         continue
                     delay = err.retry_after or backoff.next()
-                    self._set_status(Status.RETRYING, self._retry_text(err, delay))
+                    self._retrying(err, delay)
                     self._wait(delay)
                     continue
                 except NetworkError as err:
                     delay = self._retry_delay(err, backoff, streak)
                     if delay is None:
                         continue  # at once, on a new connection
-                    self._set_status(Status.RETRYING, self._retry_text(err, delay))
+                    self._retrying(err, delay)
                     self._wait(delay)
                     self._wake.set()  # re-check the session as soon as we are back
                     continue
@@ -389,15 +395,25 @@ class BridgeWorker:
                 return True, self.finish(command, ticket.result), None
             return bool(ticket.ok), ticket.result, ticket.error
         except CommandError as err:
+            self._log_cause(command, err.__cause__)
             return False, err.result, str(err)
-        except Unauthorized:
+        except Unauthorized as err:
+            self._log_cause(command, err)
             return False, None, "NOLGIA did not accept the sign in while moving files."
         except NetworkError as err:
-            return False, None, "Could not reach NOLGIA while moving files (%s)." % err
+            self._log_cause(command, err)
+            return False, None, "Could not reach NOLGIA while moving files%s." % in_brackets(err)
         except ApiError as err:
-            return False, None, err.message()
+            self._log_cause(command, err)
+            return False, None, answer_text(err)
         except Exception:
             return False, None, "The NOLGIA plugin hit a bug:\n" + traceback.format_exc()
+
+    def _log_cause(self, command, err):
+        """A command's sentence leaves out the status number and the system's
+        error; the log keeps them."""
+        if isinstance(err, (ApiError, NetworkError)):
+            self.log("Command %s: %s" % (command.kind, err))
 
     def _post(self, command, ok, result, error):
         body = result_body(ok, result, error)
@@ -429,7 +445,7 @@ class BridgeWorker:
                     self.activity.update(command.id, "expired", "NOLGIA no longer has this command")
                     return
                 if err.status != 429 and err.status < 500:
-                    self.activity.update(command.id, "failed", err.message())
+                    self.activity.update(command.id, "failed", answer_text(err))
                     self.log("NOLGIA refused the result of %s: %s" % (command.kind, err.message()))
                     return
                 delay = err.retry_after or backoff.next()

@@ -16,9 +16,18 @@ import urllib.request
 
 from . import PLUGIN_VERSION, DEFAULT_API_URL
 
+# The two sentences for a sign-in that ended. A 401 says only that NOLGIA did
+# not take the sign-in, never why, so it is never called expired.
+SIGN_IN_REFUSED = "NOLGIA did not accept your sign in. Sign in again."
+SIGN_IN_EXPIRED = "Your NOLGIA sign in expired. Sign in again."  # its own end time has passed
+
 
 class ApiError(Exception):
-    """The API answered with an error status."""
+    """The API answered with an error status.
+
+    str(err), or message(), is for the log: it has the status number. A
+    person reads answer_text(err) or with_words(..., err), which leave it out.
+    """
 
     def __init__(self, status, title="", detail="", code="", retry_after=None, body=None):
         self.status = status
@@ -33,13 +42,70 @@ class ApiError(Exception):
         text = self.detail or self.title or "no details"
         return "NOLGIA answered %d: %s" % (self.status, text)
 
+    def words(self):
+        """What NOLGIA said, for a person to read, without its full stop, or
+        "". The title is the web's own name for the status ("Bad Gateway")
+        and a storage error's detail is a page of code: a person gets neither."""
+        text = self.detail.strip()
+        return "" if text.startswith("<") else text.rstrip(".")
+
 
 class Unauthorized(ApiError):
     """The token is missing, expired or revoked (401)."""
 
 
 class NetworkError(Exception):
-    """NOLGIA could not be reached (DNS, TCP, TLS or a timeout)."""
+    """NOLGIA could not be reached (DNS, TCP, TLS or a timeout).
+
+    str(err) is the system's own reason ("[Errno 11001] getaddrinfo failed").
+    It is for the log; a person reads plain_reason(err).
+    """
+
+
+# The system's reason in plain words: the first family whose words appear in
+# it, case aside. A reason with none of them is left out, never shown raw.
+PLAIN_REASONS = (
+    (("getaddrinfo", "name or service not known", "nodename nor servname", "name resolution",
+      "no address associated", "network is unreachable", "unreachable network", "no route to host"),
+     "this computer is not online"),
+    (("timed out", "timeout"), "no answer in time"),
+    (("refused",), "the connection was refused"),
+    (("reset", "forcibly closed", "closed connection", "broken pipe", "aborted", "eof occurred"),
+     "the connection broke"),
+    (("certificate", "ssl"), "the secure connection could not be checked"),
+)
+
+
+def plain_reason(err):
+    """Why NOLGIA could not be reached, in plain words, or None."""
+    text = str(err or "").lower()
+    for words, plain in PLAIN_REASONS:
+        if any(word in text for word in words):
+            return plain
+    return None
+
+
+def in_brackets(err):
+    """The plain reason to put behind "Cannot reach NOLGIA", or ""."""
+    reason = plain_reason(err)
+    return " (%s)" % reason if reason else ""
+
+
+def with_words(sentence, err):
+    """`sentence` and what NOLGIA said about it: "NOLGIA did not take the
+    file: it is too large." or only "NOLGIA did not take the file."."""
+    words = err.words()
+    return "%s: %s." % (sentence, words) if words else sentence + "."
+
+
+def answer_text(err):
+    """What an ApiError says to a person: NOLGIA's words, no status number."""
+    words = err.words()
+    if words:
+        return "NOLGIA answered: %s." % words
+    if err.status >= 500:
+        return "NOLGIA is having trouble. Try again in a moment."
+    return "NOLGIA did not accept the request."
 
 
 def normalize_base_url(url):

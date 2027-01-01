@@ -388,23 +388,28 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         self.raw_body = self.rfile.read(length) if length else b""
         self.request_id = "mock-" + secrets.token_hex(6)
-        status = 500
+        self.noted = False
         try:
             for m, pattern, fn in ROUTES:
                 match = pattern.match(parsed.path)
                 if m == method and match:
-                    status = fn(self, *match.groups()) or 200
+                    fn(self, *match.groups())
                     break
             else:
                 raise HttpError(404, "Not Found", "no route for %s %s" % (method, parsed.path))
         except HttpError as err:
-            status = err.status
             self.problem(err)
         except Exception as err:  # keep the server alive; report the bug
-            status = 500
             self.problem(HttpError(500, "Internal Server Error", "%s: %s" % (type(err).__name__, err)))
+
+    def _note(self, status):
+        """Write the request down before its answer goes out, so a test that
+        saw the answer also finds the request in `state.requests`."""
+        if self.noted:
+            return
+        self.noted = True
         with self.state.cond:
-            self.state.requests.append({"method": method, "path": parsed.path, "status": status,
+            self.state.requests.append({"method": self.command, "path": urlparse(self.path).path, "status": status,
                                         "auth": bool(self.headers.get("Authorization")), "at": now()})
             del self.state.requests[:-2000]
 
@@ -429,6 +434,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, body=None, content_type="application/json", raw=None, headers=None):
         data = raw if raw is not None else (b"" if body is None else json.dumps(body).encode("utf-8"))
+        self._note(status)
         self.send_response(status)
         if status != 204:
             self.send_header("Content-Type", content_type)
