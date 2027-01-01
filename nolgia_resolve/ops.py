@@ -21,7 +21,7 @@ import time
 from . import dit, paths, still, timecode
 from .grading import engine as grading_engine
 from .core import util
-from .core.api import ApiError, NetworkError
+from .core.api import ApiError, NetworkError, answer_text, in_brackets, with_words
 from .core.commands import CommandError
 from .core.mainthread import ApprovalRequest
 from .core.pyexec import run_python, to_jsonable
@@ -1168,7 +1168,7 @@ def prepare_import(command, api, snapshot, log=lambda m: None):
     with_matte = args.get("with_matte") is not False
     try:
         for asset_id, asset in wanted:
-            items.append(_prepare_asset(asset_id, api, snapshot, asset, with_matte=with_matte))
+            items.append(_prepare_asset(asset_id, api, snapshot, asset, with_matte=with_matte, log=log))
     except BaseException:
         for item in items:
             if item.get("temp_dir"):
@@ -1188,8 +1188,7 @@ def _project_assets(project_id, api):
             page = api.request("GET", "/assets", query=query, timeout=60).json() or {}
         except ApiError as err:
             if err.status in (400, 404):
-                raise CommandError("NOLGIA has no project %s in this account (%s)."
-                                   % (project_id, err.detail or err.title or err.status)) from None
+                raise CommandError(with_words("NOLGIA has no project %s in this account" % project_id, err)) from err
             raise
         if not cursor and (page.get("total") or 0) > MAX_PROJECT_ASSETS:
             raise CommandError("The project has %d assets; import at most %d at a time (use asset_ids)."
@@ -1229,7 +1228,18 @@ def _import_source(asset):
     return asset.get("signed_url"), asset.get("mime_type"), False
 
 
-def _prepare_asset(asset_id, api, snapshot, asset=None, with_matte=False):
+def _why_not(err):
+    """Why a file did not come, for a person to read: no status number and no system error (the log has them)."""
+    if isinstance(err, ApiError):
+        return answer_text(err)
+    if isinstance(err, NetworkError):
+        return "Could not reach NOLGIA%s." % in_brackets(err)
+    if isinstance(err, OSError):
+        return "%s." % (err.strerror or "the file could not be written")
+    return "%s." % str(err).rstrip(".")
+
+
+def _prepare_asset(asset_id, api, snapshot, asset=None, with_matte=False, log=lambda m: None):
     if not (asset or {}).get("signed_url"):
         try:
             asset = api.get_asset(asset_id)
@@ -1247,8 +1257,10 @@ def _prepare_asset(asset_id, api, snapshot, asset=None, with_matte=False):
     try:
         try:
             head = api.download(url, temp)
+        except ApiError as err:
+            raise CommandError(with_words("Could not download the asset from NOLGIA", err)) from err
         except NetworkError as err:
-            raise CommandError("Could not download the asset from NOLGIA (%s)." % err) from None
+            raise CommandError("Could not download the asset from NOLGIA%s." % in_brackets(err)) from err
         if _is_cube(name, mime, head):
             keep_temp = True  # install_lut copies it into the LUT folder, then removes it
             filename = _lut_filename(os.path.splitext(name)[0], asset_id)
@@ -1285,7 +1297,8 @@ def _prepare_asset(asset_id, api, snapshot, asset=None, with_matte=False):
                 raise CommandError("the matte is not a video")
             item["matte"] = {"asset_id": matte_id, "path": matte["path"]}
         except (CommandError, ApiError, NetworkError, OSError) as err:
-            item["matte_error"] = "The clip came in, but its matte did not (%s)." % err
+            log("The matte of asset %s did not come in: %s" % (asset_id, err.__cause__ or err))
+            item["matte_error"] = "The clip came in, but its matte did not: %s" % _why_not(err)
     return item
 
 
@@ -1530,9 +1543,9 @@ class Finisher:
                 filename=upload.get("filename"),
             )
         except ApiError as err:
-            raise CommandError("NOLGIA did not take the file: %s" % (err.detail or err.title or err.status)) from None
+            raise CommandError(with_words("NOLGIA did not take the file", err)) from err
         except NetworkError as err:
-            raise CommandError("Could not upload the file to NOLGIA (%s)." % err) from None
+            raise CommandError("Could not upload the file to NOLGIA%s." % in_brackets(err)) from err
         finally:
             shutil.rmtree(upload.get("cleanup") or "", ignore_errors=True)
         out = {"asset_id": asset.get("id")}

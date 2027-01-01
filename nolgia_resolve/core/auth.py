@@ -19,7 +19,7 @@ import time
 import urllib.parse
 
 from . import APP, DEVICE_CLIENT_ID, DEVICE_SCOPE
-from .api import ApiError, NetworkError
+from .api import ApiError, NetworkError, in_brackets, with_words
 
 
 class LoginError(Exception):
@@ -74,9 +74,9 @@ class DeviceLogin:
         try:
             data = self.api.start_device_auth(self.client_id, self.scope)
         except NetworkError as err:
-            raise LoginError("Could not reach NOLGIA to sign in (%s)." % err) from None
+            raise LoginError("Could not reach NOLGIA to sign in%s." % in_brackets(err)) from err
         except ApiError as err:
-            raise LoginError("NOLGIA did not start the sign in: %s" % (err.detail or err.title)) from None
+            raise LoginError(with_words("NOLGIA did not start the sign in", err)) from err
         prompt = DevicePrompt(data)
         self.interval = prompt.interval
         return prompt
@@ -117,7 +117,7 @@ class DeviceLogin:
                     raise LoginError("Sign in was declined in the browser.") from None
                 if err.status == 403:
                     continue
-                raise LoginError("Sign in failed: %s" % (err.detail or err.title or err.status)) from None
+                raise LoginError(with_words("Sign in failed", err)) from err
             token = (data or {}).get("access_token")
             if not token:
                 raise LoginError("NOLGIA answered without a token. Try signing in again.")

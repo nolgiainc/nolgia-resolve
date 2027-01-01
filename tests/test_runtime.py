@@ -17,6 +17,7 @@ import fake_resolve as fake
 
 from nolgia_resolve import still
 from nolgia_resolve.core import PLUGIN_VERSION
+from nolgia_resolve.core.api import ApiClient, ApiError, NetworkError
 from nolgia_resolve.core.commands import CAPABILITIES
 from nolgia_resolve.runtime import Controller
 from nolgia_resolve.settings import Settings
@@ -311,6 +312,28 @@ class SignIn(unittest.TestCase):
         Settings(self.tmp).update(token_api_url=self.server.base_url)
         ctl = Controller(fake.sample(), has_window=True, env=self.env, log=lambda m: None)
         self.assertEqual(ctl.token(), "nol_saved")
+
+    def test_a_sign_in_that_does_not_work_says_why_in_plain_words_and_the_log_keeps_the_error(self):
+        """No status number and no system error in the window (NOL-2952)."""
+        for err, words in (
+            (NetworkError("[Errno 11001] getaddrinfo failed"),
+             "Could not reach NOLGIA to sign in (this computer is not online)."),
+            (ApiError(503, "Service Unavailable"), "NOLGIA did not start the sign in."),
+            (ApiError(400, "Bad Request", "client_id is not known"),
+             "NOLGIA did not start the sign in: client_id is not known."),
+            (RuntimeError("can't start new thread"), "Sign in failed. Try again."),
+        ):
+            with self.subTest(str(err)):
+                lines = []
+                ctl = Controller(fake.sample(), has_window=True, env=self.env, log=lines.append,
+                                 open_url=lambda url: self.fail("no page to open"))
+                with mock.patch.object(ApiClient, "start_device_auth", side_effect=err):
+                    ctl.sign_in()
+                    self.tick_until(ctl, lambda: ctl.login is None)
+                self.assertEqual(ctl.status_line(), words)
+                logged = [line for line in lines if line.startswith("The sign in did not work: ")]
+                self.assertEqual(len(logged), 1, lines)
+                self.assertIn(str(err), logged[0])
 
     def test_expired_sign_in(self):
         Settings(self.tmp).update(token="nol_old", token_api_url=self.server.base_url, token_expires_at=1.0)

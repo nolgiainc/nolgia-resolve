@@ -32,7 +32,7 @@ import time
 from datetime import datetime, timezone
 
 from . import AGENT_URL, APP, BILLING_URL, COST_LINE, COST_LINE_RATE, COST_LINE_TYPICAL, COST_LINE_TYPICAL_CAP
-from .api import ApiError, NetworkError, Unauthorized
+from .api import SIGN_IN_REFUSED, ApiError, NetworkError, Unauthorized, answer_text, in_brackets
 from .mainthread import NoQuiet
 
 MAX_CHARS = 8000  # SubmitAgentMessageRequest.content
@@ -40,7 +40,6 @@ SESSION_NAME_MAX = 80
 ROWS_SHOWN = 6  # the last three turns; the sidebar stays short, the rest is on nolgia.ai
 WAKE_EVERY = 10 * 60  # seconds between wake calls, like the site's chat
 APP_NAME = "DaVinci Resolve"
-SIGN_IN_EXPIRED = "Your NOLGIA sign in expired. Sign in again."
 # A row NOLGIA filed itself (origin "background": work the Agent had started
 # finished after its reply). Its text is the Agent's instructions and the raw
 # output of that work, shell commands and all, so the chat never shows it:
@@ -300,6 +299,7 @@ class AgentChat:
         self._pending_since = {}
         self._last_wake = 0.0
         self._soon = None
+        self._unread = None  # why the newest reply could not be read, as the log has it
 
     # ------------------------------------------------------------- lifecycle
 
@@ -532,7 +532,7 @@ class AgentChat:
             if not isinstance(err, Unauthorized):
                 self.notice = {"kind": "error", "text": self._error_text(err), "action": None}
         if isinstance(err, Unauthorized):
-            self.owner.auth_failed(SIGN_IN_EXPIRED)
+            self.owner.auth_failed(SIGN_IN_REFUSED)
             return
         self.owner.log("Chat: %s" % err)
         self.owner.bump()
@@ -594,7 +594,7 @@ class AgentChat:
                 with self._lock:
                     if gen != self._generation:
                         return
-                self.owner.auth_failed(SIGN_IN_EXPIRED)
+                self.owner.auth_failed(SIGN_IN_REFUSED)
                 return
             except Exception as err:
                 failure = failure or err
@@ -612,6 +612,12 @@ class AgentChat:
                 self.notice = {"kind": "network", "text": self._error_text(failure), "action": None}
             elif self.notice and self.notice.get("kind") == "network":
                 self.notice = None
+            # The notice leaves out the status number and the system's error;
+            # the log keeps them, once for each new reason.
+            said = None if failure is None else "Chat: a reply could not be read (%s)." % failure
+            new, self._unread = said is not None and said != self._unread, said
+        if new:
+            self.owner.log(said)
         self.owner.bump()
 
     def _agent_sleeping(self):
@@ -720,7 +726,7 @@ class AgentChat:
                     return
                 self.sending = False
             if isinstance(err, Unauthorized):
-                self.owner.auth_failed(SIGN_IN_EXPIRED)
+                self.owner.auth_failed(SIGN_IN_REFUSED)
                 return
             with self._lock:
                 # A turn started elsewhere (this chat on nolgia.ai) is still
@@ -799,9 +805,9 @@ class AgentChat:
     @staticmethod
     def _error_text(err):
         if isinstance(err, NetworkError):
-            return "NOLGIA could not be reached (%s). Check your connection and try again." % err
+            return "NOLGIA could not be reached%s. Check your connection and try again." % in_brackets(err)
         if isinstance(err, ApiError):
-            return "NOLGIA answered: %s." % (err.detail or err.title or "error %d" % err.status)
+            return answer_text(err)
         return "Something went wrong: %s." % err
 
     def take_restore(self):
@@ -834,6 +840,7 @@ class AgentChat:
             with self._lock:
                 if gen == self._generation:
                     self.notice = {"kind": "error", "text": self._error_text(err), "action": None}
+            self.owner.log("Chat: could not stop the turn (%s)." % err)
         with self._lock:
             if gen != self._generation:
                 return

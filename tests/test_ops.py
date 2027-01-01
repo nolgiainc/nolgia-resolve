@@ -12,6 +12,7 @@ import fake_resolve as fake
 
 from nolgia_resolve import ops as ops_module
 from nolgia_resolve import still
+from nolgia_resolve.core.api import ApiError, NetworkError
 from nolgia_resolve.core.commands import Command, CommandError, validate
 
 
@@ -654,7 +655,59 @@ class PrepareImport(unittest.TestCase):
         api.get_asset = lambda asset_id: dict(assets[asset_id], id=asset_id)
         broken = ops_module.prepare_import(command("import_asset", {"asset_id": "r1"}), api, {})["items"][0]
         self.assertNotIn("matte", broken)
-        self.assertIn("matte did not", broken["matte_error"])
+        self.assertEqual(broken["matte_error"], "The clip came in, but its matte did not: the matte is not a video.")
+
+    def test_a_file_that_does_not_come_says_why_in_plain_words_and_the_log_keeps_the_error(self):
+        """No status number and no system error in what the person reads
+        (NOL-2952): of the clip itself, and of the matte beside it."""
+        offline = NetworkError("[Errno 11001] getaddrinfo failed")
+        expired = ApiError(403, "Download failed", "<?xml version='1.0'?><Error><Code>ExpiredToken</Code></Error>")
+        asset = {"signed_url": "clip", "display_name": "Walk", "mime_type": "video/mp4", "matte_layer_asset_id": "m1"}
+        mp4 = b"\x00\x00\x00\x18ftypmp42"
+
+        def failing(url, err):
+            def data(asked):
+                if asked == url:
+                    raise err
+                return mp4
+            api = self.api(asset, data)
+            api.get_asset = lambda asset_id: dict(asset, id=asset_id, signed_url="matte" if asset_id == "m1" else "clip")
+            return api
+        cmd = command("import_asset", {"asset_id": "r1"})
+        for err, words in ((offline, "Could not download the asset from NOLGIA (this computer is not online)."),
+                           (expired, "Could not download the asset from NOLGIA.")):
+            with self.subTest("the clip", error=str(err)):
+                with self.assertRaises(CommandError) as said:
+                    ops_module.prepare_import(cmd, failing("clip", err), {})
+                self.assertEqual(str(said.exception), words)
+                self.assertIs(said.exception.__cause__, err, "core/worker.py logs it")
+            with self.subTest("its matte", error=str(err)):
+                lines = []
+                item = ops_module.prepare_import(cmd, failing("matte", err), {}, lines.append)["items"][0]
+                self.assertEqual(item["matte_error"], "The clip came in, but its matte did not: " + words)
+                self.assertEqual(lines, ["The matte of asset r1 did not come in: %s" % err])
+        full = OSError(28, "No space left on device", "walk.mp4")
+        self.assertEqual(ops_module._why_not(full), "No space left on device.")
+        self.assertEqual(ops_module._why_not(offline), "Could not reach NOLGIA (this computer is not online).")
+        self.assertEqual(ops_module._why_not(ApiError(404, "Not Found", "asset not found")),
+                         "NOLGIA answered: asset not found.")
+
+    def test_a_file_nolgia_does_not_take_says_why_in_plain_words(self):
+        finisher = ops_module.Finisher.__new__(ops_module.Finisher)
+        for err, words in (
+            (NetworkError("The write operation timed out"), "Could not upload the file to NOLGIA (no answer in time)."),
+            (ApiError(413, "Payload Too Large"), "NOLGIA did not take the file."),
+            (ApiError(400, "Bad Request", "content_type is not accepted"),
+             "NOLGIA did not take the file: content_type is not accepted."),
+        ):
+            with self.subTest(str(err)):
+                def refuse(*args, **kwargs):
+                    raise err
+                finisher.api = type("Api", (), {"upload_file": staticmethod(refuse)})
+                with self.assertRaises(CommandError) as said:
+                    finisher.upload({"_upload": {"path": "frame.png", "content_type": "image/png"}})
+                self.assertEqual(str(said.exception), words)
+                self.assertIs(said.exception.__cause__, err)
 
     def test_a_444_original_comes_in_as_its_h264_copy(self):
         # Since nolgia-api #1363 signed_url is the model's original. A 4:4:4

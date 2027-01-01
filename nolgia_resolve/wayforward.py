@@ -13,10 +13,11 @@ design pass gave it (NOL-2876):
 - The sign-in that ended: the top line, with the Failed sign, the sentence
   under it and Sign in beside it (panel.connection()). The words are the
   design pass's and the Adobe plugin's (nolgia-adobe main): "NOLGIA did not
-  accept your sign in. Sign in again." when NOLGIA refused it, "Your NOLGIA
-  sign in expired. Sign in again." when the chat found it or it ran out
-  before connecting. Signing in again goes on where the window was
-  (runtime.Controller._auth_failed() and _signed_in()).
+  accept your sign in. Sign in again." when NOLGIA refused it, whether the
+  connection or the chat found it, and "Your NOLGIA sign in expired. Sign in
+  again." when its own end time passed before connecting. Signing in again
+  goes on where the window was (runtime.Controller._auth_failed() and
+  _signed_in()).
 - The chat that did not load: the note above the box, with Try again in the
   note's own button (ChatAction). It reads the chat again: nothing is sent
   or charged.
@@ -33,12 +34,11 @@ NOLGIA Agent), or NOLGIA tries again by itself, and keep their words.
 
 The chat's sentences take no pronoun, are in American spelling and hold no
 field name, no "API", no "HTTP" and no status number: the number stays in the
-log (runtime.WindowChat). The network's own reason is put in plain words or
-left out, never shown raw.
+log (core/chat.py). The network's own reason is put in plain words or left
+out, never shown raw (core/api.py's plain_reason()).
 """
 
-from .core.api import ApiError, NetworkError
-from .core.chat import SIGN_IN_EXPIRED
+from .core.api import SIGN_IN_EXPIRED, SIGN_IN_REFUSED, ApiError, NetworkError, in_brackets
 
 # The cases (a row of the audit in the pull request each).
 SIGN_IN_ENDED = "sign_in_ended"  # NOLGIA stopped taking the sign-in (401), or it ran out
@@ -46,38 +46,14 @@ CHAT_LOAD = "chat_load"          # the NOLGIA Agent chat could not be read when 
 CHAT_REPLY = "chat_reply"        # a reply NOLGIA Agent is working on could not be read
 SEND_SIGN_IN_ENDED = "send_sign_in_ended"  # a message on its way when NOLGIA stopped taking the sign-in
 
-# The ended sign-in's two sentences, the same in the Resolve and Adobe plugins: NOLGIA refused it (core/worker.py,
-# nolgia-adobe core/worker.js), or it expired (core/chat.py, nolgia-adobe core/chat.js and core/controller.js).
-SIGN_IN_REFUSED = "NOLGIA did not accept your sign in. Sign in again."
-SIGN_IN_RAN_OUT = SIGN_IN_EXPIRED  # "Your NOLGIA sign in expired. Sign in again."
+# The ended sign-in's two sentences are core/api.py's SIGN_IN_REFUSED and SIGN_IN_EXPIRED, the same as the Adobe
+# plugin's.
 
 # The buttons, and what each does.
 TRY_AGAIN = "Try again"
 SIGN_IN = "Sign in"
 DO_SIGN_IN = "sign_in"                  # the window's own Sign in button
 DO_READ_CHAT_AGAIN = "read_chat_again"  # read the chat again: reads only, nothing is sent or charged
-
-# The network's reason (core/api.py's NetworkError) in plain words: the first
-# family whose words appear in it, case aside. Anything else is left out.
-PLAIN_REASONS = (
-    (("getaddrinfo", "name or service not known", "nodename nor servname", "name resolution",
-      "no address associated", "network is unreachable", "unreachable network", "no route to host"),
-     "this computer is not online"),
-    (("timed out", "timeout"), "no answer in time"),
-    (("refused",), "the connection was refused"),
-    (("reset", "forcibly closed", "closed connection", "broken pipe", "aborted", "eof occurred"),
-     "the connection broke"),
-    (("certificate", "ssl"), "the secure connection could not be checked"),
-)
-
-
-def plain_reason(err):
-    """Why NOLGIA could not be reached, in plain words, or None."""
-    text = str(err or "").lower()
-    for words, plain in PLAIN_REASONS:
-        if any(word in text for word in words):
-            return plain
-    return None
 
 
 def _busy(err):
@@ -86,8 +62,7 @@ def _busy(err):
 
 
 def _unreached(err, then):
-    reason = plain_reason(err)
-    return "NOLGIA could not be reached%s, %s" % (" (%s)" % reason if reason else "", then)
+    return "NOLGIA could not be reached%s, %s" % (in_brackets(err), then)
 
 
 def way_forward(case, err=None):
@@ -96,16 +71,14 @@ def way_forward(case, err=None):
     `case` is SIGN_IN_ENDED, CHAT_LOAD, CHAT_REPLY or SEND_SIGN_IN_ENDED.
     For the chat's cases `err` is what failed (core/api.py's NetworkError or
     ApiError, or any other exception). For SIGN_IN_ENDED it is the sentence
-    of the part that found it (core/worker.py's or core/chat.py's), or None
+    of the part NOLGIA refused (core/worker.py's or core/chat.py's), or None
     when the window found the sign-in ran out before connecting.
     SEND_SIGN_IN_ENDED takes none.
     Returns {"text": the sentence, "button": TRY_AGAIN, SIGN_IN or None,
     "do": what the button does (DO_*) or None}.
     """
     if case == SIGN_IN_ENDED:
-        if err is None or str(err) == SIGN_IN_RAN_OUT:
-            return _answer(SIGN_IN_RAN_OUT, SIGN_IN, DO_SIGN_IN)
-        return _answer(SIGN_IN_REFUSED, SIGN_IN, DO_SIGN_IN)
+        return _answer(SIGN_IN_EXPIRED if err is None else SIGN_IN_REFUSED, SIGN_IN, DO_SIGN_IN)
     if case == CHAT_LOAD:
         # Reading the chat again costs nothing and sends nothing, so it is
         # offered whatever stopped it.
