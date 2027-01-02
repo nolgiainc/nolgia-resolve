@@ -134,6 +134,16 @@ class Transcript(Spoken):
         self.assertIsNone(self.line.media)              # the person's own transcript was not touched
         self.assertIn("A2", out["notes"][0])
 
+    def test_a_long_list_of_words_is_cut_short_and_says_where(self):
+        whole = self.do("transcribe", words=True)
+        with mock.patch("nolgia_resolve.speech.ROOM", 3000):
+            out = self.do("transcribe", words=True)
+        self.assertEqual(out["sentences"], whole["sentences"])
+        self.assertEqual(out["words"], whole["words"][:len(out["words"])])
+        self.assertLess(len(out["words"]), len(whole["words"]))
+        self.assertEqual(out["words_heard"], whole["words_heard"])
+        self.assertIn("The words listed here stop at 0:00:", out["notes"][0])
+
     def test_the_music_is_off_also_when_another_timeline_was_opened_meanwhile(self):
         other = fake.Line(self.film, "Other")
         self.film.timelines.append(other)
@@ -188,6 +198,41 @@ class Transcript(Spoken):
         with self.assertRaisesRegex(CommandError, "heard no words on Shoot"):
             self.do("subtitles")
         self.assertEqual(self.line.GetTrackCount("subtitle"), 0)
+
+
+class LongTalk(unittest.TestCase):
+    def answer(self, hours):
+        from nolgia_resolve import speech
+        n = int(hours * 60 * 150)
+        words = [dict(speech._span(i * 0.4, i * 0.4 + 0.3, 25.0), text="<word>") for i in range(n)]
+        said = [dict(speech._span(i * 5.6, i * 5.6 + 5, 25.0), speaker="Speaker 1", text="w\u00f6rd & " * 14) for i in range(n // 14)]
+        out = {"timeline": "long", "words_heard": n, "sentences": said, "words": words}
+        return speech, out, n
+
+    def test_an_answer_that_fits_stays_whole(self):
+        speech, out, n = self.answer(0.25)
+        self.assertEqual(speech.fit(out, ("words", "sentences")), [])
+        self.assertEqual(len(out["words"]), n)
+
+    def test_three_hours_of_words_still_reach_nolgia_with_every_sentence(self):
+        from nolgia_resolve.core import commands
+        speech, out, n = self.answer(3)
+        sentences = len(out["sentences"])
+        self.assertEqual(commands.result_body(True, out)["status"], "failed", "the list is too large as it is")
+        notes = speech.fit(out, ("words", "sentences"))
+        self.assertEqual(commands.result_body(True, dict(out, notes=notes))["status"], "succeeded")
+        self.assertEqual(len(out["sentences"]), sentences)
+        self.assertGreater(len(out["words"]), 1000)
+        stop = int(out["words"][-1]["end_seconds"])
+        self.assertEqual(notes, ["The words listed here stop at 0:%02d:%02d, because the whole list is too large to send." % (stop // 60, stop % 60)])
+
+    def test_a_whole_day_shortens_the_sentences_too(self):
+        from nolgia_resolve.core import commands
+        speech, out, n = self.answer(24)
+        notes = speech.fit(out, ("words", "sentences"))
+        self.assertEqual((len(notes), out["words"]), (2, []))
+        self.assertEqual(commands.result_body(True, dict(out, notes=notes))["status"], "succeeded")
+        self.assertGreater(len(out["sentences"]), 1000)
 
 
 class Subtitles(Spoken):

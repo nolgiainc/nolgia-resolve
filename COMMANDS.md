@@ -262,7 +262,9 @@ speech to text. It runs on the computer and costs no credits.
 Result: `{timeline, language, fps, speakers, words_heard, sentences:
 [{start_seconds, end_seconds, start_frame, end_frame, speaker, text}],
 words?, notes?}`. It transcribes a copy of the timeline and deletes the copy,
-so a transcript somebody corrected by hand stays as it is.
+so a transcript somebody corrected by hand stays as it is. An answer over 1 MB
+cannot be sent, and an hour of talk with `words` comes close. The word list is
+then cut short, after it the sentences, and `notes` says at what time.
 
 ## `subtitles`
 

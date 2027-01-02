@@ -14,7 +14,7 @@ import os
 import re
 
 from . import captions, lineup, paths, timecode
-from .core.commands import CommandError
+from .core.commands import MAX_RESULT_BYTES, CommandError, _size
 from .syncing import NEEDS as MOVE_NEEDS, Look, call, real_fps, track_kind
 
 NEEDS = "21.1.1"
@@ -24,7 +24,8 @@ RESERVE = 12.0
 DONE = ("Complete",)
 ENDED = ("Failed", "Cancelled")
 SPELLED = {"zh": "zh", "jp": "ja"}
-MOST_WORDS = 20000
+# A larger answer is refused by NOLGIA. The rest is for what goes around it.
+ROOM = MAX_RESULT_BYTES - 50 * 1000
 
 
 def transcribe(ops, project, pool, tl, args, command):
@@ -129,8 +130,8 @@ def run_transcribe(ops, args, command):
     out = {"timeline": name, "language": language, "fps": round(fps, 3), "speakers": speakers, "words_heard": len(words),
            "sentences": [dict(_span(s["start"], s["end"], fps), speaker=s["speaker"], text=s["text"]) for s in said]}
     if args.get("words"):
-        out["words"] = [dict(_span(w["start"], w["end"], fps), text=w["text"].strip()) for w in words[:MOST_WORDS]]
-    notes = []
+        out["words"] = [dict(_span(w["start"], w["end"], fps), text=w["text"].strip()) for w in words]
+    notes = fit(out, ("words", "sentences"))
     if off:
         notes.append("Not listened to, because by their names they are music or effects: %s." % ", ".join(off))
     if not words:
@@ -143,6 +144,25 @@ def run_transcribe(ops, args, command):
 def _span(start, end, fps):
     return {"start_seconds": round(start, 2), "end_seconds": round(end, 2), "start_frame": int(round(start * fps)),
             "end_frame": int(round(end * fps))}
+
+
+def fit(out, keys, room=None):
+    """Shortens the lists named in `keys`, the first one first, until the
+    answer is small enough to send. Returns what to say about it. An hour of
+    talk with a time for every word is about 1 MB."""
+    notes = []
+    over = _size(out) - (room or ROOM)
+    for key in keys:
+        rows = list(out.get(key) or ())
+        if over <= 0 or not rows:
+            continue
+        while rows and over > 0:
+            over -= _size(rows.pop()) + 1
+        out[key] = rows
+        seconds = int(rows[-1]["end_seconds"]) if rows else 0
+        notes.append("The %s listed here stop at %d:%02d:%02d, because the whole list is too large to send."
+                     % (key, seconds // 3600, seconds // 60 % 60, seconds % 60))
+    return notes
 
 
 def given(rows, length, fps):
