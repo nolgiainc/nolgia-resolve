@@ -234,10 +234,12 @@ SETTINGS = "Settings"
 ACCOUNT_CHARS = 24
 # A newer NOLGIA is out (core/update.py): a line between the top line and its rule, with Update and Not now. It waits
 # while the person signs in, has Settings open or has a request to answer. Its words wrap, so the label is given its
-# height: two lines for the first sentence, and one for each UPDATE_NOTE_CHARS of the note. In Resolve 21.1.1 on macOS,
-# at MIN_HEIGHT with the longest note (200 characters) and a notice in the chat, the thread keeps 103 px.
-UPDATE_LINES_PX = 34
-UPDATE_NOTE_LINE_PX = 14
+# height: two lines for the first sentence, and one for each UPDATE_NOTE_CHARS of the note. Windows draws the lines
+# higher than macOS (17 and 14.7 px), and with 34 and 14 the last line of a long note was cut (NOL-3288). In Resolve
+# 21.1.1 at MIN_HEIGHT, with the longest note (200 characters) and a notice in the chat, the thread keeps 80 px
+# on Windows.
+UPDATE_LINES_PX = 36
+UPDATE_NOTE_LINE_PX = 15
 UPDATE_NOTE_CHARS = 56
 UPDATE_TIP = "Opens the page of NOLGIA for DaVinci Resolve on nolgia.ai, with the download and the steps."
 NOT_NOW_TIP = "Hides this until the next version is out."
