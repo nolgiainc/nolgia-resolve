@@ -39,6 +39,10 @@ MIN_ON_SCREEN = 0.5
 TITLE_BAR_PX = 32
 GRAB_PX = 120
 
+# The titles of NOLGIA's windows beside the NOLGIA window and its request
+# window (panel.py): they never count as DaVinci Resolve's own.
+OTHER_TITLES = ("NOLGIA Grade", "NOLGIA Preview")
+
 
 def bring_back(win, title, focus=True, desktop=None):
     """Show `win` (a UIManager window titled `title`) where it can be seen
@@ -70,6 +74,37 @@ def bring_back(win, title, focus=True, desktop=None):
         if handle is not None:
             _safe(lambda: desktop.to_front(handle))
     return done
+
+
+def show_whole(title, desktop=None):
+    """Move the window titled `title` so that all of it is on the screen it
+    is on. One taller than the screen starts at its top: it is never made
+    smaller here. True when it moved (Windows only)."""
+    desktop = desktop if desktop is not None else system_desktop()
+    if desktop is None:
+        return False
+    handle = _safe(lambda: desktop.find(title))
+    rect = _safe(lambda: desktop.rect(handle)) if handle is not None else None
+    areas = _safe(desktop.work_areas)
+    if rect is None or not areas or _safe(lambda: desktop.is_minimized(handle)):
+        return False
+    target = whole_on_screen(rect, areas)
+    return target is not None and bool(_safe(lambda: desktop.move(handle, target)))
+
+
+def whole_on_screen(rect, areas):
+    """Where a window at `rect` goes so that all of it is on the screen
+    nearest its middle; None when it is already."""
+    left, top, right, bottom = rect
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    area = min(areas, key=lambda a: _distance((left + right) / 2.0, (top + bottom) / 2.0, a))
+    new_left = max(area[0], min(left, area[2] - width))
+    new_top = max(area[1], min(top, area[3] - height))
+    if (new_left, new_top) == (left, top):
+        return None
+    return (int(new_left), int(new_top), int(new_left + width), int(new_top + height))
 
 
 def is_open(title, desktop=None):
@@ -225,8 +260,12 @@ class Win32Desktop(object):
             text = ctypes.create_unicode_buffer(length + 1)
             user32.GetWindowTextW(hwnd, text, length + 1)
             if text.value == title:
+                # One on show first: Resolve keeps the hidden window of a
+                # script that has ended for about 10 s (openmark.py).
+                if user32.IsWindowVisible(hwnd):
+                    found.insert(0, hwnd)
+                    return False
                 found.append(hwnd)
-                return False
             return True
 
         try:
@@ -244,7 +283,7 @@ class Win32Desktop(object):
     def home(self):
         """The rect of Resolve's biggest window on show (its main window), or None."""
         ctypes, wintypes, user32 = self.ctypes, self.wintypes, self.user32
-        own = ("NOLGIA", "NOLGIA Grade", "NOLGIA request")
+        own = ("NOLGIA", "NOLGIA request") + OTHER_TITLES
         best = []
         proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 

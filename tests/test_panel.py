@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -906,6 +907,140 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(panel.run())
         self.assertEqual(resolve.quits, 1)
         self.assertIn("Finishing DaVinci Resolve's quit.", self.lines)
+
+    # .............................................................. quits Resolve 21.2.2 leaves unfinished (NOL-3305)
+
+    def _quits_on_windows(self, windows_on_screen=False):
+        resolve = self._fake_resolve(windows_on_screen=windows_on_screen)
+        patcher = mock.patch("sys.platform", "win32")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        desktop = mock.patch.object(panel_module.bringback, "system_desktop", lambda: None)
+        desktop.start()
+        self.addCleanup(desktop.stop)
+        return resolve
+
+    def test_a_quit_that_closes_only_the_grade_window_closes_nolgia_and_is_finished(self):
+        # Resolve 21.2.2 closes one window of a script for each quit: with Grade open the NOLGIA window stayed.
+        resolve = self._quits_on_windows()
+        self.win.fire("Grade")
+        grade = self.fusion.UIManager.windows["com.nolgia.resolve.grade"]
+        resolve.manager.project = resolve.Project("untitled-new", panel_module.UNTITLED_PROJECT)
+        grade.fire("com.nolgia.resolve.grade", "Close")
+        self.assertFalse(grade.shown)
+        self.assertTrue(self.disp.exited)
+        self.assertTrue(self.panel._finish_quit)
+
+    def test_closing_the_grade_window_leaves_nolgia_open(self):
+        for on_screen in (True, False, None):
+            self._quits_on_windows(windows_on_screen=on_screen)
+            self.win.fire("Grade")
+            self.fusion.UIManager.windows["com.nolgia.resolve.grade"].fire("com.nolgia.resolve.grade", "Close")
+            self.assertFalse(self.disp.exited)
+            self.assertFalse(self.panel._closed)
+
+    def test_a_resolve_that_left_the_screen_is_noticed_without_a_close(self):
+        resolve = self._quits_on_windows()
+        resolve.manager.project = resolve.Project("untitled-new", panel_module.UNTITLED_PROJECT)
+        with mock.patch.object(panel_module, "LEFT_CHECK_SECONDS", 0.0), \
+                mock.patch.object(panel_module, "LEFT_BEHIND_SECONDS", 0.2):
+            self.disp.tick(panel_module.TIMER_ID)
+            self.assertFalse(self.disp.exited, "one look is not enough")
+            self.ticks_for(0.3)
+        self.assertTrue(self.disp.exited)
+        self.assertTrue(self.panel._finish_quit)
+
+    def test_a_resolve_without_windows_but_with_work_in_it_is_left_alone(self):
+        self._quits_on_windows()
+        with mock.patch.object(panel_module, "LEFT_CHECK_SECONDS", 0.0), \
+                mock.patch.object(panel_module, "LEFT_BEHIND_SECONDS", 0.0):
+            self.ticks_for(0.2)
+        self.assertFalse(self.disp.exited)
+
+    def test_on_windows_a_quit_from_an_untitled_project_open_for_long_is_finished(self):
+        resolve = self._quits_on_windows()
+        resolve.manager.project = resolve.Project("untitled-old", panel_module.UNTITLED_PROJECT)
+        self.panel._note_project()
+        self.panel._project_changed_at -= 600
+        self.win.fire(panel_module.WINDOW_ID, "Close")
+        self.assertTrue(self.panel._finish_quit)
+
+    def test_a_close_that_comes_before_the_new_project_is_still_a_quit(self):
+        resolve = self._quits_on_windows(windows_on_screen=True)
+        self.win.fire(panel_module.WINDOW_ID, "Close")
+        self.assertFalse(self.panel._finish_quit)
+
+        def leaves():
+            resolve.manager.project = resolve.Project("untitled-new", panel_module.UNTITLED_PROJECT)
+            panel_module.resolve_windows_on_screen = lambda: False
+        timer = threading.Timer(0.3, leaves)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.assertTrue(self.panel._quit_comes_late())
+        self.assertTrue(any("it left the screen with a new Untitled Project" in line for line in self.lines))
+
+    def test_closing_nolgia_while_resolve_stays_looks_for_a_second_and_lets_it_be(self):
+        self.assertEqual(panel_module.QUIT_STAYS_SECONDS, 1.0)
+        self._quits_on_windows(windows_on_screen=True)
+        self.win.fire(panel_module.WINDOW_ID, "Close")
+        with mock.patch.object(panel_module, "QUIT_STAYS_SECONDS", 0.2):
+            self.assertFalse(self.panel._quit_comes_late())
+
+    def test_no_late_look_for_a_quit_where_windows_cannot_be_read_or_code_closed_it(self):
+        resolve = self._fake_resolve()
+        self.win.fire(panel_module.WINDOW_ID, "Close")
+        self.assertFalse(self.panel._quit_comes_late())  # macOS and Linux
+        self.assertEqual(resolve.quits, 0)
+        self.panel._closed_by_event = False
+        with mock.patch("sys.platform", "win32"):
+            self.assertFalse(self.panel._quit_comes_late())
+
+    def test_on_windows_the_script_ends_right_after_it_finished_the_quit(self):
+        # Ending the usual way left Resolve.exe behind, which Windows could not end.
+        resolve = self._quits_on_windows()
+        ended = []
+        for executable, ends in (("C:\\Resolve\\fuscript.exe".replace("\\", os.sep), 1),
+                                 ("C:\\Resolve\\Resolve.exe".replace("\\", os.sep), 0)):
+            del ended[:]
+            with mock.patch.object(panel_module.sys, "executable", executable), \
+                    mock.patch.object(panel_module.os, "_exit", ended.append):
+                self.panel._quit_resolve()
+            self.assertEqual(ended, [0] * ends, executable)
+        self.assertEqual(resolve.quits, 2)
+
+        def refuses():
+            raise RuntimeError("busy")
+        resolve.Quit = refuses
+        with mock.patch.object(panel_module.sys, "executable", "fuscript.exe"), \
+                mock.patch.object(panel_module.os, "_exit", ended.append):
+            self.panel._quit_resolve()
+        self.assertEqual(ended, [], "the script ended though Resolve did not take the quit")
+
+    def test_every_nolgia_window_is_left_out_when_looking_for_resolve_s(self):
+        from nolgia_resolve.gradewin import GRADE_TITLE
+        from nolgia_resolve.previewwin import PREVIEW_TITLE
+
+        self.assertEqual(set(panel_module.OWN_TITLES),
+                         {panel_module.TITLE, panel_module.REQUEST_TITLE, GRADE_TITLE, PREVIEW_TITLE})
+
+    # .............................................................. the size it opens with (NOL-3305)
+
+    def test_a_window_that_opens_too_tall_gets_its_height_and_sits_on_the_screen(self):
+        desk = self.desktop(NOLGIA=(180, 90, 840, 1380))
+        self.win.Geometry = {1.0: 120.0, 2.0: 60.0, 3.0: 440.0, 4.0: 1181.0}
+        self.disp.tick(panel_module.TIMER_ID)
+        self.assertEqual(self.win.resized, [[440, panel_module.DEFAULT_HEIGHT]])
+        self.assertEqual(desk.windows["NOLGIA"]["rect"], (180, 0, 840, 1290), "not at the top of a screen it is taller than")
+        desk.windows["NOLGIA"]["rect"] = (180, 90, 840, 1000)
+        self.disp.tick(panel_module.TIMER_ID)
+        self.assertEqual(desk.windows["NOLGIA"]["rect"], (180, 90, 840, 1000), "a window on the screen does not move")
+
+    def test_the_person_s_own_size_is_kept(self):
+        for _ in range(panel_module.OPENING_TICKS):
+            self.disp.tick(panel_module.TIMER_ID)
+        self.win.Geometry = [120, 60, 700, 1100]
+        self.disp.tick(panel_module.TIMER_ID)
+        self.assertEqual(self.win.resized, [])
 
     def test_reconnects_when_left_on(self):
         Settings(self.tmp).update(token="unit-token", token_api_url=self.server.base_url, connected=True)

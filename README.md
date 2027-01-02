@@ -574,23 +574,34 @@ the project since it was last saved.
   the quit up and stays open with no windows. That happens with any script
   window, even a minimal one that closes at once, and never without one
   (Resolve Studio 21.1.1 on Windows 11; the same on the owner's Mac). Only a
-  script's own `resolve.Quit()` finishes it. So the NOLGIA window finishes
-  the quit itself, but only on Resolve's own quit sequence: a Close less than
-  0.5 seconds after the window first saw the project change (it reads the
-  project on every tick) to one it had not seen, named "Untitled Project",
-  with no timelines, no clips and no bins, not saved in the project library,
-  and (on Windows, where it can be read) with none of Resolve's own windows
-  left on screen. In Resolve 21.1.1 on Windows 11 that gap was 0.02 to 0.03
-  seconds; the window logs it on every quit it finishes, and logs a later
-  Close too, so a missed quit shows why. Opening any other project and
-  closing the NOLGIA window never quits Resolve, and neither does anything
-  the window cannot read. On macOS one case still quits Resolve by mistake:
-  New Project (an empty, unsaved "Untitled Project") and the NOLGIA window
-  closed less than 0.5 seconds after the new project opens, for example a
-  click on its close button while Resolve is still busy making the project.
-  On Windows Resolve's main window rules that out. If Resolve's interface is
-  in another language its new project has another name, and a quit then
-  stays as it was before 0.2.3.
+  script's own `resolve.Quit()` finishes it, so the NOLGIA window finishes
+  the quit itself, when it is sure that Resolve is quitting. It never does
+  when it cannot read something, and opening another project or closing the
+  NOLGIA window never quits Resolve.
+  - On Windows it is a quit when none of Resolve's own windows is left on
+    screen and the open project is the empty one Resolve makes while it
+    quits: named "Untitled Project", with no timelines, no clips and no
+    bins, not saved in the project library. Resolve 21.2.2 closes only one
+    of a script's windows for each quit, so closing the NOLGIA Grade window
+    during a quit closes the NOLGIA window too, and the NOLGIA window also
+    looks by itself every half second. If the window closes before Resolve
+    has left the screen, its script keeps looking for a moment. After
+    `resolve.Quit()` the script's program ends at once: in Resolve 21.2.2 a
+    script that ended the usual way left a `Resolve.exe` behind that Windows
+    could not end.
+  - On macOS nothing tells a script which windows are on screen. There it is
+    a quit when one of NOLGIA's windows is closed less than 0.5 seconds
+    after the project changed to such an empty "Untitled Project" it had not
+    seen (the window reads the project on every tick). One case still quits
+    Resolve by mistake: New Project, and the NOLGIA window closed less than
+    0.5 seconds after the new project opens.
+  - If Resolve's interface is in another language its new project has
+    another name, and a quit then stays as it was before 0.2.3.
+- UIManager keeps the window of a script that has ended for about 10 seconds
+  and can show it again, but its buttons do nothing. So the NOLGIA window's
+  script holds a small lock file (`window.lock` in the NOLGIA folder) while
+  it runs. Choosing NOLGIA again brings the window back when the lock is
+  held, and opens a new one when it is not.
 
 ## Tested on
 

@@ -21,14 +21,15 @@ __all__ = ["PLUGIN_VERSION", "open_window", "close_window", "serve", "connect", 
 def open_window(resolve, fusion, bmd):
     """Show the NOLGIA window and run until it closes (blocks). When it is
     already open (NOLGIA chosen again in Workspace > Scripts), bring it back
-    instead: out of the Dock or taskbar, onto a screen, in front."""
+    instead: out of the Dock or taskbar, onto a screen, in front. A window
+    whose script has ended is left alone (openmark.py) and a new one opens."""
     from . import panel
 
-    existing = panel.find_open_window(fusion)
+    existing, window_id = panel.find_open_window(fusion)
     if existing is not None:
         panel.bring_back_open(fusion, existing)
         return False
-    return panel.Panel(resolve, fusion, bmd).run()
+    return panel.Panel(resolve, fusion, bmd, window_id=window_id).run()
 
 
 def close_window():

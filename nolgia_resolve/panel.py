@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from . import bringback, cando, chatview, signs, style, wayforward
+from . import bringback, cando, chatview, openmark, paths, signs, style, wayforward
 from . import progress as progress_module
 from .core import AGENT_URL
 from .core.worker import Status
@@ -149,6 +149,13 @@ MIN_WIDTH = 420
 # laptop screen.
 MIN_HEIGHT = 780
 DEFAULT_HEIGHT = 860
+# The window is laid out once before its parts are hidden for the state it is
+# in, and Qt makes it tall enough for all of them: in Resolve 21.2.2 on
+# Windows it opened 1181 px tall, past the bottom of a 1200 px screen
+# (NOL-3305). So its height is set again, and the whole window put on the
+# screen, in its first OPENING_TICKS ticks; after that its size is the
+# person's.
+OPENING_TICKS = 3
 # Resolve on macOS lets the window be dragged shorter than its MinimumSize
 # (the owner's Mac tests, 2026-10-29: to about 646 pt, where the text box sat
 # over the chat). Two things keep that from showing:
@@ -190,11 +197,32 @@ HEIGHT_CHECK_TICKS = 1
 # is seen within a tick of Resolve showing it. (While Resolve saves the
 # project on a quit its ticks stop for about 1.6 s, so the last read of the
 # old project tells nothing.)
+#
+# On Windows the time does not count (NOL-3305): a Resolve with no window on
+# screen and only the empty project it opens while quitting is not one
+# somebody works in. Resolve 21.2.2 can also ask the window to close before
+# the new project can be read or its own windows are gone, so after such a
+# Close the window's script keeps looking for QUIT_WATCH_SECONDS. It stops
+# looking once Resolve has had a window on screen for QUIT_STAYS_SECONDS: the
+# person closed NOLGIA and works on.
 PROJECT_CHECK_TICKS = 1
 QUIT_SWITCH_SECONDS = 0.5
 # A Close later than QUIT_SWITCH_SECONDS but within this many seconds of such
 # a project opening logs the gap, so a quit the window missed shows why.
 QUIT_NOTE_SECONDS = 10.0
+QUIT_WATCH_SECONDS = 10.0
+QUIT_STAYS_SECONDS = 1.0
+# Resolve 21.2.2 closes only one of a script's windows for each quit: with
+# NOLGIA Grade open, Grade closed and the NOLGIA window stayed on screen
+# without a Resolve. So while it is open the window also looks, every
+# LEFT_CHECK_SECONDS, whether Resolve has left the screen like that, and
+# finishes the quit when it has for LEFT_BEHIND_SECONDS (Windows only).
+LEFT_CHECK_SECONDS = 0.5
+LEFT_BEHIND_SECONDS = 1.5
+# How long choosing NOLGIA again waits for a window that is just closing: its
+# script gives its commands 3 s to end and may look for a quit after that.
+CLOSING_WAIT_SECONDS = 12.0
+STARTING_WAIT_SECONDS = 5.0
 UNTITLED_PROJECT = "Untitled Project"
 STATUS_LINES_PX = 40
 FOOTER_LINES_PX = 36
@@ -289,14 +317,42 @@ def _window_origin(geometry):
     return float(geometry[0]), float(geometry[1])
 
 
-def find_open_window(fusion):
-    """The NOLGIA window when it is already open (the script runs again)."""
+def find_open_window(fusion, folder=None):
+    """(the NOLGIA window that is open and works, None) when the script runs
+    again, else (None, the id for a new window). UIManager still finds a
+    window for about 10 s after its script has ended (openmark.py): the new
+    one then gets an id of its own, so that the two are never mixed up."""
+    folder = folder or paths.config_dir()
+    state, window_id = openmark.look(folder)
+    if state == openmark.CLOSING:
+        openmark.wait_until_ended(folder, CLOSING_WAIT_SECONDS)
+        state, window_id = openmark.look(folder)
+    if state == openmark.OPEN and window_id:
+        # Its own window only: one of that script's that is just starting may
+        # not be there yet.
+        end = time.monotonic() + STARTING_WAIT_SECONDS
+        while True:
+            win = _find_window(fusion, window_id)
+            if win is not None:
+                return win, None
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.1)
+    win = _find_window(fusion, WINDOW_ID)
+    if win is None:
+        return None, WINDOW_ID
+    if state == openmark.UNKNOWN:
+        return win, None
+    return None, "%s.%d" % (WINDOW_ID, os.getpid())
+
+
+def _find_window(fusion, window_id):
+    if not window_id:
+        return None
     try:
-        ui = fusion.UIManager
-        win = ui.FindWindow(WINDOW_ID)
+        return fusion.UIManager.FindWindow(window_id) or None
     except Exception:
         return None
-    return win or None
 
 
 def bring_back_open(fusion, win, log=None):
@@ -320,7 +376,6 @@ def bring_back_open(fusion, win, log=None):
     if log is None and current is not None:
         log = current.log
     if log is None:
-        from . import paths
         from .settings import Log
 
         log = Log(paths.config_dir(), echo=False)
@@ -329,7 +384,8 @@ def bring_back_open(fusion, win, log=None):
 
 
 class Panel:
-    def __init__(self, resolve, fusion, bmd, controller=None, log=None):
+    def __init__(self, resolve, fusion, bmd, controller=None, log=None, window_id=None):
+        self.window_id = window_id or WINDOW_ID
         self.resolve = resolve
         self.fusion = fusion
         self.ui = fusion.UIManager
@@ -367,6 +423,10 @@ class Panel:
         self._project_changed_at = None
         self._project_is_new = False
         self._finish_quit = False
+        self._closed_by_event = False
+        self._left_checked_at = 0.0
+        self._left_since = None
+        self.mark = openmark.OpenMark(self.controller.config_dir)
         self._handled_at = None
         self._handling = 0
         self._clicks_from = 0.0
@@ -533,7 +593,7 @@ class Panel:
                      "SelectionMode": "NoSelection", "MaximumSize": [16777215, DETAILS_MAX_PX],
                      "FocusPolicy": NO_FOCUS, "IconSize": [signs.SIZE, signs.SIZE]}),
         ])
-        self.win = self.disp.AddWindow({"ID": WINDOW_ID, "WindowTitle": TITLE,
+        self.win = self.disp.AddWindow({"ID": self.window_id, "WindowTitle": TITLE,
                                         "Geometry": [120, 60, 440, DEFAULT_HEIGHT],
                                         "MinimumSize": [MIN_WIDTH, MIN_HEIGHT]}, layout)
         self.items = self.win.GetItems()
@@ -545,7 +605,7 @@ class Panel:
         _show(tree, False)  # Details shows when the person asks for it
         self._settings_icon(False)
         on = self.win.On
-        on[WINDOW_ID].Close = self._on_close
+        on[self.window_id].Close = self._on_close
         click = self._click
         on.SignIn.Clicked = click("SignIn", lambda ev: self.controller.sign_in())
         on.OpenPage.Clicked = click("OpenPage", lambda ev: self.controller.open_sign_in_page())
@@ -785,10 +845,15 @@ class Panel:
         self._ticks += 1
         if self._ticks == 1:
             self.log("The NOLGIA window is running (timer ticks).")
+        if self._ticks <= OPENING_TICKS:
+            self._set_opening_size()
         if self._ticks % HEIGHT_CHECK_TICKS == 0:
             self._keep_min_height()
         if self._ticks % PROJECT_CHECK_TICKS == 0:
             self._note_project()
+        if self._left_behind():
+            self._on_close(ev, quitting=True)
+            return
         self._arm_request()
         ctl = self.controller
         ctl.tick()
@@ -956,14 +1021,17 @@ class Panel:
         """Close the window, as its close button does."""
         self._on_close(None)
 
-    def _on_close(self, ev):
+    def _on_close(self, ev, quitting=False):
         if self._closed:
             return
         self._closed = True
-        self._finish_quit = ev is not None and self._resolve_is_quitting()
+        self.mark.closing()
+        self._closed_by_event = ev is not None
+        self._finish_quit = quitting or (self._closed_by_event and self._resolve_is_quitting())
         if self._finish_quit:
-            self.log("DaVinci Resolve is quitting (its new Untitled Project opened %.3f s before the window "
-                     "closed); switching off." % (time.monotonic() - self._project_changed_at))
+            changed = self._project_changed_at
+            self.log("DaVinci Resolve is quitting (its new Untitled Project opened %s before the window "
+                     "closed); switching off." % ("%.3f s" % (time.monotonic() - changed) if changed else "some time"))
         else:
             self.log("The NOLGIA window closed; switching off.")
         try:
@@ -1000,6 +1068,8 @@ class Panel:
         """True when this Close is Resolve quitting (see QUIT_SWITCH_SECONDS),
         not the person closing the NOLGIA window."""
         self._note_project()
+        if sys.platform.startswith("win"):
+            return resolve_windows_on_screen() is False and self._is_quit_project()
         changed = self._project_changed_at
         if changed is None:
             return False
@@ -1013,10 +1083,51 @@ class Panel:
             self.log("The project changed just before the NOLGIA window closed, but not to the new empty "
                      "Untitled Project Resolve opens when it quits; DaVinci Resolve stays open.")
             return False
-        on_screen = resolve_windows_on_screen()
-        if sys.platform.startswith("win"):
-            return on_screen is False
-        return on_screen is not True
+        return resolve_windows_on_screen() is not True
+
+    def _left_behind(self):
+        """True when Resolve has had no window on screen for
+        LEFT_BEHIND_SECONDS and only the project it opens while quitting: it
+        gave its quit up without closing this window (Windows only)."""
+        if not sys.platform.startswith("win"):
+            return False
+        now = time.monotonic()
+        if now - self._left_checked_at < LEFT_CHECK_SECONDS:
+            return False
+        self._left_checked_at = now
+        if resolve_windows_on_screen() is not False or not self._is_quit_project():
+            self._left_since = None
+            return False
+        if self._left_since is None:
+            self._left_since = now
+        return now - self._left_since >= LEFT_BEHIND_SECONDS
+
+    def _quit_comes_late(self):
+        """After the window closed on Windows and it did not look like a quit
+        yet: True when Resolve then leaves the screen with only the project
+        it opens while quitting (see QUIT_WATCH_SECONDS)."""
+        if not self._closed_by_event or not sys.platform.startswith("win"):
+            return False
+        started = time.monotonic()
+        seen_at = started  # when Resolve was last without a window
+        while time.monotonic() - started < QUIT_WATCH_SECONDS:
+            on_screen = resolve_windows_on_screen()
+            if on_screen is None:
+                return False
+            if on_screen:
+                if time.monotonic() - seen_at >= QUIT_STAYS_SECONDS:
+                    return False
+            else:
+                seen_at = time.monotonic()
+                self._note_project()
+                if self._is_quit_project():
+                    self.log("DaVinci Resolve is quitting (it left the screen with a new Untitled Project, seen "
+                             "%.1f s after the window closed)." % (time.monotonic() - started))
+                    return True
+            time.sleep(0.05)
+        self.log("DaVinci Resolve has no window on screen, but the open project is not the empty one it opens "
+                 "when it quits; DaVinci Resolve stays open.")
+        return False
 
     def _is_quit_project(self):
         """Whether the current project is the one Resolve opens while quitting:
@@ -1206,9 +1317,20 @@ class Panel:
         win.On.Deny.Clicked = decide(False)
         win.On.RequestKeys.TextChanged = self._guard(lambda ev: self._kept_keys(win.GetItems()["RequestKeys"], "request"))
         # Closing the request window leaves the request waiting in the NOLGIA window.
-        win.On[REQUEST_ID].Close = self._guard(lambda ev: self._close_request())
+        win.On[REQUEST_ID].Close = self.other_window_closes(self._close_request)
         self.request_win = win
         return win
+
+    def other_window_closes(self, hide):
+        """The Close handler of NOLGIA's other windows: `hide` the window, and
+        when it was Resolve's quit that closed it, close the NOLGIA window
+        too. Resolve 21.2.2 closes one window of a script for each quit and
+        then gives the quit up (NOL-3305)."""
+        def closes(ev):
+            hide()
+            if not self._closed and self._resolve_is_quitting():
+                self._on_close(ev, quitting=True)
+        return self._guard(closes)
 
     def grade_window(self):
         if self.gradewin is None:
@@ -1395,6 +1517,32 @@ class Panel:
         except Exception:
             pass
 
+    def _set_opening_size(self):
+        """Give a window that opened taller than DEFAULT_HEIGHT that height,
+        and put all of it on the screen (see OPENING_TICKS)."""
+        try:
+            self._relayout()
+            geometry = self._geometry()
+            size = _window_size(geometry)
+            if size is not None and size[1] > DEFAULT_HEIGHT:
+                try:
+                    self.win.Resize([size[0], DEFAULT_HEIGHT])
+                except Exception:
+                    x, y = _window_origin(geometry)
+                    self.win.Geometry = [x, y, size[0], DEFAULT_HEIGHT]
+                self._relayout()
+            bringback.show_whole(TITLE)
+        except Exception:
+            pass  # the window works at any size
+
+    def _geometry(self):
+        geometry = None
+        try:
+            geometry = self.win.GetGeometry()
+        except Exception:
+            pass
+        return geometry if _window_size(geometry) is not None else self.win.Geometry
+
     def _keep_min_height(self):
         """Put the window back to MIN_HEIGHT when it was made shorter (see
         HEIGHT_CHECK_TICKS). Windows keeps the minimum itself, so this does
@@ -1404,13 +1552,7 @@ class Panel:
         if self._height_check_off:
             return
         try:
-            geometry = None
-            try:
-                geometry = self.win.GetGeometry()
-            except Exception:
-                pass
-            if _window_size(geometry) is None:
-                geometry = self.win.Geometry
+            geometry = self._geometry()
             size = _window_size(geometry)
             if size is None or size[1] >= MIN_HEIGHT:
                 return
@@ -1538,6 +1680,7 @@ class Panel:
 
     def run(self):
         """Show the window and process its events until it closes."""
+        self.mark.take(self.window_id)
         self.build()
         ctl = self.controller
         ctl.apply_env()
@@ -1567,8 +1710,12 @@ class Panel:
                 pass
             self._close_request()
             self._close_grade()
-            if self._finish_quit:
-                self._quit_resolve()
+            try:
+                if self._finish_quit or self._quit_comes_late():
+                    self._finish_quit = True
+                    self._quit_resolve()
+            finally:
+                self.mark.release()
         return True
 
     def _focus_keys(self):
@@ -1587,10 +1734,27 @@ class Panel:
             self.resolve.Quit()
         except Exception:
             self.log("DaVinci Resolve did not take the quit:\n" + traceback.format_exc())
+            return
+        if sys.platform.startswith("win") and _own_program():
+            # End this script's program now, without Python's and Resolve's
+            # own clean up. In Resolve 21.2.2 on Windows 11 a script that
+            # ended the usual way after Quit() left Resolve.exe behind with
+            # one thread that Windows could not end, about 2 GB of memory in
+            # it, 4 times out of 4; ended at once, Resolve was gone in about
+            # 6 s every time (NOL-3305). Everything is saved by now.
+            self.mark.release()
+            os._exit(0)
+
+
+def _own_program():
+    """True when this script runs in a program of its own (Resolve runs each
+    script in fuscript), so that ending it ends nothing else."""
+    name = os.path.basename(sys.executable or "").lower()
+    return name.startswith(("fuscript", "python", "resolvepython"))
 
 
 # The titles of NOLGIA's own windows, which do not count as Resolve's.
-OWN_TITLES = (TITLE, REQUEST_TITLE)
+OWN_TITLES = (TITLE, REQUEST_TITLE) + bringback.OTHER_TITLES
 
 
 def resolve_windows_on_screen():

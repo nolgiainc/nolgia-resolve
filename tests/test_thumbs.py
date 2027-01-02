@@ -322,6 +322,9 @@ class Panel(object):
         if ops is not None:
             self.controller = type("Controller", (), {"ops": ops})()
 
+    def other_window_closes(self, hide):
+        return lambda ev: hide()
+
     def _guard(self, fn):
         return fn
 
