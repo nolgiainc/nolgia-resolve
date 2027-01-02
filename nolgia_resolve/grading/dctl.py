@@ -449,11 +449,20 @@ def _back_from_display():
         "\n    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n"
 
 
-def maker_lut_cst_in(lut_path, camera_name, lut_name):
+def _lut_in(values, domain):
+    """The three inputs of an APPLY_LUT, in the 0 to 1 DaVinci Resolve reads the table at. domain is the file's own
+    (min, max), three numbers each, when Resolve passes over it (userluts.unread_domain), else None: then nothing is
+    added. thumbs.CubeSource does the same for the preview."""
+    if domain is None:
+        return list(values)
+    return ["((%s) - %s) * %s" % (v, f(lo), f(1.0 / (hi - lo))) for v, lo, hi in zip(values, *domain)]
+
+
+def maker_lut_cst_in(lut_path, camera_name, lut_name, domain=None):
     """CST IN for a camera DaVinci Resolve's Color Space Transform does not have: the maker's own LUT from the camera's
     log to a Rec.709 display picture, then back to DaVinci Wide Gamut / Intermediate through the exact inverse of
     NOLGIA's display rendering, so CST OUT (that rendering) shows the clip as the maker's LUT makes it. NOLGIA points
-    at the maker's file and never copies it."""
+    at the maker's file and never copies it. domain: see _lut_in."""
     path = lut_path.replace("\\", "/")
     head = HEADER.format(name="%s (maker's LUT)" % camera_name,
                          what="CST IN for %s: the maker's own LUT %s (%s) to Rec.709, then back to DaVinci Wide Gamut / "
@@ -466,19 +475,19 @@ def maker_lut_cst_in(lut_path, camera_name, lut_name):
     return "".join([head, "DEFINE_LUT(lut, %s)\n\n" % path, DI_DECODE, DI_ENCODE, DISPLAY_FUNCS, """
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
 {
-    float3 c = APPLY_LUT(p_R, p_G, p_B, lut);
-""", _back_from_display(), """    return make_float3(o.x + 0.0f * p_R, o.y + 0.0f * p_G, o.z + 0.0f * p_B);
+    float3 c = APPLY_LUT(%s, lut);
+""" % ", ".join(_lut_in(("p_R", "p_G", "p_B"), domain)), _back_from_display(), """    return make_float3(o.x + 0.0f * p_R, o.y + 0.0f * p_G, o.z + 0.0f * p_B);
 }
 """])
 
 
-def lut_at_strength(lut_path, space, strength, name):
+def lut_at_strength(lut_path, space, strength, name, domain=None):
     """A DCTL that puts someone's own LUT on the LOOK node at a strength.
 
     space is what the LUT takes in: dwg (a look in the working space), acescct, rec709 (a Rec.709 look on
     NOLGIA's display rendering), cineon or a camera log (a print or camera LUT that ends on a Rec.709
     display). A LUT that ends on a display is taken back through the exact inverse of CST OUT, so LOOK then
-    CST OUT shows it as it was made, and the strength mixes it in the working space."""
+    CST OUT shows it as it was made, and the strength mixes it in the working space. domain: see _lut_in."""
     pct = int(round(strength * 100))
     path = lut_path.replace("\\", "/")
     head = HEADER.format(name="%s %d%%" % (name, pct),
@@ -487,13 +496,14 @@ def lut_at_strength(lut_path, space, strength, name):
     parts = [head, "DEFINE_LUT(lut, %s)\n" % path,
              "DEFINE_UI_PARAMS(strength, Strength, DCTLUI_SLIDER_FLOAT, %.2f, 0.0, 1.0, 0.01)\n\n" % strength]
     if space == "dwg":
-        body = "    float3 o = APPLY_LUT(r, g, b, lut);\n"
+        body = "    float3 o = APPLY_LUT(%s, lut);\n" % ", ".join(_lut_in("rgb", domain))
     elif space == "acescct":
         parts += [DI_DECODE, DI_ENCODE, ENCODERS["acescct"]]
         m_in, m_out = C.gamut_matrix("dwg", "ap1"), C.gamut_matrix("ap1", "dwg")
         body = ("    float lr = di_decode(r), lg = di_decode(g), lb = di_decode(b);\n"
                 + _matrix_lines(m_in, ("lr", "lg", "lb"), ("ar", "ag", "ab")) + "\n"
-                + "    float3 c = APPLY_LUT(lut_encode(ar), lut_encode(ag), lut_encode(ab), lut);\n"
+                + "    float3 c = APPLY_LUT(%s, lut);\n" % ", ".join(
+                    _lut_in(("lut_encode(ar)", "lut_encode(ag)", "lut_encode(ab)"), domain))
                 + "    float xr = lut_decode(c.x), xg = lut_decode(c.y), xb = lut_decode(c.z);\n"
                 + _matrix_lines(m_out, ("xr", "xg", "xb"), ("qr", "qg", "qb")) + "\n"
                 + "    float3 o = make_float3(di_encode(qr), di_encode(qg), di_encode(qb));\n")
@@ -505,8 +515,8 @@ def lut_at_strength(lut_path, space, strength, name):
             to = (lin + _matrix_lines(C.DWG_TO_709, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n"
                   + "    float a = _fmaxf(vr, _fmaxf(vg, vb));\n"
                   + "    if (a > 0.0f) { vr = a - gc((a - vr) / a) * a; vg = a - gc((a - vg) / a) * a; vb = a - gc((a - vb) / a) * a; }\n"
-                  + "    float3 c = APPLY_LUT(_fminf(1.0f, _powf(tone(vr), 1.0f / 2.4f)), _fminf(1.0f, _powf(tone(vg), 1.0f / 2.4f)),\n"
-                  + "                         _fminf(1.0f, _powf(tone(vb), 1.0f / 2.4f)), lut);\n")
+                  + "    float3 c = APPLY_LUT(%s, %s,\n                         %s, lut);\n" % tuple(
+                      _lut_in(["_fminf(1.0f, _powf(tone(%s), 1.0f / 2.4f))" % v for v in ("vr", "vg", "vb")], domain)))
         else:
             parts.append(ENCODERS[C.CAMERAS[space][1] if space in C.CAMERAS else space])
             m = C.gamut_matrix("dwg", LUT_GAMUT[space])
@@ -516,7 +526,8 @@ def lut_at_strength(lut_path, space, strength, name):
                             "    if (a > 0.0f) { vr = a - gc((a - vr) / a) * a; vg = a - gc((a - vg) / a) * a; vb = a - gc((a - vb) / a) * a; }\n"
                             "    vr = _fmaxf(vr, 0.0f); vg = _fmaxf(vg, 0.0f); vb = _fmaxf(vb, 0.0f);\n")
             to = (lin + _matrix_lines(m, ("lr", "lg", "lb"), ("vr", "vg", "vb")) + "\n" + compress
-                  + "    float3 c = APPLY_LUT(lut_encode(vr), lut_encode(vg), lut_encode(vb), lut);\n")
+                  + "    float3 c = APPLY_LUT(%s, lut);\n" % ", ".join(
+                      _lut_in(("lut_encode(vr)", "lut_encode(vg)", "lut_encode(vb)"), domain)))
         body = to + back
     parts.append("""
 __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
