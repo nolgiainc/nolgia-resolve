@@ -48,6 +48,29 @@ second run passed 16 of 17 checks):
   Whether `RequestDir` opens a dialog on macOS is not known. The path box
   works there either way.
 
+## A look with its own input range
+
+A `.cube` file can say which input values its table covers. There are two ways
+to write it, and DaVinci Resolve reads only one of them (read from its own
+stills, 21.1.1 on Windows, January 1, 2027):
+
+| In the file | DaVinci Resolve alone | NOLGIA's grade, 0.3.10 and newer |
+|---|---|---|
+| `DOMAIN_MIN` and `DOMAIN_MAX` | passes over both lines and reads the table at 0 to 1 | applies the range |
+| `LUT_3D_INPUT_RANGE` | applies the range | leaves it to Resolve, so it is applied once |
+| neither, or `DOMAIN` at 0 to 1 | reads the table at 0 to 1 | the same as before 0.3.10 |
+
+So a look with a `DOMAIN` range of its own can look different when the same
+file is put on a clip by hand in Resolve's LUT menu. The grade and the picture
+in the Grade window follow the file. The same rule holds for a camera maker's
+LUT on the CST IN node.
+
+The range is applied in the DCTL that NOLGIA writes for the look
+(`userluts.unread_domain`, `dctl.lut_at_strength`): the input is brought from
+`DOMAIN_MIN` to `DOMAIN_MAX` down to 0 to 1 before the table is read. The LUT
+file is not changed. A file whose `DOMAIN_MAX` is not above its `DOMAIN_MIN`
+is refused at the import.
+
 ## The pictures and the Strength dial
 
 An imported look gets its picture the way Resolve's own LUTs do: the frame
