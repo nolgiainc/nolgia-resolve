@@ -15,7 +15,7 @@ from .util import parse_time, cut_text
 # Every kind this plugin implements, in the order the spec lists them. The
 # plugin advertises exactly these in `capabilities`.
 CAPABILITIES = ("info", "run", "preview", "import_asset", "export", "save", "open", "dit", "grade", "grade_lut",
-                "grade_fx", "grade_ref", "grade_scenes")
+                "grade_fx", "grade_ref", "grade_scenes", "sync", "transcribe", "subtitles", "scene_cuts")
 
 EXPORT_FORMATS = ("png", "mp4")
 LUT_TARGETS = ("current", "selected", "current_track", "all")
@@ -276,6 +276,9 @@ def validate(kind, args):
         if kind == "grade_ref" and not out.get("reference"):
             raise CommandError("The command kind grade_ref goes with `reference`, the pictures to match.")
         return out
+    elif kind in ("sync", "transcribe", "subtitles", "scene_cuts"):
+        from ..asked import validate_args as validate_listening
+        return validate_listening(kind, args)
     return out
 
 

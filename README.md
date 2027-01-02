@@ -398,6 +398,10 @@ of the timeline (Resolve's own API numbers frames from the start timecode,
 | `export` | `format` (`png`, `mp4`), `frames?` (`"24"` or `"0-119"`), `filename?`, `timeline?` | renders at the timeline's size and uploads it: `png` one frame (default the current one), `mp4` H.264 with the timeline's audio (default the whole timeline): `{asset_id, format, filename, frames, width, height, timeline}`. It renders into a temporary folder, never over your files, and puts the render queue and the Deliver page's settings back. |
 | `save` | none | saves the open project: `{project, saved}` |
 | `open` | `project`, `folder?` | opens another project: `{project, folder}`. With the NOLGIA window open it always asks you first (Resolve cannot tell whether there are unsaved changes). |
+| `sync` | `action` (`find`, `sync`), `timeline?`, `leave_tracks?` | lines cameras and recorders up by their sound, with Resolve's own Auto Align Clips: where each clip belongs, and with `sync` a copy of the timeline with every clip there. Free. Needs Resolve 21.1.2. |
+| `transcribe` | `timeline?`, `language?`, `words?`, `leave_tracks?` | what people say on a timeline, as sentences with their times and speakers, with Resolve's own speech to text. Free. Needs Resolve 21.1.1. |
+| `subtitles` | `timeline?`, `language?`, `chars?`, `lines?`, `captions?`, `leave_tracks?` | captions on a subtitle track of their own, and the same as an SRT file; `captions` lays ones your agent wrote, such as a translation. Free. Needs Resolve 21.1.2. |
+| `scene_cuts` | `action` (`find`, `cut`), `timeline?` | every change of shot in a finished video, and with `cut` a copy of the timeline cut there. Free. Needs Resolve 21.1.1. |
 | `dit` | `subcommand` (`offload`, `verify`, `manifest`, `inventory`, `rename`, `undo`, `report`) and its fields, or `action: "status"`/`"cancel"` with `job_id` | camera-card DIT through the NOLGIA CLI, the same contract as the Adobe plugin's (see above). Writes (`offload`, `rename` with `apply`, `undo`) are planned with the CLI's dry run and wait for your Approve in the NOLGIA window; with no window open they do not run. It hands back a job within about 2 s so Resolve's window stays responsive; follow it with `status`. Workflow: `presets/resolve/dit.md`. |
 | `grade_fx` | `action: "fx"`, `fx` (`Color Space Transform`), `place` (`cst_in`, `cst_out`, `cst_in_and_out`, `after`), `after?`, `label?`, `settings?`, `camera?`, `cameras?`, `clips` | DaVinci Resolve's own Color Space Transform on a node of each clip's grade, in a new color version; a NOLGIA DCTL on that node is taken off, and the nodes are read back to show the clip converts once. Waits for the Grade clips click. Free. |
 | `grade` | `action` (`apply`, `look`, `looks`, `inspect`), `clips`, `camera`, `cameras?`, `match`, `look` or `lut` (with `lut_input?`, `folders?`), `strength`, `contrast`, `saturation`, `skin`, `exposure_trim?`, `balance_trim?`, `luma_sat?`, `hue_bands?`, `vignette?`, `sky?`, `halation?`, `per_clip?`, `scenes?`, `hold_top?`, `recipe?`, `grain?`, `reference?` | colour management, measured white balance and exposure, matching to a hero clip (or each scene to its own, `scenes`), optional film steps and a library look or a LUT on this computer at a strength, as labelled nodes in a new color version of each clip (see Colour grading). `apply` and `look` wait for the person's Grade clips click in the NOLGIA window. Free. |
@@ -593,6 +597,19 @@ the project since it was last saved.
   stays as it was before 0.2.3.
 
 ## Tested on
+
+Newer than 0.3.10 (January 2, 2027): `sync`, `transcribe`, `subtitles` and
+`scene_cuts` (NOL-3311). On Windows with DaVinci Resolve Studio 21.2.2, on
+clips whose true times were measured outside Resolve: 18 cameras and recorders
+at 23.976 and 25 fps, on timelines of 23.976, 25 and 29.97 fps, came within
+one frame of where they belong, with two scenes, a recorder with two
+microphones, a clip already cut into pieces and a locked track among them. An
+hour long recorder with a 40 minute camera took 5 seconds. Of three takes
+performed to one song, one went to the wrong chorus; all three were marked to
+check. The captions, the words' times in drop frame ten minutes in, and five
+of five scene cuts were on the right frames. Cancel in Resolve's own progress
+window, and closing the NOLGIA window halfway, left the project as it was.
+Resolve blocks its other windows while it transcribes. Not run on macOS yet.
 
 0.3.10 (January 2, 2027): the NOLGIA window says when a newer version is out
 (NOL-3286). A LUT that gives its own input range looks the same on the clip as

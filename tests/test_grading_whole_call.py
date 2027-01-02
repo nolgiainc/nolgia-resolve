@@ -121,7 +121,8 @@ class StandIn(unittest.TestCase):
 class GradeScenesKindTest(StandIn):
     def test_the_kind_is_listed(self):
         self.assertIn("grade_scenes", CAPABILITIES)  # NOLGIA's API sends such a call only to a plugin with this kind
-        self.assertEqual(CAPABILITIES[-5:], ("grade", "grade_lut", "grade_fx", "grade_ref", "grade_scenes"))
+        self.assertEqual([k for k in CAPABILITIES if k.startswith("grade")],
+                         ["grade", "grade_lut", "grade_fx", "grade_ref", "grade_scenes"])
         self.assertTrue(callable(getattr(Ops, "do_grade_scenes", None)))
 
     def test_every_grade_kind_reads_every_field(self):
@@ -183,7 +184,7 @@ class GradeScenesKindTest(StandIn):
         self.assertEqual(str(caught.exception),
                          "This NOLGIA plugin for DaVinci Resolve cannot do \"grade_everything\". It can do: info, run, "
                          "preview, import_asset, export, save, open, dit, grade, grade_lut, grade_fx, grade_ref, "
-                         "grade_scenes. Updating the plugin may add it.")
+                         "grade_scenes, sync, transcribe, subtitles, scene_cuts. Updating the plugin may add it.")
         tmp = tempfile.mkdtemp(prefix="nolgia-kind-")
         self.addCleanup(shutil.rmtree, tmp, True)
         controller = Controller(fake.sample(), env={"NOLGIA_CONFIG_DIR": tmp, "NOLGIA_KEEPER": "0"}, log=lambda m: None)

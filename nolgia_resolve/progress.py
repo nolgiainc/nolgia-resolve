@@ -58,6 +58,8 @@ ASKS = {"run": "asks to run code in DaVinci Resolve", "dit": "asks to copy your 
         "open": "asks to open another project", "import_asset": "asks to bring a file in",
         "export": "asks to export", "save": "asks to save the project", "grade": "asks to grade clips",
         "grade_scenes": "asks to grade clips",
+        "sync": "asks to sync cameras and sound", "transcribe": "asks to read what people say",
+        "subtitles": "asks to add subtitles", "scene_cuts": "asks to find the scene cuts",
         "info": "asks to read the project", "preview": "asks to make a preview still"}
 ASKS_ELSE = "asks before it goes on"
 ANSWER_HERE = "Answer it in the NOLGIA request window."
@@ -91,17 +93,23 @@ DOING = {"info": "reading the project", "run": "running code", "preview": "makin
          "import_asset": "bringing a file in", "export": "exporting", "save": "saving the project",
          "open": "opening a project", "dit": "copying camera media", "grade": "grading clips",
          "grade_lut": "grading clips with a LUT", "grade_fx": "setting up effects",
-         "grade_ref": "grading clips to match pictures", "grade_scenes": "grading clips"}
+         "grade_ref": "grading clips to match pictures", "grade_scenes": "grading clips",
+         "sync": "comparing the sound of the clips", "transcribe": "listening to the timeline",
+         "subtitles": "making subtitles", "scene_cuts": "looking for scene cuts"}
 DONE = {"info": "read the project", "run": "ran code", "preview": "made a preview still",
         "import_asset": "brought a file in", "export": "exported the timeline", "save": "saved the project",
         "open": "opened a project", "dit": "copied camera media", "grade": "graded clips",
         "grade_lut": "graded clips with a LUT", "grade_fx": "set up effects",
-        "grade_ref": "graded clips to match pictures", "grade_scenes": "graded clips"}
+        "grade_ref": "graded clips to match pictures", "grade_scenes": "graded clips",
+        "sync": "compared the sound of the clips", "transcribe": "read what people say",
+        "subtitles": "made subtitles", "scene_cuts": "looked for scene cuts"}
 NAMES = {"info": "Reading the project", "run": "Running code", "preview": "The preview",
          "import_asset": "Bringing a file in", "export": "The export", "save": "Saving the project",
          "open": "Opening a project", "dit": "Copying camera media", "grade": "Grading",
          "grade_lut": "Grading with a LUT", "grade_fx": "Setting up effects",
-         "grade_ref": "Grading to match pictures", "grade_scenes": "Grading"}
+         "grade_ref": "Grading to match pictures", "grade_scenes": "Grading",
+         "sync": "The sync", "transcribe": "The transcript", "subtitles": "The subtitles",
+         "scene_cuts": "Looking for scene cuts"}
 # What the person can do after a step failed, by where the request came from.
 WAY_FORWARD = {CHAT: "NOLGIA Agent got the error.", AGENT: "NOLGIA Agent got the error.",
                OUTSIDE: "Your agent got the error.",

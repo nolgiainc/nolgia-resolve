@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import time
 
-from . import dit, paths, still, timecode
+from . import dit, paths, shotcuts, speech, still, syncing, timecode
 from .grading import engine as grading_engine
 from .core import util
 from .core.api import ApiError, NetworkError, answer_text, in_brackets, with_words
@@ -117,6 +117,8 @@ class Ops:
         self._stills_ready = False
         # (job id, settings to put back) while NOLGIA's render runs.
         self.active_render = None
+        # The steps of a longer command while the finisher runs them.
+        self.active_steps = None
 
     # ------------------------------------------------------------ context
 
@@ -705,6 +707,62 @@ class Ops:
             call(project, "SetCurrentTimeline", restore["timeline"])
         if restore.get("page") and call(self.resolve, "GetCurrentPage") != restore["page"]:
             call(self.resolve, "OpenPage", restore["page"])
+
+    # ------------------------------------- sync, transcript, subtitles, cuts
+    #
+    # Each of these is a generator of steps: it runs on the main thread, and
+    # yields the seconds to wait before its next step. The finisher asks for
+    # one step at a time, so the NOLGIA window answers in between.
+
+    def do_sync(self, args, prepared, command):
+        return {"_steps": syncing.run(self, args, command)}
+
+    def do_transcribe(self, args, prepared, command):
+        return {"_steps": speech.run_transcribe(self, args, command)}
+
+    def do_subtitles(self, args, prepared, command):
+        return {"_steps": speech.run_subtitles(self, args, command)}
+
+    def do_scene_cuts(self, args, prepared, command):
+        return {"_steps": shotcuts.run(self, args, command)}
+
+    def remember(self, project, pool):
+        """What the person is looking at, for put_back."""
+        tl = call(project, "GetCurrentTimeline")
+        return {"project": project, "pool": pool, "timeline": tl, "timecode": call(tl, "GetCurrentTimecode"),
+                "folder": call(pool, "GetCurrentFolder"), "page": call(self.resolve, "GetCurrentPage")}
+
+    def put_back(self, before):
+        tl = before["timeline"]
+        if tl is not None:
+            self.switch_to(before["project"], tl)
+            if before["timecode"] and call(tl, "GetCurrentTimecode") != before["timecode"]:
+                self.set_playhead(tl, before["timecode"])
+        if before["folder"] is not None:
+            call(before["pool"], "SetCurrentFolder", before["folder"])
+        if before["page"] and call(self.resolve, "GetCurrentPage") != before["page"]:
+            call(self.resolve, "OpenPage", before["page"])
+
+    def switch_to(self, project, tl):
+        if call(call(project, "GetCurrentTimeline"), "GetUniqueId") != call(tl, "GetUniqueId"):
+            return bool(call(project, "SetCurrentTimeline", tl, default=False))
+        return True
+
+    def free_timeline_name(self, project, name):
+        """`name`, or the next free "name 2", "name 3"."""
+        taken = self.timeline_names(project)
+        out, n = name, 1
+        while out in taken:
+            n += 1
+            out = "%s %d" % (name, n)
+        return out
+
+    def abandon_steps(self):
+        """The window is closing in the middle of a longer command: its
+        scratch timelines go, and the person's own one comes back."""
+        steps, self.active_steps = self.active_steps, None
+        if steps is not None:
+            steps.close()
 
     # ------------------------------------------------------------------ dit
 
@@ -1399,6 +1457,14 @@ def _stem(filename, fallback):
     return util.safe_filename(fallback, "untitled")
 
 
+def _step(steps):
+    """(True, seconds to wait) after a step, or (False, the result)."""
+    try:
+        return True, next(steps)
+    except StopIteration as done:
+        return False, done.value
+
+
 class Finisher:
     """Worker thread: the part of a command that comes after Resolve's turn.
 
@@ -1416,6 +1482,8 @@ class Finisher:
     def __call__(self, command, result):
         if not isinstance(result, dict):
             return result
+        if "_steps" in result:
+            return self.finish_steps(result["_steps"])
         if "_still" in result:
             result = self.finish_still(command, dict(result))
         if "_render" in result:
@@ -1423,6 +1491,26 @@ class Finisher:
         if "_upload" in result:
             result = self.upload(dict(result))
         return result
+
+    def finish_steps(self, steps):
+        def begin():
+            self.ops.abandon_steps()    # what a command that lost the main thread left
+            self.ops.active_steps = steps
+
+        self.on_main(begin)
+        try:
+            while True:
+                more, value = self.on_main(lambda: _step(steps))
+                if not more:
+                    return value
+                if value:
+                    self.sleep(value)
+        finally:
+            if self.ops.active_steps is steps:
+                try:
+                    self.on_main(self.ops.abandon_steps)
+                except Exception:
+                    pass    # the window is closing, and tidies up itself (runtime.py, shutdown)
 
     def finish_still(self, command, result):
         job = result.pop("_still")
