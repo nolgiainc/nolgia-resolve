@@ -479,8 +479,8 @@ except Exception as err:
         assert seen["dialog"], "no folder dialog came up: %s" % seen
         assert seen["finished"], "the folder dialog did not give an answer: %s" % seen
         assert "Added the folder" in (seen["answer"] or "") and "1 LUT under Your LUTs" in seen["answer"], seen
-        assert "Not imported: %s.cube: it has %d rows of numbers where a 17 point 3D LUT has %d" % (
-            SHORT, 17 ** 3 - 1, 17 ** 3) in seen["answer"], seen["answer"]
+        assert "Not imported: %s.cube: a cube of 17 points needs %d rows and it has %d" % (
+            SHORT, 17 ** 3, 17 ** 3 - 1) in seen["answer"], seen["answer"]
 
     if not checks.check("Import a folder: DaVinci Resolve's own folder dialog; the cut short file refused by name",
                         import_folder_by_dialog):
