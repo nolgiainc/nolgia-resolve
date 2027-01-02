@@ -594,6 +594,18 @@ the project since it was last saved.
 
 ## Tested on
 
+0.3.10 (January 2, 2027): the NOLGIA window says when a newer version is out
+(NOL-3286). A LUT that gives its own input range looks the same on the clip as
+in the preview (NOL-3287). A LUT that cannot be imported says why in fewer
+words (NOL-3117). On macOS 27.2 with DaVinci Resolve Studio 21.1.1: a note of
+200 characters shows in full in the smallest window, and Not now hides the
+line. Four LUT files, each used in four ways on a chart of 960 colors, match
+the preview to within 0.35 of 255 levels in Resolve's own 16 bit frames. On
+Windows with DaVinci Resolve Studio 21.1.1: the same two checks. There the
+LUTs match to within 0.66 of 255 levels, except S-Log3, where 13 of the 960
+colors differ by more than 1 and by 38 at most. Those colors are very
+saturated, and a LUT without its own range shows the same.
+
 0.3.9 (January 1, 2027): when something fails, the NOLGIA window says what
 happened in plain words and shows the button that helps. On macOS 27.2 with
 DaVinci Resolve Studio 21.1.1 (its own Python 3.14.4): the way forward kit 14
