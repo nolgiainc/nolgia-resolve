@@ -79,6 +79,12 @@ NOLGIA works in Resolve only while its window is open: closing it switches
 NOLGIA off. When you open it again it reconnects by itself unless you left
 it paused. To remove the plugin, delete the two files.
 
+When a newer version is out, the window says so under its top line, with what
+changed. Update opens the plugin's page on nolgia.ai, with the download and the
+steps, and Not now hides the line until the next version. The plugin reads the
+newest version from NOLGIA's public list when the window opens and about every
+6 hours, without your sign in. It installs nothing by itself.
+
 ## The NOLGIA Agent chat
 
 The NOLGIA window has a chat with your NOLGIA Agent: type what you want done in
@@ -453,6 +459,7 @@ the project since it was last saved.
 | `NOLGIA_BRIDGE_AUTOCONNECT=1` | connect as soon as the NOLGIA window opens |
 | `NOLGIA_ASK_BEFORE_RUN=0/1` | set Ask before running code (for this run; not saved) |
 | `NOLGIA_ALLOW_AGENT=0/1` | set Allow NOLGIA Agent (for this run; not saved) |
+| `NOLGIA_UPDATE_CHECK=0` | do not look for a newer version of the plugin |
 | `NOLGIA_INSTANCE_ID` | fixed session id for this Resolve |
 | `NOLGIA_KEEPER=0` | no keeper (see Known limits): while Resolve plays, NOLGIA may show this Resolve as not connected |
 | `NOLGIA_CONFIG_DIR` | where the settings, sign in and log are kept |

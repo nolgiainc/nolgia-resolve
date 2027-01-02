@@ -23,6 +23,8 @@ DEFAULTS = {
     "ask_before_run": False,
     # The NOLGIA window's What NOLGIA can do here: its buttons shown (Hide and Show, NOL-2867).
     "show_can_do": True,
+    # The newer version Not now was pressed for (core/update.py).
+    "update_dismissed": "",
 }
 
 SECRET_KEYS = ("token",)
