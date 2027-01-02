@@ -207,6 +207,101 @@ renames it).
 Resolve shows only its Project Manager (no page open, `info` says `page:
 null`); `open` works from that state.
 
+## `sync`
+
+Newer than 0.3.10. Needs DaVinci Resolve Studio 21.1.2 or later. Cameras and
+recorders that lie anywhere on a timeline, each with its own sound, are lined
+up by what they heard. It uses Resolve's own Auto Align Clips, runs on the
+computer and costs no credits.
+
+| Argument | |
+|---|---|
+| `action` | `"find"` (default: says where each clip belongs and changes nothing) or `"sync"` |
+| `timeline` | optional timeline name; default the current timeline |
+| `leave_tracks` | optional tracks that stay as they are, e.g. `["A4"]`; default the music and effects tracks, by their names or their clips' names; `[]` for none |
+
+`sync` works on a copy named `<timeline> synced`, which is open afterwards.
+The timeline itself is never changed. A camera's picture and its sound move
+together, and so do the files a recorder wrote side by side. A clip whose
+place is taken goes to the next free track, because Resolve cuts away what a
+moved clip lands on. When a clip would start before the timeline does,
+everything moves right. After the move every clip is read back: its track,
+start, length and links. If one is not where it belongs, the copy is deleted
+and the command fails.
+
+Result: `{changed, timeline, copy?, reference, synced, say?, notes, clips:
+[{name, tracks, start_seconds, status, moved_seconds?, to_tracks?, scene?,
+why?}]}`. `status` is one of:
+
+| `status` | |
+|---|---|
+| `reference` | the recording the others were lined up with |
+| `synced` | found and placed |
+| `check` | placed, and somebody has to look at the lips: `why` is `music` (it was performed to a song, and a chorus comes more than once) or `apart` (two comparisons did not agree) |
+| `not_found` | its sound is in none of the others |
+| `no_sound`, `off`, `short`, `locked`, `speed`, `left` | not compared: no sound, switched off, under 2.5 s, on a locked track, at another speed, or linked to a clip on a track that stays |
+
+Recordings that share no sound with each other are separate scenes, and each
+scene is lined up on its own. Resolve compares whole files. It does not say
+how sure it is, whether a sound comes twice, or how far two clocks run apart
+over an hour, and `notes` says so where it matters.
+
+## `transcribe`
+
+Newer than 0.3.10. Needs DaVinci Resolve Studio 21.1.1 or later. What people say
+on a timeline, in the time of the timeline as it is cut, with Resolve's own
+speech to text. It runs on the computer and costs no credits.
+
+| Argument | |
+|---|---|
+| `timeline` | optional timeline name; default the current timeline |
+| `language` | optional code such as `"en"`, `"es"` or `"ja"`; default what the project is set to |
+| `words` | `true` adds every word with its times |
+| `leave_tracks` | optional tracks not to listen to; default the music and effects tracks; `[]` for none |
+
+Result: `{timeline, language, fps, speakers, words_heard, sentences:
+[{start_seconds, end_seconds, start_frame, end_frame, speaker, text}],
+words?, notes?}`. It transcribes a copy of the timeline and deletes the copy,
+so a transcript somebody corrected by hand stays as it is.
+
+## `subtitles`
+
+Newer than 0.3.10. Needs DaVinci Resolve Studio 21.1.2 or later. Captions on a
+subtitle track of the timeline, free and on the computer.
+
+| Argument | |
+|---|---|
+| `timeline`, `language`, `leave_tracks` | as for `transcribe` |
+| `chars` | optional, 10 to 60 letters on a line; default 42, or 26 when the picture is taller than wide |
+| `lines` | optional, 1 or 2; default 2 |
+| `captions` | optional captions to lay instead of listening, such as a translation: `[{start_seconds, end_seconds, text}]` |
+
+A caption ends where a sentence or a clause ends, stays up long enough to
+read, and holds one speaker. This adds a track to the timeline itself and
+changes nothing else on it. Resolve shows one subtitle track at a time, so a
+track that was on is switched off, with its captions as they were. The track
+is named `NOLGIA subtitles`, then `NOLGIA subtitles 2` and so on.
+
+Result: `{changed, timeline, track, captions, language, srt_path, lines:
+[{start_seconds, end_seconds, start_frame, end_frame, text}], say, notes?}`.
+The same captions are saved as an SRT file in `Documents/NOLGIA
+imports/Subtitles`.
+
+## `scene_cuts`
+
+Newer than 0.3.10. Needs DaVinci Resolve Studio 21.1.1 or later. Finds every
+change of shot in a finished video, with Resolve's own scene cut detection,
+free and on the computer.
+
+| Argument | |
+|---|---|
+| `action` | `"find"` (default: lists the cuts and changes nothing) or `"cut"` |
+| `timeline` | optional timeline name; default the current timeline |
+
+`cut` keeps a copy named `<timeline> scene cuts` with a cut at each of them,
+and opens it. Result: `{changed, timeline, copy?, cuts, shots, at: [{frame,
+seconds, timecode, track}], say?}`.
+
 ## `grade`
 
 Colour grading done by the plugin itself, in this Resolve (0.3.0 and newer):

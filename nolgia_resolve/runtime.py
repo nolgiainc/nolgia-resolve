@@ -817,6 +817,10 @@ class Controller:
             self.ops.abandon_render()
         except Exception as err:
             self.log("Could not stop NOLGIA's render (%s)." % err)
+        try:
+            self.ops.abandon_steps()
+        except Exception as err:
+            self.log("Could not tidy up NOLGIA's scratch timeline (%s)." % err)
         if self.lease is not None:
             self.lease.release()
             self.lease = None
