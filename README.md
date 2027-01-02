@@ -317,7 +317,8 @@ quote is refused by name (see Known limits).
 NOLGIA reads each file whole before it lists it. A file is refused by name, with
 the reason, when it is not a 3D LUT (a 1D LUT, or a 3D LUT with a 1D shaper),
 when its `LUT_3D_SIZE` line is missing or outside 2 to 129, when its rows are
-not three numbers each or not size³ of them, or when its path has a bracket,
+not three numbers each or not size³ of them, when a byte order mark (BOM) stands
+right before a line DaVinci Resolve needs, or when its path has a bracket,
 comma, semicolon or quote. The files stay where they are: NOLGIA remembers
 their paths and never copies them.
 
@@ -501,7 +502,10 @@ the project since it was last saved.
   DCI-P3 versions of Resolve's Film Looks. In a colour managed project only a
   LUT for the working space goes on LOOK; in ACES only one for ACEScct.
 - Importing your own looks (NOL-2862): only 3D `.cube` files of 2 to 129
-  points a side. A 1D LUT and a 3D LUT with a 1D shaper are refused by name. A
+  points a side. A 1D LUT and a 3D LUT with a 1D shaper are refused by name. So
+  is a file that starts with a byte order mark (BOM) right before `LUT_3D_SIZE`
+  or `LUT_3D_INPUT_RANGE`: DaVinci Resolve then shows no look and no error. Save
+  the file as UTF-8 without BOM. A
   picked file in another format (`.3dl`, `.dat`) is refused by name too; in a
   folder, files that are not `.cube` are passed over. A look you import that
   names a log NOLGIA has no transform for is listed without a picture until

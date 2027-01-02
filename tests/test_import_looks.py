@@ -73,12 +73,12 @@ class CheckCubeTest(Folder):
             self.assertIn(expect, why, name)
 
         rows8 = "0 0 0\n" * 8
-        refused("One D.cube", "LUT_1D_SIZE 4\n" + "0 0 0\n" * 4, "it is a 1D LUT (LUT_1D_SIZE 4)")
+        refused("One D.cube", "LUT_1D_SIZE 4\n" + "0 0 0\n" * 4, "it is a 1D LUT, and a look needs a 3D one")
         refused("Shaper.cube", "LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n" + "0 0 0\n" * 10, "1D shaper")
-        refused("No size.cube", rows8, "no LUT_3D_SIZE line")
-        refused("Short.cube", "LUT_3D_SIZE 2\n" + "0 0 0\n" * 7, "7 rows of numbers where a 2 point 3D LUT has 8")
+        refused("No size.cube", rows8, "it has no LUT_3D_SIZE line, so it is not a 3D cube")
+        refused("Short.cube", "LUT_3D_SIZE 2\n" + "0 0 0\n" * 7, "a cube of 2 points needs 8 rows and it has 7")
         refused("Two numbers.cube", "LUT_3D_SIZE 2\n" + "0 0\n" + "0 0 0\n" * 7, "line 2 has 2 numbers")
-        refused("Words.cube", "LUT_3D_SIZE 2\n" + "0 0 x\n" + "0 0 0\n" * 7, "line 2 is not three numbers")
+        refused("Words.cube", "LUT_3D_SIZE 2\n" + "0 0 x\n" + "0 0 0\n" * 7, "line 2 is not three numbers (\"0 0 x\")")
         refused("NaN.cube", "LUT_3D_SIZE 2\n" + "0 0 0\n" * 7 + "1e999 0 0\n", "not finite")
         refused("Huge.cube", "LUT_3D_SIZE 300\n", "NOLGIA reads 2 to 129")
         refused("Size word.cube", "LUT_3D_SIZE many\n" + rows8, "its LUT_3D_SIZE line (line 1)")
@@ -87,6 +87,43 @@ class CheckCubeTest(Folder):
         refused("Look.3dl", "LUT_3D_SIZE 2\n" + rows8, "not a .cube file")
         refused("Pack (2024), v2.cube", "LUT_3D_SIZE 2\n" + rows8, "bracket, comma")
         self.assertIn("could not be read", userluts.check_cube(os.path.join(d, "missing.cube"))[1])
+
+    def test_a_byte_order_mark_is_refused_only_where_resolve_loses_the_look(self):
+        # Read from DaVinci Resolve Studio 21.1.1's own stills (NOL-3117): with the mark right before the size or the
+        # input range the clip looks as if it had no LUT; before any other first line the look is right.
+        mark, size, rows = b"\xef\xbb\xbf", b"LUT_3D_SIZE 2\n", b"0 0 0\n" * 8
+
+        def check(data):
+            path = os.path.join(self.dir, "Marked.cube")
+            with open(path, "wb") as handle:
+                handle.write(data)
+            return userluts.check_cube(path)
+
+        facts, why = check(mark + b'TITLE "A warm look"\r\n' + size + rows)
+        self.assertEqual((why, facts["title"]), (None, "A warm look"))
+        for first in (b"# made here\n", b"\r\n", b"MAKER_NOTE 1\n", b"DOMAIN_MAX 1 1 1\n"):
+            self.assertIsNone(check(mark + first + size + rows)[1], first)
+        for data in (size + rows, b"LUT_3D_INPUT_RANGE 0.0 1.0\n" + size + rows):
+            self.assertIsNone(check(data)[1], data[:24])
+            facts, why = check(mark + data)
+            self.assertIsNone(facts, data[:24])
+            self.assertIn("UTF-8 without BOM", why)
+        self.assertIn("1D LUT", check(mark + b"LUT_1D_SIZE 4\n" + b"0 0 0\n" * 4)[1])  # its own reason comes first
+
+    def test_a_refusal_from_older_rules_is_read_again(self):
+        good = write_cube(os.path.join(self.dir, "k", "Look.cube"))
+        bad = write_cube(os.path.join(self.dir, "k", "Short.cube"), rows=7)
+        checks = userluts.Checks()
+        checks.data = {userluts.same_path(p): {"stamp": userluts._stamp(p), "facts": None, "why": "an older reason"}
+                       for p in (good, bad)}
+        self.assertIsNone(checks.check(good)[1])
+        self.assertIn("needs 27 rows and it has 7", checks.check(bad)[1])
+        real, userluts.check_cube = userluts.check_cube, None  # both are kept now: nothing is read a third time
+        try:
+            self.assertIsNone(checks.check(good)[1])
+            self.assertIn("needs 27 rows", checks.check(bad)[1])
+        finally:
+            userluts.check_cube = real
 
     def test_checks_are_kept_by_size_and_time(self):
         path = write_cube(os.path.join(self.dir, "k", "Look.cube"))
@@ -108,7 +145,7 @@ class CheckCubeTest(Folder):
             self.assertEqual(len(calls), 1)  # the second read came from lut-checks.json
             write_cube(path, rows=7)  # the file changed: read again, and now refused
             os.utime(path, (2000, 2000))
-            self.assertIn("7 rows", userluts.Checks().check(path)[1])
+            self.assertIn("needs 27 rows and it has 7", userluts.Checks().check(path)[1])
             self.assertEqual(len(calls), 2)
         finally:
             userluts.check_cube = real
@@ -132,7 +169,7 @@ class ImportTest(Folder):
         report = userluts.import_paths([self.warm, '"%s"' % self.log, self.bad, os.path.join(self.dir, "nowhere.cube")])
         self.assertEqual(report["added"], [self.warm, self.log])
         refused = dict(report["refused"])
-        self.assertIn("100 rows of numbers where a 5 point 3D LUT has 125", refused[self.bad])
+        self.assertIn("a cube of 5 points needs 125 rows and it has 100", refused[self.bad])
         self.assertIn("no such file or folder", refused[os.path.join(self.dir, "nowhere.cube")])
         found = self.listed()
         self.assertEqual(found["TEST warm look"]["group"], userluts.YOURS)
@@ -260,7 +297,7 @@ class WindowImportTest(Folder):
         status = window.items["GradeStatus"].Text
         self.assertIn("Imported 2 looks under Your LUTs. TEST warm look: made for Rec.709 (a look for a normal "
                       "picture). TEST SLog3 to 709: made for Sony S-Log3 / S-Gamut3.Cine.", status)
-        self.assertIn("Not imported: TEST cut short.cube: it has 100 rows of numbers where a 5 point 3D LUT has 125",
+        self.assertIn("Not imported: TEST cut short.cube: a cube of 5 points needs 125 rows and it has 100",
                       status)
         rows = self.rows(window)
         mine = [i for i, (group, _) in enumerate(rows) if group == userluts.YOURS]

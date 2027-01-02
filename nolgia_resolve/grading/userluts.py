@@ -138,13 +138,20 @@ def save_folders(folders):
 
 MAX_POINTS = 129                 # LUT_3D_SIZE NOLGIA reads, at most (a 129 point cube is 2.1 million rows)
 MAX_BYTES = 120 * 1024 * 1024    # a .cube larger than this is not read at all
+CHECK_RULES = 2                  # raise it when check_cube refuses less than before, or says why in other words
+
+BYTE_ORDER_MARK = b"\xef\xbb\xbf"  # some Windows programs put it, unseen, at the start of a text file
+# DaVinci Resolve does not read a line with the mark before it. Before one of these two it then shows the clip with no
+# look and no error; a title, a comment or an empty line there does no harm (21.1.1 on Windows, 2027-01-01).
+LOST_AFTER_MARK = ("LUT_3D_SIZE", "LUT_3D_INPUT_RANGE")
 
 
 def check_cube(path):
     """Read a whole .cube before it is listed: (facts, None) for a 3D LUT NOLGIA can use, else (None, why) in words
     for the Grade window. facts: points (LUT_3D_SIZE), rows, title, domain [min, max]. A 1D LUT, a 3D LUT with a 1D
-    shaper, a size line that is missing or out of range, rows that are not three numbers or not points^3 of them, and
-    a path DaVinci Resolve stops on are refused, each with its reason."""
+    shaper, a size line that is missing or out of range, rows that are not three numbers or not points^3 of them, a
+    byte order mark right before a line DaVinci Resolve needs, and a path it stops on are refused, each with its
+    reason."""
     if not path.lower().endswith(".cube"):
         return None, "it is not a .cube file"
     try:
@@ -159,10 +166,14 @@ def check_cube(path):
     size1 = size3 = None
     rows = 0
     title = ""
+    marked = lost = False
     lo, hi = [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
     try:
         with open(path, "rb") as handle:
             for number, raw in enumerate(handle, 1):
+                if number == 1 and raw.startswith(BYTE_ORDER_MARK):
+                    marked = True
+                    raw = raw[len(BYTE_ORDER_MARK):]
                 line = raw.strip()
                 if not line or line[:1] == b"#":
                     continue
@@ -176,13 +187,16 @@ def check_cube(path):
                     try:
                         values = [float(p) for p in parts]
                     except ValueError:
-                        return None, "line %d is not three numbers" % number
+                        return None, "line %d is not three numbers (\"%s\")" % (
+                            number, line.decode("utf-8", "replace")[:40])
                     if not all(math.isfinite(v) for v in values):
                         return None, "line %d has a number that is not finite" % number
                     rows += 1
                     continue
                 words = line.decode("utf-8", "replace").split()
                 key = words[0].upper()
+                if marked and number == 1 and key in LOST_AFTER_MARK:
+                    lost = True
                 try:
                     if key == "LUT_3D_SIZE":
                         size3 = int(words[1])
@@ -201,18 +215,20 @@ def check_cube(path):
     except OSError as err:
         return None, "it could not be read (%s)" % (err.strerror or err)
     if size1 is not None and size3 is None:
-        return None, ("it is a 1D LUT (LUT_1D_SIZE %d): one curve for each channel. The look list takes 3D LUTs "
-                      "(LUT_3D_SIZE)" % size1)
+        return None, "it is a 1D LUT, and a look needs a 3D one"
     if size1 is not None:
         return None, "it is a 3D LUT with a 1D shaper LUT before it, which NOLGIA does not read yet"
     if size3 is None:
-        return None, "it has no LUT_3D_SIZE line, so it is not a 3D LUT in the .cube format"
+        return None, "it has no LUT_3D_SIZE line, so it is not a 3D cube"
     if not 2 <= size3 <= MAX_POINTS:
         return None, "its LUT_3D_SIZE is %d: NOLGIA reads 2 to %d points a side" % (size3, MAX_POINTS)
     if rows != size3 ** 3:
-        return None, "it has %d rows of numbers where a %d point 3D LUT has %d" % (rows, size3, size3 ** 3)
+        return None, "a cube of %d points needs %d rows and it has %d" % (size3, size3 ** 3, rows)
     if len(lo) != 3 or len(hi) != 3 or any(b <= a for a, b in zip(lo, hi)):
         return None, "its DOMAIN_MAX is not above its DOMAIN_MIN"
+    if lost:
+        return None, ("it starts with an invisible mark (a byte order mark), and DaVinci Resolve then shows no look at "
+                      "all: save it in a text editor as UTF-8 without BOM, then import it again")
     if not path_is_safe(path):
         return None, ("its folder or file name has a bracket, comma, semicolon or quote: DaVinci Resolve stops with "
                       "an error on a DCTL that points at such a path, so move or rename it, then import it again")
@@ -229,7 +245,7 @@ def _stamp(path):
 
 class Checks(object):
     """check_cube's answers kept on disk by the file's size and time (lut-checks.json), so a LUT the person brought in
-    is read whole once, not every time the list is made."""
+    is read whole once, not every time the list is made. A refusal made under older rules is read again."""
 
     def __init__(self):
         self.data = _read_json(_checks_path())
@@ -238,11 +254,12 @@ class Checks(object):
     def check(self, path):
         stamp = _stamp(path)
         known = self.data.get(same_path(path))
-        if stamp is not None and isinstance(known, dict) and known.get("stamp") == stamp:
+        if (stamp is not None and isinstance(known, dict) and known.get("stamp") == stamp
+                and (known.get("why") is None or known.get("rules") == CHECK_RULES)):
             return known.get("facts"), known.get("why")
         facts, why = check_cube(path)
         if stamp is not None:
-            self.data[same_path(path)] = {"stamp": stamp, "facts": facts, "why": why}
+            self.data[same_path(path)] = {"stamp": stamp, "facts": facts, "why": why, "rules": CHECK_RULES}
             self.changed = True
         return facts, why
 
@@ -386,6 +403,33 @@ def _header(path):
     text = "\n".join(l for l in lines if l and not re.match(r"^[-0-9.eE+\s]+$", l))
     is3d = "LUT_3D_SIZE" in head
     return text, is3d
+
+
+def unread_domain(path):
+    """The input range a .cube gives in DOMAIN_MIN and DOMAIN_MAX, as (min, max) of three numbers each, when NOLGIA's
+    DCTL has to apply it; None when there is nothing to do. DaVinci Resolve passes over both lines and reads the table
+    at 0 to 1, but it does use LUT_3D_INPUT_RANGE (read from its own stills: 21.1.1 on Windows, 2027-01-01)."""
+    lo, hi = [0.0] * 3, [1.0] * 3
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            for line in handle:
+                words = line.split()
+                if not words or words[0][0] == "#":
+                    continue
+                key = words[0].upper()
+                if key[0].isdigit() or key[0] in "-+.":
+                    break  # the table starts: a .cube has its settings before it
+                if key == "LUT_3D_INPUT_RANGE":
+                    return None
+                if key == "DOMAIN_MIN":
+                    lo = [float(v) for v in words[1:4]]
+                elif key == "DOMAIN_MAX":
+                    hi = [float(v) for v in words[1:4]]
+    except (OSError, ValueError):
+        return None
+    if len(lo) != 3 or len(hi) != 3 or any(b <= a for a, b in zip(lo, hi)) or (lo, hi) == ([0.0] * 3, [1.0] * 3):
+        return None
+    return lo, hi
 
 
 KEYS = (
@@ -604,7 +648,7 @@ def find(key, entries):
 def read_cube(path):
     """(size, [(r, g, b)] in red-fastest order, domain min, domain max) of a 3D .cube."""
     size, data, lo, hi = None, [], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
-    with open(path, encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
         for line in handle:
             s = line.strip()
             if not s or s.startswith("#"):
