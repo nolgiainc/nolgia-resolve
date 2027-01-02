@@ -40,6 +40,7 @@ from .core.chat import AgentChat, ChatStore, Link
 from .core.commands import CommandError
 from .core.instance import lease_instance_id
 from .core.mainthread import MainThreadExecutor
+from .core.update import UpdateCheck
 from .core.worker import BridgeWorker, Status
 from .settings import Log, Settings
 
@@ -241,6 +242,15 @@ class Controller:
         self.on_approval = None  # set by the window: called with each new request
         self.resolve_gone = False
         self.chat = WindowChat(self)
+        # The line that says a newer plugin is out. The window switches it on (panel.run).
+        self.updates = UpdateCheck(
+            read=lambda: ApiClient(self.base_url(), user_agent="nolgia-resolve/%s" % PLUGIN_VERSION).list_desktop_apps(),
+            dismissed=lambda: self.settings.get("update_dismissed"),
+            dismiss=lambda version: self.settings.update(update_dismissed=version),
+            open_url=lambda url: self.open_url(url),
+            bump=self.bump,
+            log=lambda text: self.log(text),
+        )
         # Whether NOLGIA was connected (not Paused) when NOLGIA stopped taking
         # the sign-in (None: it has not ended): signing in again leaves it as
         # it was.
@@ -738,6 +748,7 @@ class Controller:
                 self.log("A NOLGIA task failed:\n" + traceback.format_exc())
         if self.executor.pump():
             self.bump()
+        self.updates.tick()
         if self.worker is not None:
             if time.monotonic() - self._last_snapshot > 1.0:
                 self.update_snapshot()
@@ -787,6 +798,7 @@ class Controller:
     def shutdown(self, wait=0.0):
         self.closing = True
         self.cancel_sign_in()
+        self.updates.stop()
         self.chat.close()
         if self.keeper is not None:
             self.keeper.stop()

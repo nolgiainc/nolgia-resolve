@@ -30,6 +30,8 @@ Test helpers (no auth):
   POST /mock/assets?filename=&content_type=[&project_id=]   raw body -> a ready asset
   GET  /mock/assets/{id}/bytes, GET /mock/state, POST /mock/reset,
   POST /mock/device/approve {user_code} | {"all": true}, POST /mock/device/deny
+  POST /mock/desktop-apps {plugin_version, release_note?, status?} | {} (404 again): what GET /v1/desktop-apps
+                    (NOLGIA's list of plugins, public) says of this app; 404 until a test sets it
   POST /mock/agent {provisioned?, sleep_state?, submit_error?: {status, title, detail, code},
                     app_pin?: bool (POST /agent/sessions takes `app`), auto_reply?: text|null,
                     model?: the Agent's brain (null: the default), models_error?: bool}
@@ -180,6 +182,7 @@ class MockState:
             self.assets = {}
             self.transcripts = {}
             self.requests = []
+            self.desktop_apps = {}
             self.deleted_sessions = []
             self.heartbeats = []
             self.results = []
@@ -571,6 +574,25 @@ def get_me(h):
     return h._send(200, {"id": record["id"], "email": record["email"], "name": None, "image_url": None,
                          "created_at": rfc3339(record["created_at"]), "organizations": [],
                          "active_organization": None})
+
+
+@route("GET", r"/v1/desktop-apps")
+def list_desktop_apps(h):
+    with h.state.cond:
+        row = dict(h.state.desktop_apps)
+    if not row:
+        raise HttpError(404, "Not Found", "not found")
+    row = dict({"id": "resolve", "name": "DaVinci Resolve Studio", "page_slug": "davinci-resolve", "status": "available"}, **row)
+    return h._send(200, {"apps": [{"id": "final_cut", "name": "Final Cut Pro", "page_slug": "final-cut",
+                                   "plugin_version": "", "status": "coming_soon"}, row]})
+
+
+@route("POST", r"/mock/desktop-apps")
+def mock_desktop_apps(h):
+    row = h.json()
+    with h.state.cond:
+        h.state.desktop_apps = row
+    return h._send(204)
 
 
 @route("POST", r"/mock/device/approve")

@@ -213,6 +213,11 @@ class ApiClient:
         """GET /me: the signed-in user ({id, email, name?, ...})."""
         return self.request("GET", "/me").json() or {}
 
+    def list_desktop_apps(self, timeout=5.0):
+        """GET /desktop-apps: NOLGIA's plugins, each with its published
+        version (update.py). Public: the sign-in is not sent."""
+        return self.request("GET", "/desktop-apps", timeout=timeout, auth=False).json()
+
     # --------------------------------------------------------------- bridge
 
     def register_session(self, payload):

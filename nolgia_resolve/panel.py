@@ -232,6 +232,15 @@ STEP_SIGNS = {"received": signs.WORKING, "running": signs.WORKING, "approval": s
 # widens the window (the whole of it is its tooltip).
 SETTINGS = "Settings"
 ACCOUNT_CHARS = 24
+# A newer NOLGIA is out (core/update.py): a line between the top line and its rule, with Update and Not now. It waits
+# while the person signs in, has Settings open or has a request to answer. Its words wrap, so the label is given its
+# height: two lines for the first sentence, and one for each UPDATE_NOTE_CHARS of the note. In Resolve 21.1.1 on macOS,
+# at MIN_HEIGHT with the longest note (200 characters) and a notice in the chat, the thread keeps 103 px.
+UPDATE_LINES_PX = 34
+UPDATE_NOTE_LINE_PX = 14
+UPDATE_NOTE_CHARS = 56
+UPDATE_TIP = "Opens the page of NOLGIA for DaVinci Resolve on nolgia.ai, with the download and the steps."
+NOT_NOW_TIP = "Hides this until the next version is out."
 # What NOLGIA can do here, in two labeled groups.
 CAN_LOCAL = "IN THIS RESOLVE, NO CREDITS"
 CAN_ASK = "ASK NOLGIA AGENT: A CLICK PUTS THE REQUEST IN THE BOX"
@@ -423,6 +432,14 @@ class Panel:
                              "FocusPolicy": NO_FOCUS,
                              "ToolTip": "Show each piece of Python NOLGIA wants to run and wait for you to approve it."}),
                 ui.HGroup({"Weight": 0}, [quiet("SignOut", "Sign out"), ui.HGap(0, 1)]),
+                # A newer NOLGIA is out. It sits in this group because the two never show together, so it costs no gap.
+                ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                    ui.Label({"ID": "UpdateLine", "Text": "", "WordWrap": True, "MinimumSize": [0, UPDATE_LINES_PX],
+                              "Alignment": {"AlignTop": True, "AlignLeft": True}}),
+                    ui.VGroup({"Weight": 0, "Spacing": 4}, [quiet("UpdateOpen", "Update", ToolTip=UPDATE_TIP),
+                                                            quiet("UpdateNotNow", "Not now", ToolTip=NOT_NOW_TIP),
+                                                            ui.VGap(0, 1)]),
+                ]),
             ]),
             # The rule under the top line; its minimum width sets the window's width (see CONTENT_WIDTH).
             ui.Label({"ID": "TopRule", "Text": "", "Weight": 0, "StyleSheet": style.RULE,
@@ -537,6 +554,8 @@ class Panel:
             "AllowAgent", lambda ev: self.controller.set_setting("allow_agent", bool(self.items["AllowAgent"].Checked)))
         on.AskBeforeRun.Clicked = click(
             "AskBeforeRun", lambda ev: self.controller.set_setting("ask_before_run", bool(self.items["AskBeforeRun"].Checked)))
+        on.UpdateOpen.Clicked = click("UpdateOpen", lambda ev: self.controller.updates.open())
+        on.UpdateNotNow.Clicked = click("UpdateNotNow", lambda ev: self.controller.updates.not_now())
         on.Pause.Clicked = click("Pause", self._on_pause)
         on.DetailsButton.Clicked = click("DetailsButton", lambda ev: self.show_details(not self._details_shown))
         # Which requests the person opened or closed in Details, kept when
@@ -1266,12 +1285,26 @@ class Panel:
         shown.append(_show(it["Pause"], signed_in))
         shown.extend(self._draw_chat(signed_in and not signing_in))
         shown.extend(self._draw_can_do(signed_in and not signing_in))
+        shown.extend(self._draw_update(not signing_in and not unfolded and not waiting))
         if any(shown):
             self._relayout()
         self._scroll_thread()
         if self._details_shown and ctl.progress.version != self._details_drawn:
             self._details_drawn = ctl.progress.version
             self._draw_details()
+
+    def _draw_update(self, room):
+        """Draw the line for a newer NOLGIA, when there is one and `room` for it. Returns what _show returned."""
+        it = self.items
+        notice = self.controller.updates.notice
+        if notice:
+            line, note = html.escape(notice["text"]), html.escape(notice["note"])
+            if note:
+                line += '<br><span style="color:%s; font-size:%dpt">%s</span>' % (style.SECONDARY, style.SMALL_PT, note)
+            it["UpdateLine"].Text = line
+            lines = -(-len(notice["note"]) // UPDATE_NOTE_CHARS)
+            it["UpdateLine"].MinimumSize = [0, UPDATE_LINES_PX + lines * UPDATE_NOTE_LINE_PX]
+        return [_show(it[key], bool(notice and room)) for key in ("UpdateLine", "UpdateOpen", "UpdateNotNow")]
 
     def _draw_chat(self, visible):
         """Draw the NOLGIA Agent chat. Returns what _show returned for each
@@ -1506,6 +1539,8 @@ class Panel:
         self.build()
         ctl = self.controller
         ctl.apply_env()
+        if env_flag("NOLGIA_UPDATE_CHECK", ctl.env) is not False:
+            ctl.updates.start()
         wanted = env_flag("NOLGIA_BRIDGE_AUTOCONNECT", ctl.env) or ctl.settings.get("connected")
         if wanted and ctl.signed_in:
             ctl.connect()
