@@ -299,7 +299,7 @@ class GradeWindow(object):
         on.AddRefPath.Clicked = click("AddRefPath", lambda ev: self._add_ref_path())
         on.Looks.CurrentItemChanged = self.panel._guard(lambda ev: self._picked())
         on.Gamma.CurrentIndexChanged = self.panel._guard(lambda ev: self._gamma_changed())
-        on[GRADE_ID].Close = self.panel._guard(lambda ev: self.hide())
+        on[GRADE_ID].Close = self.panel.other_window_closes(self.hide)
         return self.win
 
     # ......................................................... reading the form

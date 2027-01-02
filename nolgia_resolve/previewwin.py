@@ -67,7 +67,7 @@ class PreviewWindow(object):
         self.items = self.win.GetItems()
         on = self.win.On
         on.PreviewAgain.Clicked = self.panel._click("PreviewAgain", lambda ev: self.read())
-        on[PREVIEW_ID].Close = self.panel._guard(lambda ev: self.hide())
+        on[PREVIEW_ID].Close = self.panel.other_window_closes(self.hide)
 
     def show(self):
         if self.win is None:

@@ -1683,6 +1683,9 @@ class GradeWindowTest(unittest.TestCase):
                 self.disp = fake_ui.Dispatcher(self.ui)
                 self.log = lambda message: None
 
+            def other_window_closes(self, hide):
+                return lambda ev: hide()
+
             def _guard(self, fn):
                 return fn
 
@@ -1711,6 +1714,9 @@ class GradeWindowTest(unittest.TestCase):
                 self.ui = fake_ui.UIManager()
                 self.disp = fake_ui.Dispatcher(self.ui)
                 self.log = lambda message: None
+
+            def other_window_closes(self, hide):
+                return lambda ev: hide()
 
             def _guard(self, fn):
                 return fn
@@ -1950,6 +1956,9 @@ class UserLutsTest(unittest.TestCase):
                 self.ui = fake_ui.UIManager()
                 self.disp = fake_ui.Dispatcher(self.ui)
                 self.log = lambda message: None
+
+            def other_window_closes(self, hide):
+                return lambda ev: hide()
 
             def _guard(self, fn):
                 return fn
