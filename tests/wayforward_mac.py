@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 NOLGIA Inc
 """Runs tests/wayforward_resolve.py on a Mac against the DaVinci Resolve already
 open (bring Resolve to the front first). Changes nothing in the repository: the Windows-only
 parts (the program paths and the window photograph) are replaced here."""
