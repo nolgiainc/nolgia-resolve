@@ -593,8 +593,8 @@ the project since it was last saved.
     a quit when one of NOLGIA's windows is closed less than 0.5 seconds
     after the project changed to such an empty "Untitled Project" it had not
     seen (the window reads the project on every tick). One case still quits
-    Resolve by mistake: New Project, and the NOLGIA window closed less than
-    0.5 seconds after the new project opens.
+    Resolve by mistake: New Project, and one of NOLGIA's windows closed less
+    than 0.5 seconds after the new project opens.
   - If Resolve's interface is in another language its new project has
     another name, and a quit then stays as it was before 0.2.3.
 - UIManager keeps the window of a script that has ended for about 10 seconds
@@ -604,6 +604,16 @@ the project since it was last saved.
   held, and opens a new one when it is not.
 
 ## Tested on
+
+0.3.11 (January 2, 2027): three faults found in DaVinci Resolve Studio 21.2.2
+are fixed (NOL-3305). On Windows 11 with 21.2.2, at 150% scaling: a quit with
+the NOLGIA window open ended DaVinci Resolve in 5 to 6 seconds, 7 times out of
+7, and 3 times out of 3 with NOLGIA Grade open too. Closing only NOLGIA left
+DaVinci Resolve open. NOLGIA closed and chosen again at once opened a window
+that works, and the whole window was on the screen. On macOS 27.2.1 with
+21.1.1: five quits out of five, one of them with NOLGIA Grade open, and the
+same two window checks (NOL-3312). Not tested: 21.2.2 on a Mac, and a quit on
+a Mac with Preview or the request window open.
 
 0.3.10 (January 2, 2027): the NOLGIA window says when a newer version is out
 (NOL-3286). A LUT that gives its own input range looks the same on the clip as
