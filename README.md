@@ -583,6 +583,15 @@ the project since it was last saved.
 
 ## Tested on
 
+0.3.9 (January 1, 2027): when something fails, the NOLGIA window says what
+happened in plain words and shows the button that helps. On macOS 27.2 with
+DaVinci Resolve Studio 21.1.1 (its own Python 3.14.4): the way forward kit 14
+of 14 against a stand-in NOLGIA (`tests/wayforward_mac.py`), and a grade of
+two camera clips through the Grade window. On Windows with DaVinci Resolve
+Studio 21.1.1 (December 20, 2026): the way forward kit, 15 of 15 against a
+stand-in NOLGIA. The sentences for a computer that is offline at sign in
+changed after that run and have been read on the Mac only.
+
 0.3.8 (December 20, 2026): the grade work held since 0.3.6. `scenes` grades
 each place on the timeline against its own hero in one call, with one approval
 and one report. A clip whose level sits more than a stop from its hero's (or
