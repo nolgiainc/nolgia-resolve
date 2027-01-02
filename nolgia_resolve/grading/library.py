@@ -114,26 +114,28 @@ def safe_name(text):
 def install_maker_lut(lut_root, entry, camera_name):
     """CST IN's DCTL for a camera only its maker's LUT converts (entry from userluts.index: the maker's LUT); returns
     the path CST IN takes. Never copies the LUT itself."""
-    from .userluts import path_is_safe
+    from .userluts import path_is_safe, unread_domain
     if not path_is_safe(entry["path"]):
         raise ValueError("a DCTL cannot point at %s (a bracket or comma in its path)" % entry["path"])
     name = "CST IN/Maker LUTs/%s.dctl" % safe_name(entry["name"])
     _write_if_changed(os.path.join(lut_root, SUBFOLDER, name), dctl.maker_lut_cst_in(entry["path"], camera_name,
-                                                                                    entry["name"]))
+                                                                                    entry["name"],
+                                                                                    unread_domain(entry["path"])))
     return rel(name)
 
 
 def install_user_lut(lut_root, entry, strength=1.0, space=None):
     """The strength DCTL for someone's own LUT (entry from userluts.index); returns the LOOK node's path.
     Writes the 10% steps too, so the dial is in the node's LUT menu; never copies the LUT itself."""
-    from .userluts import path_is_safe
+    from .userluts import path_is_safe, unread_domain
     if not path_is_safe(entry["path"]):
         raise ValueError("a DCTL cannot point at %s (a bracket or comma in its path)" % entry["path"])
+    domain = unread_domain(entry["path"])
     space = space or entry["input"]
     folder = "LUTs at strength/%s/%s" % (safe_name(entry["group"]), safe_name(entry["name"]))
     pct = int(round(strength * 100))
     for step in sorted(set(STRENGTH_STEPS + (100,)) | ({pct} if 0 < pct <= 100 else set())):
         name = "%s %d%%.dctl" % (safe_name(entry["name"]), step)
         _write_if_changed(os.path.join(lut_root, SUBFOLDER, folder, name),
-                          dctl.lut_at_strength(entry["path"], space, step / 100.0, entry["name"]))
+                          dctl.lut_at_strength(entry["path"], space, step / 100.0, entry["name"], domain))
     return rel("%s/%s %d%%.dctl" % (folder, safe_name(entry["name"]), max(1, min(100, pct))))

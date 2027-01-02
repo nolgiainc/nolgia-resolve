@@ -1832,6 +1832,38 @@ class UserLutsTest(unittest.TestCase):
             self.assertEqual(text.count("{"), text.count("}"), space)
             self.assertIn("DEFINE_LUT(lut, C:/LUTs/a b.cube)", text)
 
+    def test_a_dctl_applies_the_range_resolve_passes_over(self):
+        # DaVinci Resolve reads LUT_3D_INPUT_RANGE and not DOMAIN_MIN / DOMAIN_MAX (NOL-3287).
+        def cube(head):
+            path = os.path.join(self.root, "Range.cube")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(head + "0 0 0\n" * 8)
+            return path
+
+        size = "LUT_3D_SIZE 2\n"
+        own = ([-0.1, 0.0, 0.0], [1.1, 2.0, 4.0])
+        text = "DOMAIN_MIN -0.1 0 0\nDOMAIN_MAX 1.1 2 4\n"
+        for head in (size + text, text + size, "\ufeff" + text + size):
+            self.assertEqual(self.U.unread_domain(cube(head)), own, head)
+        for head in (size, size + "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n", size + "LUT_3D_INPUT_RANGE 0.0 2.0\n",
+                     size + "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 0 1 1\n", size + "DOMAIN_MAX 2 2\n"):
+            self.assertIsNone(self.U.unread_domain(cube(head)), head)
+        self.assertIsNone(self.U.unread_domain(os.path.join(self.root, "missing.cube")))
+
+        def texts(domain):
+            out = {s: dctl.lut_at_strength("C:/LUTs/a.cube", s, 0.5, "a", domain) for s in self.U.INPUTS if s != "auto"}
+            out["maker"] = dctl.maker_lut_cst_in("C:/LUTs/a.cube", "Camera", "a", domain)
+            return out
+
+        plain, ranged = texts(None), texts(own)
+        for space, text in ranged.items():
+            call = text[text.index("APPLY_LUT("):]
+            call = call[:call.index("lut);")]
+            for lo, scale in ((-0.1, 1 / 1.2), (0.0, 0.5), (0.0, 0.25)):
+                self.assertIn("- %s) * %s" % (dctl.f(lo), dctl.f(scale)), call, space)
+            self.assertEqual(text.count("("), text.count(")"), space)
+            self.assertNotIn(") - ", plain[space][plain[space].index("APPLY_LUT("):].split("lut);")[0], space)
+
     def test_python_twin(self):
         ident = lambda rgb: list(rgb)
         x = [C.di_encode(0.18), C.di_encode(0.3), C.di_encode(0.05)]

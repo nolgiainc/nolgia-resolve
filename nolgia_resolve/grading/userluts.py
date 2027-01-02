@@ -405,6 +405,33 @@ def _header(path):
     return text, is3d
 
 
+def unread_domain(path):
+    """The input range a .cube gives in DOMAIN_MIN and DOMAIN_MAX, as (min, max) of three numbers each, when NOLGIA's
+    DCTL has to apply it; None when there is nothing to do. DaVinci Resolve passes over both lines and reads the table
+    at 0 to 1, but it does use LUT_3D_INPUT_RANGE (read from its own stills: 21.1.1 on Windows, 2027-01-01)."""
+    lo, hi = [0.0] * 3, [1.0] * 3
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            for line in handle:
+                words = line.split()
+                if not words or words[0][0] == "#":
+                    continue
+                key = words[0].upper()
+                if key[0].isdigit() or key[0] in "-+.":
+                    break  # the table starts: a .cube has its settings before it
+                if key == "LUT_3D_INPUT_RANGE":
+                    return None
+                if key == "DOMAIN_MIN":
+                    lo = [float(v) for v in words[1:4]]
+                elif key == "DOMAIN_MAX":
+                    hi = [float(v) for v in words[1:4]]
+    except (OSError, ValueError):
+        return None
+    if len(lo) != 3 or len(hi) != 3 or any(b <= a for a, b in zip(lo, hi)) or (lo, hi) == ([0.0] * 3, [1.0] * 3):
+        return None
+    return lo, hi
+
+
 KEYS = (
     ("cineon", (r"input:\s*cineon", r"cineon")),
     ("logc4", (r"logc4", r"log\s?c4", r"awg4")),
@@ -621,7 +648,7 @@ def find(key, entries):
 def read_cube(path):
     """(size, [(r, g, b)] in red-fastest order, domain min, domain max) of a 3D .cube."""
     size, data, lo, hi = None, [], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
-    with open(path, encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
         for line in handle:
             s = line.strip()
             if not s or s.startswith("#"):

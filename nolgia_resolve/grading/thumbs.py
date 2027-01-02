@@ -324,7 +324,7 @@ def read_cube_steps(path):
     """A .cube read a part at a time: yields None while reading, then (size, flat values, domain min, domain max)."""
     size, lo, hi = None, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
     data = array.array("d")
-    with open(path, encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
         for count, line in enumerate(handle):
             s = line.strip()
             if not s or s[0] == "#":
