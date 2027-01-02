@@ -138,7 +138,7 @@ def save_folders(folders):
 
 MAX_POINTS = 129                 # LUT_3D_SIZE NOLGIA reads, at most (a 129 point cube is 2.1 million rows)
 MAX_BYTES = 120 * 1024 * 1024    # a .cube larger than this is not read at all
-CHECK_RULES = 2                  # one more when check_cube refuses less than before, or in other words
+CHECK_RULES = 2                  # raise it when check_cube refuses less than before, or says why in other words
 
 BYTE_ORDER_MARK = b"\xef\xbb\xbf"  # some Windows programs put it, unseen, at the start of a text file
 # DaVinci Resolve does not read a line with the mark before it. Before one of these two it then shows the clip with no
